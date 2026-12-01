@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 85 · Capstone 1: design + classifier + API</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-86.html">Day 86 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 13 · Capstone &amp; interview loop · Week 13</p>
+<h1>Day 85: Capstone 1: design + classifier + API</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Project day</span><span class="pill">FastAPI · MLflow · banking77</span><span class="pill">Links to: Artemis, P7, P3</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="85"> Mark Day 85 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#brief">The capstone brief: Complaint Resolution Copilot</a></li>
+<li><a href="#read">Reading: design docs, the classifier as front door, abstention, FastAPI serving, MLflow, testing, drift</a></li>
+<li><a href="#practice">Build steps (with starter code and solutions)</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>20 min</td><td>Write the design doc (Step 1). Skim the reading first if you have not built a FastAPI service before.</td></tr>
+<tr><td>70 min</td><td>Steps 2–5: route mapping, classifier with MLflow tracking, abstention threshold, FastAPI <code>/classify</code></td></tr>
+<tr><td>30 min</td><td>Step 6–7: pytest suite, README metrics block, commit. Interview questions and quiz if time remains (otherwise do them in tomorrow's warm-up).</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>What goes into a one-page ML design doc, and why you write it before code.</li>
+<li>Why a cheap, measurable classifier sits in front of the expensive LLM components.</li>
+<li>How a confidence threshold trades coverage for accuracy, and how you choose it.</li>
+<li>How to serve a model with FastAPI: load once, typed schemas, health checks, versioned responses.</li>
+<li>What you log to MLflow so a result is reproducible, and how PSI flags drift in the intent mix.</li>
+</ul></div>
+
+<div class="note"><strong>Checkpoint for today:</strong> a working <code>POST /classify</code> endpoint, passing tests, and a metrics table in <code>README.md</code>. The full capstone spec lives on the <a href="../pages/projects.html#capstone">Projects page</a>.</div>
+
+<h2 id="brief">The capstone brief: Complaint Resolution Copilot</h2>
+<p><strong>Story.</strong> A bank receives thousands of customer messages a day. The copilot classifies each one, answers policy questions with citations, investigates transaction disputes with tools, scores fraud risk, and drafts a response. A human approves any high-impact action such as a refund above ₹5,000 or a card block. You build it over three days:</p>
+<div class="table-wrap"><table>
+<tr><th>Day</th><th>Build</th><th>Reuses</th><th>Checkpoint</th></tr>
+<tr><td>85 (today)</td><td>Design doc, intent classifier, route mapping, abstention, FastAPI <code>/classify</code>, MLflow, tests</td><td>P7 classifier, P3 fraud model (stub)</td><td><code>/classify</code> works, metrics in README</td></tr>
+<tr><td><a href="day-86.html">86</a></td><td>LangGraph flow: guard → classify → route → RAG / dispute agent / fraud check / escalate → guardrails → HITL; <code>/chat</code>; 20-scenario eval</td><td>P10 RAG, P11 agent</td><td>End-to-end eval table</td></tr>
+<tr><td><a href="day-87.html">87</a></td><td>README, architecture diagram, limitations, cost/latency, PSI monitor, demo, resume rewrite</td><td>Everything</td><td>Public repo + updated resume</td></tr>
+</table></div>
+<pre><code>            ┌──────────────┐
+message ──▶ │ FastAPI /chat│
+            └──────┬───────┘
+                   ▼
+        ┌─────────────────────┐   cheap, fast, measurable
+        │ Intent classifier   │◀─ (P7: embeddings+LR or DistilBERT)
+        └────────┬────────────┘
+     ┌───────────┼──────────────┬──────────────┐
+     ▼           ▼              ▼              ▼
+  FAQ/policy   Dispute       Fraud-risk     Escalate
+  RAG (P10)    agent (P11)   score (P3)     to human
+     └───────────┴──────┬───────┴──────────────┘
+                        ▼
+            Guardrails (PII, injection, schema)
+                        ▼
+            HITL approval for refunds/blocks
+                        ▼
+      Response + citations + audit log (MLflow/JSON)</code></pre>
+<p><strong>Must-haves by Day 87:</strong> design doc; eval suite (classification metrics + RAG metrics + agent success); latency and cost per request; a drift-monitoring stub (PSI on the intent distribution); README with trade-offs and limitations.</p>
+
+<h3>Repo layout (create it now)</h3>
+<pre><code>capstone/
+├── README.md
+├── docs/
+│   └── design.md              # Step 1
+├── data/
+│   ├── policies/              # Day 86: policy docs for RAG
+│   └── bank.db                # Day 86: mock SQLite (customers, transactions, cases)
+├── artifacts/
+│   └── intent_clf.joblib      # Step 3 output
+├── src/copilot/
+│   ├── __init__.py
+│   ├── routes.py              # Step 2: intent → route mapping
+│   ├── classifier.py          # Step 3–4: train, load, predict with abstention
+│   ├── api.py                 # Step 5: FastAPI app
+│   ├── monitoring.py          # Step 7: PSI
+│   ├── rag.py                 # Day 86
+│   ├── tools.py               # Day 86
+│   ├── guardrails.py          # Day 86
+│   └── graph.py               # Day 86
+├── eval/
+│   ├── scenarios.jsonl        # Day 86
+│   └── run_eval.py            # Day 86
+├── scripts/
+│   └── train_classifier.py    # Step 3
+├── tests/
+│   └── test_api.py            # Step 6
+├── requirements.txt
+└── .gitignore                 # mlruns/, .venv/, artifacts/*.joblib if large</code></pre>
+<pre><code>mkdir -p capstone/{docs,data/policies,artifacts,src/copilot,eval,scripts,tests}
+cd capstone &amp;&amp; touch src/copilot/__init__.py
+cat &gt; requirements.txt &lt;&lt;'EOF'
+numpy
+pandas
+scikit-learn&gt;=1.4
+datasets
+sentence-transformers
+mlflow
+fastapi
+uvicorn
+httpx
+pytest
+joblib
+EOF
+pip install -r requirements.txt
+export PYTHONPATH=src     # so "import copilot" works from the repo root</code></pre>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The design doc: one page that saves you three days</h3>
+<p>A design doc is a short written argument for how you will solve a problem. Think of it as the blueprint an architect pins to the wall before anyone pours concrete. It is cheap to change a sentence; it is expensive to change a deployed service. At banks the design doc is also a governance artifact: model risk teams, security, and the business owner all sign off on it, so a scientist who writes a clear one stands out.</p>
+<p>A good ML design doc answers, in this order:</p>
+<ol>
+<li><strong>Problem and success.</strong> Who has the problem, how it is handled today, and the business metric that will move (for the copilot: average handling time, first-contact resolution, cost per ticket).</li>
+<li><strong>Scope and non-goals.</strong> What you will not do. "The copilot never sends a message to a customer without a human for refunds or blocks" is a non-goal that shapes the whole architecture.</li>
+<li><strong>Requirements.</strong> Functional (classify, answer with citations, open cases) and non-functional (p95 latency, cost ceiling, PII rules, audit trail).</li>
+<li><strong>Data.</strong> Sources, labels, size, known quality problems, and what you can and cannot use (customer data in a public repo: never).</li>
+<li><strong>Approach and alternatives.</strong> The architecture in boxes, and the options you rejected with one reason each. This is the section interviewers probe.</li>
+<li><strong>Evaluation.</strong> Offline metrics per component, the end-to-end scenario suite, and the baseline each metric is compared against.</li>
+<li><strong>Risks and mitigations.</strong> Hallucination, prompt injection, wrong refunds, drift, cost blow-ups.</li>
+<li><strong>Rollout and monitoring.</strong> Shadow mode, then human-approved suggestions, then partial automation.</li>
+</ol>
+<div class="tip"><strong>Write the alternatives section honestly.</strong> "I considered a single LLM call that classifies and answers in one shot. I rejected it because every message would pay LLM cost and latency, and I could not measure classification quality separately." One sentence like that earns more credit in an interview than a page of architecture.</div>
+
+<h3>2. Why a cheap classifier is the front door</h3>
+<p>Picture a hospital triage nurse. The nurse does not perform surgery; the nurse decides, in seconds, who goes to surgery, who goes to the pharmacy, and who goes home. The triage step is fast, cheap, and checked constantly. The intent classifier plays that role in the copilot.</p>
+<p>Three reasons to put a classical classifier in front of the LLM parts instead of asking an LLM to do everything:</p>
+<ul>
+<li><strong>Cost.</strong> A sentence-embedding model plus logistic regression costs fractions of a millisecond of CPU per message. An LLM call costs tokens on every message.</li>
+<li><strong>Latency.</strong> Encoding one sentence with MiniLM on a CPU takes roughly 5–20 ms. An LLM call typically takes hundreds of milliseconds to seconds.</li>
+<li><strong>Measurability.</strong> You have labelled data (banking77), so you can report macro-F1 with a confidence interval and a confusion matrix. Routing errors become a number you can track, not a vibe.</li>
+</ul>
+<p><strong>Worked cost example.</strong> Assume 10,000 messages a day and assume prices of $0.15 per million input tokens and $0.60 per million output tokens (check current prices for your provider; these are illustrative).</p>
+<div class="formula">One RAG answer: 2,000 input tokens + 300 output tokens
+  = 2,000 × 0.15/1e6 + 300 × 0.60/1e6 = $0.00030 + $0.00018 = $0.00048
+
+Design A (classifier front door; 60% of messages need an LLM answer):
+  10,000 × 0.60 × $0.00048 = $2.88 / day
+
+Design B (LLM classifies every message with ~500 in / 20 out tokens, then answers every message):
+  per message = $0.00048 + 500×0.15/1e6 + 20×0.60/1e6 = $0.000567
+  10,000 × $0.000567 = $5.67 / day</code></div>
+<p>The absolute numbers are small at this scale, but the ratio (about 2×) holds at 10 million messages a day, where it is the difference between roughly $2,900 and $5,700 per day. More importantly, Design A answers "card arrival time" questions with a template or RAG while sending "I don't recognise this payment" straight to the fraud path without waiting for an LLM.</p>
+<div class="warn"><strong>Artemis connection, and an interview trap.</strong> Artemis already used this pattern: LLM cleaning upstream, then embeddings + XGBoost for the high-volume classification. Expect: "Why not let the LLM classify directly?" A strong answer covers cost per message at your real volume, latency, the ability to measure and monitor a supervised model, deterministic behaviour for audit, and the fact that you <em>did</em> use an LLM where it helped (cleaning and translation). Then say what evidence would change your mind: an LLM zero-shot run on a labelled sample that beats the classifier by enough to pay for itself.</div>
+
+<h3>3. Confidence thresholds and abstention</h3>
+<p>A classifier that must always answer will sometimes answer confidently wrong. A classifier that can say "I'm not sure, send this to a human" trades a little automation for a lot of safety. This is <strong>selective prediction</strong>, and it is how most production routing works.</p>
+<p>Rule: predict the top intent if its probability is at least τ, otherwise abstain and route to <code>escalate</code>.</p>
+<div class="formula">coverage(τ)          = fraction of messages with max-prob ≥ τ
+selective accuracy(τ) = accuracy on the covered messages only</div>
+<p>Raising τ lowers coverage and usually raises selective accuracy. You pick τ on the <em>validation</em> set from a business constraint, for example "selective accuracy ≥ 95%" or "humans can review at most 8% of traffic".</p>
+<p><strong>Worked example.</strong> On 1,000 validation messages at τ = 0.5, the model abstains on 80. Of the 920 it answers, 874 are correct.</p>
+<div class="formula">coverage           = 920 / 1000 = 92%
+selective accuracy = 874 / 920  = 95.0%
+human queue        = 80 messages per 1,000 (8%)</div>
+<p>If the overall unfiltered accuracy was 91%, abstention removed many of the errors at the cost of 8% manual work. That is usually a good trade in a bank.</p>
+<div class="warn"><strong>Pitfall: probabilities must mean something.</strong> A threshold on raw scores only works if the scores are reasonably calibrated (Day 19). Logistic regression on normalized embeddings is usually close; XGBoost and fine-tuned transformers are often over-confident. Check a reliability curve, and if needed fit temperature scaling or <code>CalibratedClassifierCV</code> on validation data before you choose τ.</div>
+<p><strong>Route-aware thresholds.</strong> Misrouting a fraud message to FAQ is far worse than misrouting an FAQ to a human. A common refinement: if the summed probability of all fraud intents exceeds a lower threshold (say 0.3), route to fraud even if the top intent is something else. You trade some false alarms for fewer missed fraud cases, exactly like choosing a fraud-model threshold by cost (Day 27).</p>
+
+<h3>4. Serving a model with FastAPI</h3>
+<p>FastAPI turns Python functions into HTTP endpoints. You declare request and response shapes with Pydantic models; FastAPI validates every request against them, returns a 422 with a clear message if validation fails, and generates OpenAPI docs at <code>/docs</code> for free.</p>
+<p>Four rules for model services:</p>
+<ol>
+<li><strong>Load the model once, at startup</strong>, not inside the request handler. Loading a sentence-transformer takes seconds; you pay that once using the <code>lifespan</code> context manager.</li>
+<li><strong>Typed contracts.</strong> The response includes not only the prediction but also <code>confidence</code>, <code>abstained</code>, <code>model_version</code>, and <code>latency_ms</code>. Downstream services and auditors need all of these.</li>
+<li><strong><code>def</code> vs <code>async def</code>.</strong> Model inference is CPU-bound. If you declare the handler with plain <code>def</code>, FastAPI runs it in a thread pool so it does not block the event loop. Use <code>async def</code> only when the handler awaits I/O, such as an async LLM client.</li>
+<li><strong>Health and readiness.</strong> <code>GET /health</code> returns 200 only when the model is loaded, so a load balancer does not send traffic to a pod that is still starting.</li>
+</ol>
+<pre><code>from pydantic import BaseModel, Field
+
+class ClassifyRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+
+class ClassifyResponse(BaseModel):
+    intent: str
+    route: str            # faq | dispute | fraud | escalate
+    confidence: float
+    abstained: bool
+    model_version: str
+    latency_ms: float</code></pre>
+<div class="note">Banks care about the <code>max_length</code>. An unbounded text field is a denial-of-service and cost risk once an LLM sits behind it. Validate size at the edge.</div>
+
+<h3>5. Experiment tracking with MLflow</h3>
+<p>MLflow is a lab notebook that fills itself in. Each <strong>run</strong> records parameters (model type, C, embedding model), metrics (macro-F1, route accuracy, latency), and artifacts (the saved model, the confusion matrix). Runs live in an <strong>experiment</strong>. You compare runs in the UI (<code>mlflow ui</code>, then open <code>http://127.0.0.1:5000</code>).</p>
+<p>What to log for every classifier run, so someone else can reproduce it:</p>
+<ul>
+<li>Data version: dataset name and split sizes (and a hash if the data is yours).</li>
+<li>Code version: the git commit (<code>git rev-parse HEAD</code>).</li>
+<li>All hyperparameters and the random seed.</li>
+<li>Metrics on validation <em>and</em> test, with the test set touched once at the end.</li>
+<li>The model artifact itself and the chosen threshold τ.</li>
+</ul>
+<pre><code>import mlflow
+mlflow.set_experiment("capstone-intent")
+with mlflow.start_run(run_name="minilm-lr"):
+    mlflow.log_params({"encoder": "all-MiniLM-L6-v2", "C": 4.0, "seed": 42})
+    mlflow.log_metric("val_macro_f1", 0.91)
+    mlflow.log_artifact("artifacts/intent_clf.joblib")</code></pre>
+<div class="tip">Logging the model with <code>joblib</code> + <code>log_artifact</code> works on every MLflow version. The <code>mlflow.sklearn.log_model</code> signature changed between MLflow 2 and 3 (<code>artifact_path</code> vs <code>name</code>), so the plain-artifact approach avoids version surprises in a portfolio repo.</div>
+
+<h3>6. Testing an ML service</h3>
+<p>Unit tests check code; ML tests also check behaviour. Use three layers:</p>
+<div class="table-wrap"><table>
+<tr><th>Layer</th><th>What it checks</th><th>Example</th></tr>
+<tr><td>Contract</td><td>The API shape and validation</td><td><code>/health</code> is 200; empty message returns 422; response has all fields</td></tr>
+<tr><td>Behavioural ("smoke")</td><td>Obvious cases route correctly</td><td>"I lost my card" → <code>fraud</code>; "When will my card arrive?" → <code>faq</code></td></tr>
+<tr><td>Invariance</td><td>Irrelevant changes don't flip the route</td><td>Changing a name or amount, or adding "please", keeps the same route</td></tr>
+<tr><td>Quality gate</td><td>Metrics don't regress</td><td>CI fails if macro-F1 on a frozen test file drops below the last release minus 1 point</td></tr>
+</table></div>
+<p>The invariance idea comes from the CheckList paper (Ribeiro et al., 2020): you test models like software, with templated inputs that should not change the output.</p>
+
+<h3>7. A drift stub: PSI on the intent distribution</h3>
+<p>Once live, the mix of intents will shift: a card-outage day floods you with "card not working". You don't have labels in production, but you always have <em>predictions</em>. Comparing the predicted-route distribution in production against training is a cheap, label-free drift signal.</p>
+<p>The <strong>Population Stability Index</strong> compares two distributions over the same bins:</p>
+<div class="formula">PSI = Σᵢ (aᵢ − eᵢ) · ln(aᵢ / eᵢ)
+eᵢ = expected share in bin i (training / reference)
+aᵢ = actual share in bin i (production window)</div>
+<p>Common rule of thumb: PSI &lt; 0.1 stable; 0.1–0.25 moderate shift, investigate; &gt; 0.25 major shift.</p>
+<p><strong>Worked example.</strong> Training route shares [faq, dispute, fraud, escalate] = [0.70, 0.15, 0.10, 0.05]. This week: [0.55, 0.25, 0.15, 0.05].</p>
+<div class="formula">faq:      (0.55 − 0.70)·ln(0.55/0.70) = (−0.15)(−0.2412) = 0.0362
+dispute:  (0.25 − 0.15)·ln(0.25/0.15) = (0.10)(0.5108)   = 0.0511
+fraud:    (0.15 − 0.10)·ln(0.15/0.10) = (0.05)(0.4055)   = 0.0203
+escalate: 0
+PSI ≈ 0.108  → moderate shift: look at which disputes are rising</div>
+<div class="warn"><strong>Pitfalls.</strong> A bin with zero share makes ln blow up, so add a small epsilon (e.g., 1e-4) to every share. PSI says <em>that</em> the mix moved, not <em>whether the model got worse</em>. Pair it with a weekly labelled sample (humans label 100 random messages) to estimate actual accuracy.</div>
+
+<h2 id="practice">Build steps</h2>
+<p>Work in the <code>capstone/</code> folder you just created. Each step has starter code; open the solution only after trying.</p>
+
+<div class="card"><h4>Step 1: Write the design doc (20 min)</h4>
+<p>Copy this into <code>docs/design.md</code> and fill every section in short sentences. Keep it to about one page.</p>
+<pre><code># Complaint Resolution Copilot: design doc
+
+## 1. Problem
+Bank support receives N messages/day. Agents spend time on (a) routing, (b) looking up
+policy, (c) investigating disputes. Goal: cut handling time while keeping every
+high-impact action human-approved.
+Success metric (business): ______  Guardrail metric: wrong-refund rate = 0
+
+## 2. Scope / non-goals
+In: classify, answer policy questions with citations, investigate disputes with tools,
+    fraud-risk score, draft response.
+Out: sending refunds or blocking cards without human approval; free-form chit-chat;
+     languages other than English (v1).
+
+## 3. Requirements
+Functional: /classify, /chat, audit log per request.
+Non-functional: p95 latency classify &lt; 100 ms, chat &lt; 6 s; cost &lt; $____/1k msgs;
+PII masked before any LLM call; every answer cites a policy chunk or says "I don't know".
+
+## 4. Data
+- Intents: PolyAI/banking77 (10,003 train / 3,080 test, 77 intents) mapped to 4 routes.
+- Policies: N public/synthetic policy docs (data/policies/).
+- Transactions/customers: mock SQLite (synthetic).
+
+## 5. Approach (and alternatives rejected)
+Classifier (MiniLM embeddings + LR) → route → {RAG | dispute agent | fraud score | human}.
+Rejected: single LLM call for everything (cost, can't measure routing);
+          fully autonomous agent (unpredictable, hard to audit);
+          fine-tuned BERT in v1 (DistilBERT gain in P7 was __ pts at __× latency).
+
+## 6. Evaluation
+Classifier: macro-F1 (77 intents), route accuracy, fraud-route recall, coverage at τ.
+RAG: context recall, faithfulness, answer correctness on __ golden Qs.
+Agent: task success, correct tool sequence, HITL triggered when required, steps, cost.
+End-to-end: 20 scripted scenarios.
+
+## 7. Risks
+Misrouted fraud; hallucinated policy; prompt injection in messages; wrong refunds;
+drift in intent mix; LLM cost spikes.
+
+## 8. Rollout &amp; monitoring
+Shadow → agent-assist (human sends) → partial automation for low-risk FAQ.
+Monitor: PSI on route mix, abstention rate, latency, cost/request, weekly labelled sample.</code></pre>
+<details><summary>Show what a reviewer looks for</summary><div class="answer">
+<ul>
+<li>A business metric <em>and</em> a guardrail metric (things that must not get worse).</li>
+<li>Non-goals that explain the HITL design.</li>
+<li>Concrete numbers in requirements, even if they are targets.</li>
+<li>At least two rejected alternatives with a reason each.</li>
+<li>An evaluation section where every component has a metric and a baseline.</li>
+<li>Rollout in stages, not "deploy".</li>
+</ul></div></details></div>
+
+<div class="card"><h4>Step 2: Load banking77 and map intents to routes (10 min)</h4>
+<p>banking77 has 77 fine-grained intents. The copilot needs 4 routes. Keep the fine-grained classifier (it's more informative and you can re-map later) and map at prediction time.</p>
+<pre><code># src/copilot/routes.py
+FRAUD = {
+    # fill in: intents where the customer suggests unauthorised use or a lost/stolen card
+}
+DISPUTE = {
+    # fill in: intents about wrong charges, refunds, duplicate charges, wrong amounts
+}
+ROUTES = ("faq", "dispute", "fraud", "escalate")
+
+def route_for(intent: str) -&gt; str:
+    ...</code></pre>
+<pre><code># quick check in a notebook
+from datasets import load_dataset
+ds = load_dataset("PolyAI/banking77")
+# If your datasets version refuses a loading script, use:
+# ds = load_dataset("PolyAI/banking77", revision="refs/convert/parquet")
+names = ds["train"].features["label"].names
+print(len(names), ds)            # 77 intents; train 10,003; test 3,080
+from copilot.routes import FRAUD, DISPUTE
+missing = (FRAUD | DISPUTE) - set(names)
+assert not missing, missing      # catches typos in intent names</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># src/copilot/routes.py
+FRAUD = {
+    "compromised_card", "lost_or_stolen_card", "lost_or_stolen_phone",
+    "card_payment_not_recognised", "cash_withdrawal_not_recognised",
+    "direct_debit_payment_not_recognised",
+}
+DISPUTE = {
+    "transaction_charged_twice", "request_refund", "Refund_not_showing_up",
+    "extra_charge_on_statement", "card_payment_wrong_exchange_rate",
+    "wrong_amount_of_cash_received", "wrong_exchange_rate_for_cash_withdrawal",
+    "card_payment_fee_charged", "cash_withdrawal_charge", "reverted_card_payment?",
+    "transfer_not_received_by_recipient",
+}
+ROUTES = ("faq", "dispute", "fraud", "escalate")
+
+def route_for(intent: str) -&gt; str:
+    if intent in FRAUD:
+        return "fraud"
+    if intent in DISPUTE:
+        return "dispute"
+    return "faq"</code></pre>
+<p>Note the odd casing (<code>Refund_not_showing_up</code>) and the question mark in <code>reverted_card_payment?</code>. Those are the real label names, which is exactly why the <code>assert</code> exists. <code>escalate</code> is not an intent: it is produced by abstention (Step 4) and later by guardrails.</p></div></details></div>
+
+<div class="card"><h4>Step 3: Train the classifier with MLflow tracking (25 min)</h4>
+<p>Train three models so the README has a baseline: Dummy (most frequent), TF-IDF + LR, MiniLM embeddings + LR. Hold out 10% of train as validation (stratified). Touch test once.</p>
+<pre><code># scripts/train_classifier.py
+import time, subprocess, joblib, mlflow, numpy as np
+from datasets import load_dataset
+from sentence_transformers import SentenceTransformer
+from sklearn.dummy import DummyClassifier
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import make_pipeline
+from sklearn.metrics import f1_score, accuracy_score
+from copilot.routes import route_for
+
+SEED, ENCODER = 42, "all-MiniLM-L6-v2"
+ds = load_dataset("PolyAI/banking77")
+names = ds["train"].features["label"].names
+X_all, y_all = ds["train"]["text"], np.array(ds["train"]["label"])
+X_test, y_test = ds["test"]["text"], np.array(ds["test"]["label"])
+X_tr, X_val, y_tr, y_val = train_test_split(X_all, y_all, test_size=0.1,
+                                            stratify=y_all, random_state=SEED)
+
+def route_acc(y_true, y_pred):
+    return np.mean([route_for(names[a]) == route_for(names[b]) for a, b in zip(y_true, y_pred)])
+
+mlflow.set_experiment("capstone-intent")
+commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+# TODO 1: Dummy and TF-IDF+LR runs, each logging val_macro_f1 and val_route_acc
+# TODO 2: MiniLM run: encode with normalize_embeddings=True, fit LR, log metrics
+#         plus p50 single-message latency
+# TODO 3: save {"clf", "names", "encoder", "version"} with joblib to artifacts/intent_clf.joblib
+#         and evaluate the chosen model on test ONCE</code></pre>
+<p><strong>Expect:</strong> Dummy macro-F1 near 0.00; TF-IDF+LR about 0.85–0.88; MiniLM+LR about 0.88–0.92 on validation. Your numbers will vary a little. Write down whatever you actually get.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def log_run(name, params, y_pred_val, extra=None):
+    with mlflow.start_run(run_name=name):
+        mlflow.log_params({**params, "seed": SEED, "git_commit": commit,
+                           "n_train": len(X_tr), "n_val": len(X_val)})
+        m = {"val_macro_f1": f1_score(y_val, y_pred_val, average="macro"),
+             "val_acc": accuracy_score(y_val, y_pred_val),
+             "val_route_acc": route_acc(y_val, y_pred_val), **(extra or {})}
+        mlflow.log_metrics(m)
+        print(name, {k: round(v, 4) for k, v in m.items()})
+        return m
+
+# 1. Baselines
+dummy = DummyClassifier(strategy="most_frequent").fit(X_tr, y_tr)
+log_run("dummy", {"model": "dummy"}, dummy.predict(X_val))
+
+tfidf = make_pipeline(TfidfVectorizer(ngram_range=(1, 2), min_df=2, sublinear_tf=True),
+                      LogisticRegression(C=10, max_iter=3000))
+tfidf.fit(X_tr, y_tr)
+log_run("tfidf-lr", {"model": "tfidf+lr", "C": 10}, tfidf.predict(X_val))
+
+# 2. Embeddings + LR
+enc = SentenceTransformer(ENCODER)
+E_tr = enc.encode(X_tr, batch_size=64, normalize_embeddings=True, show_progress_bar=True)
+E_val = enc.encode(X_val, batch_size=64, normalize_embeddings=True)
+clf = LogisticRegression(C=4.0, max_iter=3000).fit(E_tr, y_tr)
+
+lat = []
+for text in X_val[:200]:
+    t0 = time.perf_counter()
+    clf.predict_proba(enc.encode([text], normalize_embeddings=True))
+    lat.append((time.perf_counter() - t0) * 1000)
+log_run("minilm-lr", {"model": "minilm+lr", "encoder": ENCODER, "C": 4.0},
+        clf.predict(E_val), {"p50_latency_ms": float(np.percentile(lat, 50)),
+                             "p95_latency_ms": float(np.percentile(lat, 95))})
+
+# 3. Save, then test once
+bundle = {"clf": clf, "names": names, "encoder": ENCODER, "version": f"minilm-lr-{commit[:7]}"}
+joblib.dump(bundle, "artifacts/intent_clf.joblib")
+E_test = enc.encode(X_test, batch_size=64, normalize_embeddings=True)
+y_pred_test = clf.predict(E_test)
+with mlflow.start_run(run_name="minilm-lr-TEST"):
+    mlflow.log_metrics({"test_macro_f1": f1_score(y_test, y_pred_test, average="macro"),
+                        "test_route_acc": route_acc(y_test, y_pred_test)})
+    mlflow.log_artifact("artifacts/intent_clf.joblib")</code></pre>
+<p>Run it with <code>PYTHONPATH=src python scripts/train_classifier.py</code>, then <code>mlflow ui</code> to compare runs. For the README, also compute a bootstrap 95% CI for test macro-F1 (Day 13 pattern: resample test indices 1,000 times).</p></div></details></div>
+
+<div class="card"><h4>Step 4: Wrap prediction with abstention and a fraud safety net (10 min)</h4>
+<pre><code># src/copilot/classifier.py
+import joblib, numpy as np
+from sentence_transformers import SentenceTransformer
+from copilot.routes import route_for, FRAUD
+
+class IntentClassifier:
+    def __init__(self, bundle, tau=0.5, fraud_tau=0.3):
+        ...
+    @classmethod
+    def load(cls, path, **kw):
+        ...
+    def predict(self, text: str) -&gt; dict:
+        # return {"intent", "route", "confidence", "abstained"}
+        # 1) if total probability over FRAUD intents ≥ fraud_tau → route "fraud"
+        # 2) elif max prob &lt; tau → route "escalate", abstained=True
+        # 3) else route_for(top intent)
+        ...</code></pre>
+<p>Then choose τ on validation: print coverage and selective accuracy for τ in [0.3, 0.4, 0.5, 0.6, 0.7] and pick the smallest τ with selective accuracy ≥ 95%.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>class IntentClassifier:
+    def __init__(self, bundle, tau=0.5, fraud_tau=0.3):
+        self.clf, self.names = bundle["clf"], bundle["names"]
+        self.version = bundle["version"]
+        self.encoder = SentenceTransformer(bundle["encoder"])
+        self.tau, self.fraud_tau = tau, fraud_tau
+        self.fraud_idx = [i for i, n in enumerate(self.names) if n in FRAUD]
+
+    @classmethod
+    def load(cls, path, **kw):
+        return cls(joblib.load(path), **kw)
+
+    def predict_proba(self, texts):
+        E = self.encoder.encode(list(texts), normalize_embeddings=True)
+        return self.clf.predict_proba(E)          # columns follow clf.classes_ = 0..76
+
+    def predict(self, text: str) -&gt; dict:
+        p = self.predict_proba([text])[0]
+        top = int(np.argmax(p))
+        intent, conf = self.names[top], float(p[top])
+        if p[self.fraud_idx].sum() &gt;= self.fraud_tau:
+            return {"intent": intent, "route": "fraud", "confidence": conf, "abstained": False}
+        if conf &lt; self.tau:
+            return {"intent": intent, "route": "escalate", "confidence": conf, "abstained": True}
+        return {"intent": intent, "route": route_for(intent), "confidence": conf, "abstained": False}
+
+# choosing tau on validation
+P = clf.predict_proba(E_val); conf = P.max(1); pred = P.argmax(1)
+for tau in [0.3, 0.4, 0.5, 0.6, 0.7]:
+    keep = conf &gt;= tau
+    print(tau, f"coverage={keep.mean():.3f}", f"sel_acc={(pred[keep] == y_val[keep]).mean():.3f}")</code></pre>
+<p><code>clf.classes_</code> is <code>0..76</code> because every intent appears in training, so column <em>i</em> is intent <em>i</em>. If you ever train on a subset, index through <code>clf.classes_</code> instead.</p></div></details></div>
+
+<div class="card"><h4>Step 5: The FastAPI service (15 min)</h4>
+<pre><code># src/copilot/api.py
+import time
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+from copilot.classifier import IntentClassifier
+
+STATE = {}
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # TODO: load the classifier once into STATE["clf"]
+    yield
+    STATE.clear()
+
+app = FastAPI(title="Complaint Resolution Copilot", lifespan=lifespan)
+
+class ClassifyRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+
+class ClassifyResponse(BaseModel):
+    intent: str
+    route: str
+    confidence: float
+    abstained: bool
+    model_version: str
+    latency_ms: float
+
+# TODO: GET /health  → {"status": "ok", "model_version": ...}, 503 if not loaded
+# TODO: POST /classify → ClassifyResponse</code></pre>
+<p>Run: <code>PYTHONPATH=src uvicorn copilot.api:app --reload</code>, open <code>http://127.0.0.1:8000/docs</code>, and try "I think someone used my card in another country".</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>@asynccontextmanager
+async def lifespan(app: FastAPI):
+    STATE["clf"] = IntentClassifier.load("artifacts/intent_clf.joblib", tau=0.5, fraud_tau=0.3)
+    yield
+    STATE.clear()
+
+@app.get("/health")
+def health():
+    if "clf" not in STATE:
+        raise HTTPException(status_code=503, detail="model not loaded")
+    return {"status": "ok", "model_version": STATE["clf"].version}
+
+@app.post("/classify", response_model=ClassifyResponse)
+def classify(req: ClassifyRequest):            # plain def: runs in the thread pool
+    t0 = time.perf_counter()
+    out = STATE["clf"].predict(req.message)
+    return ClassifyResponse(**out, model_version=STATE["clf"].version,
+                            latency_ms=round((time.perf_counter() - t0) * 1000, 2))</code></pre></div></details></div>
+
+<div class="card"><h4>Step 6: Tests (15 min)</h4>
+<pre><code># tests/test_api.py
+import pytest
+from fastapi.testclient import TestClient
+from copilot.api import app
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:      # "with" runs the lifespan, so the model loads
+        yield c
+
+def test_health(client):
+    ...
+
+def test_empty_message_rejected(client):
+    ...
+
+@pytest.mark.parametrize("msg,route", [
+    ("I lost my card yesterday", "fraud"),
+    ("There is a payment on my card I did not make", "fraud"),
+    ("I was charged twice for the same coffee", "dispute"),
+    ("How long does it take for a new card to arrive?", "faq"),
+])
+def test_obvious_routes(client, msg, route):
+    ...
+
+def test_invariance_to_politeness(client):
+    # adding "Hi, please help:" must not change the route
+    ...</code></pre>
+<p>Run: <code>PYTHONPATH=src pytest -q</code>. If a behavioural test fails, don't edit the test to pass. Look at the probabilities first: it might be a real weakness worth a line in the README.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def test_health(client):
+    r = client.get("/health")
+    assert r.status_code == 200 and r.json()["status"] == "ok"
+
+def test_empty_message_rejected(client):
+    assert client.post("/classify", json={"message": ""}).status_code == 422
+
+def test_obvious_routes(client, msg, route):
+    body = client.post("/classify", json={"message": msg}).json()
+    assert body["route"] == route, body
+    assert 0.0 &lt;= body["confidence"] &lt;= 1.0
+
+def test_invariance_to_politeness(client):
+    base = "I was charged twice for the same coffee"
+    r1 = client.post("/classify", json={"message": base}).json()["route"]
+    r2 = client.post("/classify", json={"message": "Hi, please help: " + base}).json()["route"]
+    assert r1 == r2</code></pre></div></details></div>
+
+<div class="card"><h4>Step 7: PSI stub, README metrics block, commit (10 min)</h4>
+<pre><code># src/copilot/monitoring.py
+import numpy as np
+from collections import Counter
+from copilot.routes import ROUTES
+
+def route_shares(routes):
+    ...   # return np.array of shares in ROUTES order
+
+def psi(expected, actual, eps=1e-4):
+    ...
+
+# self-check: psi([0.70,0.15,0.10,0.05], [0.55,0.25,0.15,0.05]) ≈ 0.108</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def route_shares(routes):
+    c = Counter(routes); n = max(len(routes), 1)
+    return np.array([c.get(r, 0) / n for r in ROUTES])
+
+def psi(expected, actual, eps=1e-4):
+    e = np.clip(np.asarray(expected, float), eps, None)
+    a = np.clip(np.asarray(actual, float), eps, None)
+    e, a = e / e.sum(), a / a.sum()
+    return float(np.sum((a - e) * np.log(a / e)))
+
+assert abs(psi([0.70, 0.15, 0.10, 0.05], [0.55, 0.25, 0.15, 0.05]) - 0.1075) &lt; 1e-3</code></pre>
+<p>Then add this to <code>README.md</code> with your real numbers and commit:</p>
+<pre><code>## Intent classifier (Day 85)
+| Model         | Val macro-F1 | Val route acc | p95 latency (CPU) |
+|---------------|-------------:|--------------:|------------------:|
+| Dummy         |              |               |                   |
+| TF-IDF + LR   |              |               |                   |
+| MiniLM + LR   |              |               |                   |
+Test macro-F1 (MiniLM + LR): 0.__ (95% bootstrap CI 0.__–0.__)
+Abstention τ = 0.5: coverage __%, selective accuracy __%.
+
+git add -A &amp;&amp; git commit -m "capstone: design doc, intent classifier, /classify API, tests"</code></pre></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "Coverage vs selective accuracy: definitions and how τ moves them." (2) "PSI formula and the 0.1 / 0.25 rule of thumb." (3) "Why load the model in FastAPI's lifespan, and why a plain <code>def</code> handler for CPU inference?"</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Walk me through the design of your capstone in two minutes.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>It's a complaint-resolution copilot for a bank. Every message first hits a cheap intent classifier: MiniLM sentence embeddings plus logistic regression trained on banking77's 77 intents, which I map to four routes. Policy questions go to a RAG pipeline with hybrid retrieval, reranking and enforced citations. Disputes go to a LangGraph agent that can look up transactions and open cases. "Card not recognised" style messages go to a fraud path with a risk score. Low-confidence messages go to a human. Everything passes through guardrails for PII and prompt injection, and refunds above ₹5,000 or card blocks need human approval through a LangGraph interrupt. Each component has its own metric: macro-F1 and coverage for the classifier, context recall and faithfulness for RAG, task success and tool-sequence correctness for the agent, plus 20 end-to-end scenarios. I chose a classifier front door over a single LLM call because it is roughly half the cost at the same volume, an order of magnitude faster, and measurable.</p></div></details></div>
+
+<div class="q"><strong>2. Why embeddings + logistic regression and not a fine-tuned DistilBERT or an LLM for the classifier?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I measured all three in Project 7. Fine-tuned DistilBERT was a little better on macro-F1 but needs a GPU to train, is slower on CPU, and is harder to retrain weekly. Zero-shot LLM classification on a sample was competitive on common intents but weaker on fine-grained ones, with a per-message cost and higher latency. For a front-door router, the decision is about cost per correct route at the latency budget. Embeddings + LR gave most of the quality with millisecond inference, calibrated-ish probabilities for abstention, and a model a risk team can understand. If the gap to DistilBERT mattered for a high-value route, I'd use the bigger model only there, or distil it.</p></div></details></div>
+
+<div class="q"><strong>3. How do you decide the confidence threshold for routing to a human?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>On validation data, I sweep τ and plot coverage against selective accuracy. Then I choose from a business constraint: either a target accuracy on automated traffic (e.g., 95%) or a human-review capacity (e.g., at most 8% of messages). Before that I check calibration, because thresholds on over-confident scores are meaningless; if needed I apply temperature scaling on validation. I add an asymmetric rule for fraud: if the summed fraud-intent probability exceeds a lower threshold, it goes to the fraud path even if another intent is top. In production I monitor the abstention rate: a sudden rise is an early drift signal.</p></div></details></div>
+
+<div class="q"><strong>4. What do you log in MLflow, and why?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Enough to reproduce and audit: data version and split sizes, git commit, every hyperparameter and the seed, validation and test metrics, latency, the model artifact, and the chosen threshold. In a bank, model risk management will ask "which exact model produced this decision on this date?" The model version also goes into every API response and the audit log, so a decision can be traced back to a run.</p></div></details></div>
+
+<div class="q"><strong>5. (Extra) Your <code>/classify</code> endpoint's p95 latency jumped from 20 ms to 400 ms after deployment. What do you check?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>First, whether the model is reloaded per request (load in lifespan, not in the handler). Second, whether the handler is <code>async def</code> doing CPU work, which blocks the event loop so requests queue up; switch to <code>def</code> or offload to a thread or process pool. Third, CPU contention: tokenizer and PyTorch thread counts competing across workers (set <code>torch.set_num_threads</code> and the number of uvicorn workers sensibly). Fourth, input size: very long messages; enforce <code>max_length</code>. Then measure with a profiler and a load test rather than guess.</p></div></details></div>
+
+<div class="q"><strong>6. (Extra) Your PSI on route mix is 0.3 this week. What do you do?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>PSI above 0.25 says the mix changed a lot, not that the model is wrong. I'd look at which routes moved and read a sample of messages. If there's a real-world event (a card outage, a new fee), the classifier may be fine and the business needs to know. If new phrasing or a new product appears, I check the abstention rate and label a fresh sample of 100–200 messages to estimate actual accuracy. If accuracy dropped, I add the new examples, retrain, and compare against the current model on both the old test set and the new sample before promoting.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> Training route shares are [0.5, 0.3, 0.2]; this week's are [0.4, 0.35, 0.25]. Compute PSI. Stable, moderate, or major?
+<details><summary>Answer</summary><div class="answer">
+(0.4−0.5)·ln(0.8) = (−0.1)(−0.2231) = 0.0223; (0.35−0.3)·ln(1.1667) = 0.05 × 0.1542 = 0.0077; (0.25−0.2)·ln(1.25) = 0.05 × 0.2231 = 0.0112. PSI ≈ 0.041, below 0.1, so stable.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A model has per-class F1 of 0.9, 0.6 and 0.3 with supports 800, 150 and 50. Compute macro-F1 and weighted-F1. Which one hides the weak class?
+<details><summary>Answer</summary><div class="answer">
+Macro = (0.9 + 0.6 + 0.3) / 3 = 0.60. Weighted = (0.9·800 + 0.6·150 + 0.3·50) / 1000 = (720 + 90 + 15) / 1000 = 0.825. Weighted-F1 hides the weak minority class because the large class dominates. For 77 intents with a long tail, report macro-F1 (and per-class F1 for the worst classes).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> At τ = 0.6, the classifier abstains on 80 of 1,000 messages and gets 874 of the remaining 920 right. Compute coverage and selective accuracy. If agents can review only 5% of traffic, what must you do?
+<details><summary>Answer</summary><div class="answer">
+Coverage = 920/1000 = 92%. Selective accuracy = 874/920 = 95.0%. The human queue is 8%, above the 5% capacity, so lower τ until coverage ≥ 95% and report the resulting selective accuracy. That's a business trade-off to agree with the operations owner, not a purely technical choice.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Why does this test pass locally but crash with <code>KeyError: 'clf'</code>? <code>client = TestClient(app); client.post("/classify", json={"message": "hi"})</code>
+<details><summary>Answer</summary><div class="answer">
+Without <code>with TestClient(app) as client:</code>, the lifespan context doesn't run, so the model never loads into <code>STATE</code>. Use the context manager (as in the fixture) so startup and shutdown run.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why should <code>escalate</code> not be one of the classifier's training classes here?
+<details><summary>Answer</summary><div class="answer">
+There's no labelled "escalate" data in banking77, and "needs a human" depends on confidence, risk, and policy, not just on the text's topic. It's cleaner as a decision rule on top of the classifier (abstention, guardrail triggers, high-risk intents). That also lets you change the escalation policy without retraining.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> The business asks you to "just use GPT for everything, it's simpler". Respond in three sentences.
+<details><summary>Answer</summary><div class="answer">
+"It is simpler to build, but every message would pay LLM cost and latency, and we couldn't measure routing accuracy separately or guarantee consistent decisions for audit. With the classifier in front, roughly 40% of messages never need an LLM, and fraud reports are routed in milliseconds. I can run the LLM-only design on our labelled sample and show the cost and accuracy side by side so we decide on data."</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Using the reading's assumptions ($0.00048 per RAG answer; an LLM classifier at 500 input and 20 output tokens with $0.15/M in and $0.60/M out), what does the LLM classification step alone cost for 1 million messages?
+<details><summary>Answer</summary><div class="answer">
+Per message: 500 × 0.15/1e6 + 20 × 0.60/1e6 = 0.000075 + 0.000012 = $0.000087. For 1M messages: $87. The embedding classifier costs only compute you already run.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://fastapi.tiangolo.com/advanced/events/">FastAPI: Lifespan events</a> <span class="src">(the lifespan pattern for loading models once)</span></li>
+<li><a href="https://fastapi.tiangolo.com/async/">FastAPI: Concurrency and async/await</a> <span class="src">(read "Path operation functions": when to use def vs async def)</span></li>
+<li><a href="https://mlflow.org/docs/latest/index.html">MLflow documentation</a> <span class="src">(Tracking: runs, params, metrics, artifacts)</span></li>
+<li><a href="https://arxiv.org/abs/2005.04118">Ribeiro et al., Beyond Accuracy: Behavioral Testing of NLP Models with CheckList</a> <span class="src">(Section 2: minimum functionality and invariance tests)</span></li>
+<li><a href="https://huggingface.co/datasets/PolyAI/banking77">PolyAI/banking77 dataset card</a> <span class="src">(label list and splits)</span></li>
+<li><a href="https://developers.google.com/machine-learning/guides/rules-of-ml">Google: Rules of Machine Learning</a> <span class="src">(Rules 1–14: launch simple, measure first)</span></li>
+</ul>
+
+<div class="pager"><a href="day-84.html">← Day 84: AI security &amp; responsible AI</a><a href="day-86.html">Day 86: Capstone 2: RAG + LangGraph integration →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 85 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

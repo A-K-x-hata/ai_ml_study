@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 46 · Optimizers, learning rates, initialization</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-47.html">Day 47 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 7 · Deep learning · Week 7</p>
+<h1>Day 46: Optimizers, learning rates, initialization</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Deep learning</span><span class="pill">Optimization</span><span class="pill">Links to: LLM fine-tuning (warmup, AdamW), Day 45 loop</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="46"> Mark Day 46 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: batch sizes, momentum, RMSProp, Adam, AdamW, schedules, LR range test, initialization</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: the training loop line by line</td></tr>
+<tr><td>45 min</td><td>Read sections 1–7. Compute the momentum and Adam numbers yourself.</td></tr>
+<tr><td>40 min</td><td>Practice: compare 4 optimizers with and without a cosine schedule, zero vs He init, symmetry demo</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Full-batch vs mini-batch vs stochastic gradient descent, and why gradient noise can help.</li>
+<li>Momentum, RMSProp and Adam, including Adam's bias correction with real numbers.</li>
+<li>Adam vs AdamW (why "decoupled" weight decay matters).</li>
+<li>Step, cosine, warmup and OneCycle schedules, why warmup helps transformers, and how an LR range test works.</li>
+<li>Why you can't initialize weights to zero, and what Xavier and He initialization fix.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Batch, mini-batch, and stochastic gradient descent</h3>
+<p><strong>Intuition.</strong> You're walking downhill in fog. Full-batch gradient descent surveys the whole mountain before every step: accurate, but slow. Stochastic gradient descent (SGD, one example per step) glances at the ground under one foot: fast, but wobbly. Mini-batch is the practical middle: look at 32–512 examples, then step.</p>
+<div class="formula">Update:  θ ← θ − η · ĝ        where ĝ = (1/B) Σ_{i in batch} ∇ℓᵢ(θ)
+Full batch: B = N   ·   Mini-batch: B = 32…512   ·   Pure SGD: B = 1</div>
+<p>The mini-batch gradient ĝ is an <strong>unbiased</strong> estimate of the full gradient: on average it points the right way. Its noise (variance) shrinks like 1/B. So a batch of 256 has half the gradient standard deviation of a batch of 64 (√4 = 2), for 4× the compute per step.</p>
+<p><strong>Noise as a regularizer.</strong> The wobble isn't purely bad. A sharp, narrow minimum is unstable under noisy steps (the noise kicks you out), while a wide, flat valley is stable. Flat minima tend to generalize better because a small shift between training and test data doesn't change the loss much. This is one reason very large batches sometimes generalize worse unless you scale the learning rate and add warmup.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Full batch</th><th>Mini-batch</th><th>SGD (B = 1)</th></tr>
+<tr><td>Cost per step</td><td>Whole dataset</td><td>B examples</td><td>1 example</td></tr>
+<tr><td>Gradient noise</td><td>None</td><td>Moderate</td><td>High</td></tr>
+<tr><td>Hardware use</td><td>Often doesn't fit in memory</td><td>Good GPU parallelism</td><td>Poor GPU use</td></tr>
+<tr><td>Typical use</td><td>Small convex problems (L-BFGS)</td><td>Almost all deep learning</td><td>Online learning, streaming</td></tr>
+</table></div>
+<div class="note">In everyday usage, "SGD" in PyTorch (<code>torch.optim.SGD</code>) means mini-batch gradient descent, with optional momentum. The batch size comes from your DataLoader.</div>
+
+<h3>2. Momentum: a ball that remembers</h3>
+<p><strong>The problem.</strong> Loss surfaces often look like long, narrow ravines: steep across, gentle along. Plain gradient descent zig-zags across the steep walls and crawls along the floor. Raising the learning rate makes the zig-zag explode.</p>
+<p><strong>The fix.</strong> Give the update inertia, like a heavy ball rolling downhill. Keep a running velocity that accumulates gradients that point consistently the same way and cancels those that flip sign:</p>
+<div class="formula">v ← β·v + g          (PyTorch's form; β ≈ 0.9)
+θ ← θ − η·v</div>
+<p><strong>Worked example:</strong> a constant gradient g = 1 with β = 0.9.</p>
+<div class="formula">step 1: v = 0.9·0    + 1 = 1.0
+step 2: v = 0.9·1.0  + 1 = 1.9
+step 3: v = 0.9·1.9  + 1 = 2.71
+step 4: v = 0.9·2.71 + 1 = 3.439
+step 5: v = 4.0951   …  → limit 1/(1 − β) = 10</div>
+<p>Along the ravine floor, where the gradient is consistent, the effective step grows up to 10×. Across the ravine, where the gradient alternates +1, −1, +1, the velocity mostly cancels. So momentum speeds up the consistent direction and damps the oscillation. <strong>Nesterov momentum</strong> evaluates the gradient at the look-ahead point θ − ηβv, which corrects course a little earlier (<code>SGD(..., momentum=0.9, nesterov=True)</code>).</p>
+<div class="warn"><strong>Pitfall:</strong> with β = 0.9 the effective learning rate is about 10η. If you add momentum to a plain-SGD setup that was tuned at η, reduce η, or it may diverge.</div>
+
+<h3>3. RMSProp: a separate step size per parameter</h3>
+<p><strong>The problem momentum doesn't solve:</strong> different parameters see gradients of very different sizes. Embedding rows for rare words get tiny, infrequent gradients; a bias term may get large ones. One global learning rate is too big for some and too small for others.</p>
+<p><strong>The fix:</strong> divide each parameter's step by a running estimate of its recent gradient size (root mean square):</p>
+<div class="formula">s ← ρ·s + (1 − ρ)·g²          (element-wise; ρ ≈ 0.99)
+θ ← θ − η · g / (√s + ε)</div>
+<p>A parameter with consistently large gradients gets a smaller step; one with small gradients gets a larger step. The step size becomes roughly η in every direction, regardless of the raw gradient scale. (AdaGrad, its predecessor, summed all past g² so the step shrank forever; RMSProp's moving average forgets old history.)</p>
+
+<h3>4. Adam: momentum + RMSProp + bias correction</h3>
+<p>Adam (Adaptive Moment Estimation) keeps two moving averages per parameter: the <strong>first moment</strong> m (mean of gradients, i.e. momentum) and the <strong>second moment</strong> v (mean of squared gradients, i.e. RMSProp).</p>
+<div class="formula">m ← β₁·m + (1 − β₁)·g             β₁ = 0.9
+v ← β₂·v + (1 − β₂)·g²            β₂ = 0.999
+m̂ = m / (1 − β₁ᵗ)                  (bias correction, t = step number)
+v̂ = v / (1 − β₂ᵗ)
+θ ← θ − η · m̂ / (√v̂ + ε)           ε = 1e-8</div>
+<p><strong>Why bias correction?</strong> m and v start at 0. In the first steps they're mostly that zero starting value, so they underestimate the true averages: after step 1, m = 0.1g and v = 0.001g². Dividing by (1 − βᵗ) rescales them to unbiased estimates. The correction fades as t grows (1 − 0.9¹⁰ ≈ 0.65, 1 − 0.9⁵⁰ ≈ 0.995).</p>
+<p><strong>Worked example</strong> (one parameter, η = 0.001): gradients g₁ = 0.5, then g₂ = 0.3.</p>
+<div class="formula">Step 1:  m = 0.1·0.5            = 0.05
+         v = 0.001·0.25          = 0.00025
+         m̂ = 0.05 / (1 − 0.9)    = 0.5
+         v̂ = 0.00025 / (1 − 0.999) = 0.25
+         step = 0.001 · 0.5 / √0.25 = 0.001 · 0.5/0.5 = 0.001
+
+Step 2:  m = 0.9·0.05 + 0.1·0.3          = 0.075
+         v = 0.999·0.00025 + 0.001·0.09  = 0.00033975
+         m̂ = 0.075 / (1 − 0.81)          = 0.394737
+         v̂ = 0.00033975 / (1 − 0.998001) = 0.169960
+         step = 0.001 · 0.394737 / 0.412262 ≈ 0.000957</div>
+<p>Notice the first step is exactly η in size (m̂/√v̂ = g/|g| = 1). Adam's steps are roughly η in magnitude whatever the gradient scale, which is why its default lr = 1e-3 works across so many problems.</p>
+<p><strong>What goes wrong without correction?</strong> At step 1 the uncorrected ratio is m/√v = 0.05/√0.00025 ≈ 3.16, i.e. a step 3.16× larger than intended. Because v (β₂ = 0.999) is biased toward 0 much more than m (β₁ = 0.9), the uncorrected denominator is too small and the early steps are too <em>large</em>, exactly when the estimates are least reliable. In general the uncorrected first step is (1 − β₁)/√(1 − β₂) ≈ 3.16 times η. Many people say "bias correction makes early steps bigger"; the precise answer is that it makes them the <em>right</em> size.</p>
+<div class="table-wrap"><table>
+<tr><th>Optimizer</th><th>Keeps</th><th>Strength</th><th>Weakness</th></tr>
+<tr><td>SGD</td><td>nothing</td><td>Simple, well understood</td><td>Slow in ravines, sensitive to LR</td></tr>
+<tr><td>SGD + momentum</td><td>velocity</td><td>Often the best final generalization in vision</td><td>Needs LR + schedule tuning</td></tr>
+<tr><td>RMSProp</td><td>mean g²</td><td>Per-parameter scaling</td><td>No momentum by default</td></tr>
+<tr><td>Adam</td><td>mean g, mean g²</td><td>Fast, robust defaults, good for sparse/uneven gradients</td><td>L2 regularization interacts badly; sometimes generalizes worse</td></tr>
+<tr><td>AdamW</td><td>same as Adam</td><td>Proper weight decay; the default for transformers</td><td>Memory: 2 extra floats per parameter</td></tr>
+</table></div>
+<p><strong>When can SGD + momentum generalize better?</strong> On image classification with CNNs (ResNets on ImageNet), well-tuned SGD with momentum and a step or cosine schedule often reaches slightly better test accuracy than Adam. Adaptive methods can converge to sharper minima and may over-fit small-gradient directions. The catch is "well-tuned": SGD needs more LR search. For transformers and most NLP, Adam/AdamW is standard because SGD trains them poorly (attention layers have very uneven gradient scales).</p>
+<div class="note"><strong>Memory cost:</strong> Adam stores m and v for every parameter, so with gradients that's 3 extra copies of the model in memory during training. For a 7-billion-parameter LLM in fp32, that's 28 GB × 4 = 112 GB before activations. That's one reason for LoRA (Day 64) and 8-bit optimizers.</div>
+
+<h3>5. AdamW: decoupled weight decay</h3>
+<p><strong>Weight decay</strong> shrinks every weight a little each step, pulling the model toward simpler solutions. With plain SGD, adding an L2 penalty ½λ‖θ‖² to the loss is <em>exactly</em> the same thing, because the penalty's gradient is λθ:</p>
+<div class="formula">SGD + L2:  θ ← θ − η(g + λθ) = (1 − ηλ)·θ − η·g      ← a shrink, then the usual step
+e.g. η = 0.1, λ = 0.01:  every weight is multiplied by 0.999 each step</div>
+<p><strong>The problem with Adam + L2.</strong> If you add λθ to the gradient (which is what <code>torch.optim.Adam(weight_decay=...)</code> does), that term also gets divided by √v̂. Weights with large gradient history get <em>less</em> regularization; weights with small gradients get more. The regularization strength ends up depending on gradient statistics, which isn't what you asked for.</p>
+<p><strong>AdamW's fix</strong> (Loshchilov &amp; Hutter, 2017): apply the decay directly to the weights, outside the adaptive part:</p>
+<div class="formula">θ ← θ − η · ( m̂ / (√v̂ + ε)  +  λ·θ )        ← λθ is NOT divided by √v̂</div>
+<p>Every weight now shrinks by the same proportion per step, as intended. In practice AdamW generalizes better and its λ is easier to tune. It's the default optimizer for BERT, GPT-style models, and Hugging Face's <code>Trainer</code>. Typical <code>weight_decay</code> is 0.01–0.1. Commonly, biases and normalization weights are excluded from decay.</p>
+<pre><code>opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-2)   # PyTorch's AdamW default wd is 0.01</code></pre>
+
+<h3>6. Learning-rate schedules and the LR range test</h3>
+<p>The learning rate is the single most important hyperparameter. A good schedule uses a larger LR early (fast progress, exploration) and a smaller one late (settle into the minimum).</p>
+<ul>
+<li><strong>Step decay:</strong> multiply by 0.1 every k epochs (<code>StepLR</code>). Classic ResNet recipe. Visible "cliffs" in the loss curve at each drop.</li>
+<li><strong>Cosine annealing:</strong> smooth decay from η_max to η_min over T steps (<code>CosineAnnealingLR</code>):
+<div class="formula">η_t = η_min + ½(η_max − η_min)(1 + cos(π t / T))
+η_max = 1e-3, η_min = 0, T = 100:
+  t = 0 → 1.0e-3,  t = 25 → 8.54e-4,  t = 50 → 5.0e-4,  t = 75 → 1.46e-4,  t = 100 → 0</div></li>
+<li><strong>Warmup:</strong> ramp the LR linearly from a small value to η_max over the first few hundred or thousand steps, then decay. <strong>Why it helps transformers:</strong> at initialization, gradients can be large and erratic, and Adam's second-moment estimate v is based on very few samples, so the per-parameter step sizes are unreliable. A full-size step at that point can push the attention layers and LayerNorm into a bad region that the model never recovers from (loss spikes, divergence). Warmup keeps steps small until the statistics settle. It also helps with large batch sizes. "Linear warmup + cosine (or linear) decay" is the standard LLM fine-tuning schedule.</li>
+<li><strong>OneCycle:</strong> warm up to a high peak LR, then anneal to far below the start, all within one run (<code>OneCycleLR</code>; also cycles momentum inversely). It often trains fast with good results. The peak LR comes from a range test.</li>
+</ul>
+<p><strong>The LR range test</strong> (Leslie Smith): start with a tiny LR (1e-7) and increase it exponentially every mini-batch for a few hundred steps, recording the loss. Plot loss vs LR on a log axis. The loss is flat at first (LR too small), then drops steeply, then bottoms out and explodes. Pick a max LR around where it's falling fastest, roughly 1/10 of the LR where the loss is lowest. It takes a minute and replaces a lot of guessing.</p>
+<pre><code># Linear warmup for 2 epochs, then cosine decay to 0, stepping once per batch
+steps_per_epoch = len(train_dl); total = epochs * steps_per_epoch; warm = 2 * steps_per_epoch
+sched = torch.optim.lr_scheduler.SequentialLR(opt, schedulers=[
+    torch.optim.lr_scheduler.LinearLR(opt, start_factor=0.1, total_iters=warm),
+    torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=total - warm)],
+    milestones=[warm])
+# in the loop, after opt.step():   sched.step()</code></pre>
+<div class="warn"><strong>Pitfall:</strong> know whether your scheduler steps per <em>batch</em> or per <em>epoch</em>, and set <code>T_max</code> in the same units. Calling a per-epoch schedule every batch finishes the whole cosine in the first epoch. And always call <code>scheduler.step()</code> after <code>optimizer.step()</code>.</div>
+
+<h3>7. Initialization: breaking symmetry and keeping signals the right size</h3>
+<p><strong>Why not all zeros?</strong> If every weight in a layer starts equal, every hidden unit computes the same output, receives the same gradient, and gets the same update. They stay identical forever: 64 units behave like 1. This is the <strong>symmetry problem</strong>. With all-zero weights and ReLU it's even worse: every hidden activation is 0, so every hidden-layer weight gradient (upstream gradient × input) is 0 too, and only the final bias learns. The model predicts the base rate and nothing else. Random initialization breaks the symmetry. (Biases <em>can</em> start at zero, because the random weights already make units differ.)</p>
+<p><strong>Why the scale matters.</strong> A unit's pre-activation is a sum of fan_in terms. If each weight has variance σ², the output variance is about fan_in · σ² · (input variance). Too large and activations grow layer after layer (exploding, saturating tanh/sigmoid); too small and they shrink to nothing (vanishing). The goal is to keep the variance roughly constant through the layers, both forward and backward.</p>
+<div class="formula">Xavier / Glorot (tanh, sigmoid, linear):   Var(w) = 2 / (fan_in + fan_out)
+   uniform version: w ~ U(−a, a), a = √(6 / (fan_in + fan_out))
+He / Kaiming (ReLU family):                Var(w) = 2 / fan_in
+   normal version: w ~ N(0, 2/fan_in)</div>
+<p><strong>Why the extra 2 for ReLU?</strong> ReLU zeroes about half its inputs, halving the variance of the signal at each layer. He initialization doubles the weight variance to compensate.</p>
+<p><strong>Worked numbers</strong> for a layer with fan_in = 256, fan_out = 128:</p>
+<div class="formula">He normal std     = √(2/256)       ≈ 0.0884
+Xavier uniform a  = √(6/384)       = 0.125
+Xavier std        = √(2/384)       ≈ 0.0722
+PyTorch's default nn.Linear init: U(−1/√256, 1/√256) → std = 1/√(3·256) ≈ 0.0361</div>
+<p>PyTorch's default is smaller than He. For shallow MLPs it doesn't matter. For deep plain-ReLU stacks, signals shrink layer by layer (you'll measure this on Day 47), so use <code>nn.init.kaiming_normal_(w, nonlinearity="relu")</code> or add normalization layers.</p>
+<div class="warn"><strong>Interview trap / project connection.</strong> When you fine-tune an LLM or a sentence-transformer (the plan's Day 62 and Day 65, and the "why not fine-tune?" question for your Rate Card and Artemis work), the training scripts use AdamW, a small LR (1e-5 to 5e-5 for full fine-tuning, ~1e-4 to 2e-4 for LoRA) and linear warmup. Expect "Why AdamW? Why warmup? Why such a small learning rate?" A strong answer: the pretrained weights are already good, a large LR would destroy them (catastrophic forgetting); warmup protects against early instability while Adam's statistics settle; AdamW gives weight decay that doesn't interact with the adaptive scaling.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Notebook: <code>week07/day46_optimizers.ipynb</code>. Reuse the data loading from Day 45, Task 1 (<code>Xtr, Xva, y_tr, y_va, train_dl</code>).</p>
+
+<div class="card"><h4>Task 1: A configurable model and optimizer factory (10 min)</h4>
+<pre><code>import numpy as np, torch, torch.nn as nn
+import matplotlib.pyplot as plt
+
+def make_model(init="he"):
+    m = nn.Sequential(nn.Linear(Xtr.shape[1], 64), nn.ReLU(),
+                      nn.Linear(64, 32), nn.ReLU(), nn.Linear(32, 1))
+    for layer in m:
+        if isinstance(layer, nn.Linear):
+            # TODO: "zeros" → all-zero weights; "he" → kaiming_normal_ for ReLU. Biases → 0.
+            ...
+    return m
+
+def make_opt(name, params):
+    # TODO: "sgd" (lr 0.01), "momentum" (lr 0.01, momentum 0.9),
+    #       "adam" (lr 1e-3), "adamw" (lr 1e-3, weight_decay 1e-2)
+    ...</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def make_model(init="he"):
+    m = nn.Sequential(nn.Linear(Xtr.shape[1], 64), nn.ReLU(),
+                      nn.Linear(64, 32), nn.ReLU(), nn.Linear(32, 1))
+    for layer in m:
+        if isinstance(layer, nn.Linear):
+            if init == "zeros": nn.init.zeros_(layer.weight)
+            else: nn.init.kaiming_normal_(layer.weight, nonlinearity="relu")
+            nn.init.zeros_(layer.bias)
+    return m
+
+def make_opt(name, params):
+    if name == "sgd":      return torch.optim.SGD(params, lr=0.01)
+    if name == "momentum": return torch.optim.SGD(params, lr=0.01, momentum=0.9)
+    if name == "adam":     return torch.optim.Adam(params, lr=1e-3)
+    if name == "adamw":    return torch.optim.AdamW(params, lr=1e-3, weight_decay=1e-2)</code></pre></div></details></div>
+
+<div class="card"><h4>Task 2: Compare optimizers, with and without warmup + cosine (20 min)</h4>
+<p>Write <code>run(opt_name, init="he", cosine=False, epochs=40, seed=0)</code> that trains for a fixed number of epochs and returns the validation loss after each epoch. Run all 4 optimizers × {constant LR, warmup + cosine} and plot the 8 validation curves.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def run(opt_name, init="he", cosine=False, epochs=40, seed=0):
+    torch.manual_seed(seed)
+    model = make_model(init); opt = make_opt(opt_name, model.parameters())
+    spe = len(train_dl); total = epochs * spe; sched = None
+    if cosine:
+        warm = 2 * spe
+        sched = torch.optim.lr_scheduler.SequentialLR(opt, [
+            torch.optim.lr_scheduler.LinearLR(opt, start_factor=0.1, total_iters=warm),
+            torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=total - warm)],
+            milestones=[warm])
+    loss_fn = nn.BCEWithLogitsLoss(); val = []
+    Xv, yv = torch.from_numpy(Xva), torch.from_numpy(y_va.astype("float32"))
+    for ep in range(epochs):
+        model.train()
+        for xb, yb in train_dl:
+            loss = loss_fn(model(xb).squeeze(1), yb)
+            opt.zero_grad(); loss.backward(); opt.step()
+            if sched: sched.step()                 # per-batch schedule
+        model.eval()
+        with torch.no_grad():
+            val.append(loss_fn(model(Xv).squeeze(1), yv).item())
+    return val
+
+fig, ax = plt.subplots(figsize=(9, 5))
+for name in ["sgd", "momentum", "adam", "adamw"]:
+    for cos in [False, True]:
+        v = run(name, cosine=cos)
+        ax.plot(v, ls="-" if cos else "--", label=f"{name}{' +cos' if cos else ''}")
+        print(f"{name:9} cosine={cos!s:5} best val {min(v):.4f} @ epoch {int(np.argmin(v))}, final {v[-1]:.4f}")
+ax.set_xlabel("epoch"); ax.set_ylabel("val BCE"); ax.legend(); plt.show()</code></pre>
+<p><strong>What you should see</strong> (exact numbers vary): plain SGD at lr 0.01 is still slowly improving at epoch 40. Momentum and Adam/AdamW reach their best validation loss within about 10 epochs, then the validation loss rises as they overfit (this model has no dropout). With warmup + cosine the late overfitting is much smaller, because the LR decays toward zero, so the final validation loss is noticeably better than with a constant LR. Adam and AdamW are almost identical here: with λ = 0.01 and only 40 epochs, decoupled decay has little room to matter. It matters more for long runs and large models.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Zero init vs He init, and the symmetry problem (10 min)</h4>
+<pre><code>v_zero = run("adam", init="zeros")
+v_he   = run("adam", init="he")
+print("zeros:", round(v_zero[0], 4), "→", round(v_zero[-1], 4))
+print("he   :", round(v_he[0], 4), "→", round(min(v_he), 4))
+
+# Symmetry with a non-zero constant: every hidden unit stays identical
+torch.manual_seed(0)
+X = torch.randn(64, 5); y = (X[:, 0] &gt; 0).float()
+m = nn.Sequential(nn.Linear(5, 4), nn.ReLU(), nn.Linear(4, 1))
+for l in m:
+    if isinstance(l, nn.Linear): nn.init.constant_(l.weight, 0.1); nn.init.zeros_(l.bias)
+o = torch.optim.SGD(m.parameters(), lr=0.5)
+for _ in range(50):
+    loss = nn.BCEWithLogitsLoss()(m(X).squeeze(1), y); o.zero_grad(); loss.backward(); o.step()
+print(m[0].weight)       # 4 identical rows</code></pre>
+<p><strong>Observe:</strong> with zero init, the validation loss creeps toward the "predict the base rate" level (about 0.61 for 30% positives) and stays there: only the output bias is learning. With constant 0.1 init, the weights do change (the first column grows because feature 0 decides the label) but all 4 rows of the first layer stay exactly equal. Four units, one feature detector.</p></div>
+
+<div class="card"><h4>Task 4 (optional): A 1-minute LR range test (10 min)</h4>
+<pre><code>model = make_model("he"); opt = torch.optim.Adam(model.parameters(), lr=1e-7)
+lrs, losses, lr = [], [], 1e-7
+mult = (1.0 / 1e-7) ** (1 / 100)                  # 1e-7 → 1.0 in 100 steps
+loss_fn = nn.BCEWithLogitsLoss(); it = iter(train_dl)
+for step in range(100):
+    try: xb, yb = next(it)
+    except StopIteration: it = iter(train_dl); xb, yb = next(it)
+    for g in opt.param_groups: g["lr"] = lr
+    loss = loss_fn(model(xb).squeeze(1), yb)
+    opt.zero_grad(); loss.backward(); opt.step()
+    lrs.append(lr); losses.append(loss.item()); lr *= mult
+plt.semilogx(lrs, losses); plt.xlabel("learning rate"); plt.ylabel("train loss"); plt.show()</code></pre>
+<p>Find where the curve falls fastest and where it blows up. A good max LR is about 1/10 of the blow-up point. Does 1e-3 look reasonable for Adam here?</p></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards, for example: "Adam's 2 moments and why bias correction", "Adam + L2 vs AdamW", "He init variance and why the factor 2".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Explain Adam.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Adam combines momentum with per-parameter adaptive step sizes. For each parameter it keeps an exponential moving average of the gradient, m (β₁ ≈ 0.9), which smooths the direction like momentum, and an average of the squared gradient, v (β₂ ≈ 0.999), which estimates its typical magnitude like RMSProp. The update is η · m̂/(√v̂ + ε), so each parameter moves by roughly η in units of its own gradient scale: parameters with large or noisy gradients take smaller steps, and those with small, consistent gradients take relatively larger ones. Because m and v start at zero, they're biased toward zero early on, so Adam divides by 1 − βᵗ. Without that correction the early steps would be the wrong size, about 3× too large with the defaults, because v is biased more than m. Adam is robust to hyperparameters and handles sparse and badly scaled gradients well, which is why it's the default for transformers. The costs are memory (two extra buffers per parameter), sometimes worse generalization than tuned SGD on vision tasks, and the weight-decay issue that AdamW fixes.</p></div></details></div>
+
+<div class="q"><strong>2. Adam vs AdamW?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>They differ only in how weight decay is applied. In Adam with <code>weight_decay</code>, the decay is added to the gradient as an L2 term λθ, which then passes through the adaptive scaling. It gets divided by √v̂, so parameters with large historical gradients are barely regularized, and the effective decay depends on gradient statistics. AdamW decouples it: it does the normal Adam step on the loss gradient and separately shrinks the weights by ηλθ, so every weight decays at the same relative rate. With plain SGD the two formulations are identical, which is why the distinction only appeared with adaptive optimizers. AdamW generalizes better, makes the learning rate and weight decay easier to tune independently, and is the standard for training and fine-tuning transformers.</p></div></details></div>
+
+<div class="q"><strong>3. Why not initialize all weights to zero?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Symmetry. If all weights in a layer are equal, every unit computes the same function, gets the same gradient, and gets the same update, so they stay identical forever and the layer has the capacity of one unit. With exactly zero weights and ReLU it's worse: hidden activations are zero, so hidden-layer gradients are zero and only the output bias learns. Random initialization breaks the symmetry. Its scale also matters: we pick the variance so activations and gradients keep roughly constant variance across layers. Xavier uses 2/(fan_in + fan_out) for tanh or sigmoid; He uses 2/fan_in for ReLU, with the 2 compensating for ReLU zeroing half the inputs. Biases can safely start at zero.</p></div></details></div>
+
+<div class="q"><strong>4. Why does warmup help when training or fine-tuning transformers?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>At the start of training, Adam's second-moment estimates are based on very few gradients, so the adaptive step sizes are noisy and can be much too large for some parameters. Transformers are especially sensitive: big early updates to attention and LayerNorm parameters can cause loss spikes or divergence that the model doesn't recover from. In fine-tuning, a large early step can also wreck the pretrained weights before the new head has learned anything useful. Linear warmup over the first few hundred to few thousand steps keeps updates small until the statistics stabilize, then allows the full learning rate. It also helps with large-batch training. The standard recipe is linear warmup followed by linear or cosine decay.</p></div></details></div>
+
+<div class="q"><strong>5. When might you choose SGD with momentum over Adam?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>When final generalization matters more than tuning time and the architecture is known to train well with SGD, classically CNNs for image classification, where tuned SGD with momentum and a step or cosine schedule often gives slightly better test accuracy than Adam. Also when memory is tight, since SGD with momentum keeps one buffer instead of two. I'd pick Adam/AdamW for transformers, NLP, small tabular MLPs where I want fast, robust results, and anything with sparse gradients like embeddings. Whatever I pick, I'd tune the learning rate first, since that matters more than the optimizer.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> What problem does momentum solve?
+<details><summary>Answer</summary><div class="answer">Slow, oscillating progress in ravines (high curvature in some directions, low in others) and noisy mini-batch gradients. The velocity accumulates the consistent component of the gradient (speeding up along the valley floor, up to 1/(1−β) = 10× for β = 0.9) and cancels components that flip sign (damping oscillation across the valley). It also smooths mini-batch noise and helps roll through small bumps and plateaus.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why does Adam need bias correction early in training?
+<details><summary>Answer</summary><div class="answer">m and v are initialized to 0, so early on they're weighted toward that zero start: after one step m = (1−β₁)g = 0.1g and v = (1−β₂)g² = 0.001g². Dividing by (1 − βᵗ) makes them unbiased estimates of the gradient's mean and squared magnitude. Because v is biased much more than m, the uncorrected ratio m/√v at step 1 is 0.1/√0.001 ≈ 3.16 times too large, so without correction the first updates would overshoot, exactly when the estimates are least reliable. The correction factor goes to 1 as t grows.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Add a cosine schedule with linear warmup to an existing optimizer <code>opt</code>, for 10 epochs with 1 warmup epoch, stepping per batch.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from torch.optim.lr_scheduler import LinearLR, CosineAnnealingLR, SequentialLR
+spe = len(train_dl); total = 10 * spe; warm = 1 * spe
+sched = SequentialLR(opt, schedulers=[
+    LinearLR(opt, start_factor=0.01, end_factor=1.0, total_iters=warm),
+    CosineAnnealingLR(opt, T_max=total - warm, eta_min=0.0)],
+    milestones=[warm])
+
+for epoch in range(10):
+    for xb, yb in train_dl:
+        loss = loss_fn(model(xb), yb)
+        opt.zero_grad(); loss.backward(); opt.step()
+        sched.step()                     # after opt.step(), once per batch</code></pre>
+An alternative is <code>LambdaLR</code> with a function returning <code>t/warm</code> during warmup and <code>0.5·(1 + cos(π·(t−warm)/(total−warm)))</code> after. Hugging Face's <code>get_cosine_schedule_with_warmup</code> does the same.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Training loss plateaus early at a high value. What LR/optimizer changes do you try?
+<details><summary>Answer</summary><div class="answer">First rule out bugs (overfit one batch, Day 45). Then: (1) run an LR range test. A plateau can mean the LR is too low (barely moving) or too high (bouncing around a valley without descending), so try a ×10 sweep both ways. (2) Switch plain SGD to SGD+momentum or Adam. (3) Add warmup, then a decaying schedule (cosine or reduce-on-plateau). (4) Check initialization (He for ReLU) and whether many ReLUs are dead; a too-high LR early can kill them. (5) Reduce weight decay or dropout if the model is under-fitting. (6) Check the batch size: very small batches add noise, while very large ones may need a higher LR. Also make sure features are scaled; unscaled inputs make the loss surface badly conditioned.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Adam with β₁ = 0.9, β₂ = 0.999, η = 0.001. The first gradient is g₁ = 0.5. Compute m, v, m̂, v̂ and the step size.
+<details><summary>Answer</summary><div class="answer">m = 0.1·0.5 = 0.05; v = 0.001·0.25 = 0.00025; m̂ = 0.05/0.1 = 0.5; v̂ = 0.00025/0.001 = 0.25; step = 0.001·0.5/√0.25 = 0.001 (exactly η, since m̂/√v̂ = g/|g| at t = 1).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A ReLU layer has fan_in = 512, fan_out = 256. What's the He-normal standard deviation? The Xavier-uniform bound?
+<details><summary>Answer</summary><div class="answer">He: √(2/512) = √0.00390625 = 0.0625. Xavier uniform: a = √(6/(512+256)) = √(6/768) = √0.0078125 ≈ 0.0884.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Cosine annealing from η_max = 0.01 to η_min = 0.001 over T = 200 steps. What is the LR at t = 100?
+<details><summary>Answer</summary><div class="answer">η = 0.001 + ½(0.01 − 0.001)(1 + cos(π/2)) = 0.001 + 0.0045·1 = 0.0055, the midpoint.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://distill.pub/2017/momentum/">Distill: Why Momentum Really Works</a> <span class="src">(the interactive ravine figure at the top and the "dynamics of momentum" section)</span></li>
+<li><a href="https://arxiv.org/abs/1412.6980">Kingma &amp; Ba: Adam</a> <span class="src">(Algorithm 1 and Section 3 on bias correction)</span></li>
+<li><a href="https://arxiv.org/abs/1711.05101">Loshchilov &amp; Hutter: Decoupled Weight Decay Regularization (AdamW)</a> <span class="src">(Section 2 and Algorithm 2: the one-line difference)</span></li>
+<li><a href="https://cs231n.github.io/neural-networks-3/">CS231n: Neural Networks Part 3</a> <span class="src">(the "Parameter updates" and "Annealing the learning rate" sections)</span></li>
+<li><a href="https://d2l.ai/chapter_optimization/adam.html">Dive into Deep Learning §12.10: Adam</a> <span class="src">(derivation plus a from-scratch implementation)</span></li>
+<li><a href="https://pytorch.org/docs/stable/optim.html">PyTorch docs: torch.optim</a> <span class="src">(the "How to adjust learning rate" section on schedulers)</span></li>
+</ul>
+
+<div class="pager"><a href="day-45.html">← Day 45: PyTorch &amp; the training loop</a><a href="day-47.html">Day 47: Training stability &amp; regularization →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 46 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

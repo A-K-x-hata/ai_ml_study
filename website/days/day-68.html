@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 68 · Vector search, hybrid search &amp; reranking</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-69.html">Day 69 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 10 · Fine-tuning, evaluation, retrieval · Week 10</p>
+<h1>Day 68: Vector search, hybrid search &amp; reranking</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Retrieval · IR metrics</span><span class="pill">Links to: SmartSOP RAG, Project 9 tomorrow</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="68"> Mark Day 68 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: ANN indexes, vector DBs, filtering, BM25, hybrid + RRF, reranking, retrieval metrics</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards (contrastive training, bi- vs cross-encoder, failure modes)</td></tr>
+<tr><td>45 min</td><td>Read the 7 sections below. Do the BM25, RRF and metric examples by hand.</td></tr>
+<tr><td>40 min</td><td>Practice tasks 1–4: FAISS benchmark, BM25, RRF, reranker, metrics</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Exact vs approximate nearest-neighbour search, and how IVF, HNSW and PQ trade recall for speed and memory.</li>
+<li>What a vector database adds over a FAISS index, and when pgvector is enough.</li>
+<li>Pre- vs post-filtering on metadata, and why post-filtering can return too few results.</li>
+<li>How BM25 scores a document, and why hybrid search with Reciprocal Rank Fusion beats dense-only on enterprise data.</li>
+<li>Where a cross-encoder reranker fits and what it costs.</li>
+<li>Recall@k, Precision@k, MRR and nDCG, computed by hand.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Exact vs approximate nearest-neighbour search</h3>
+<p>Yesterday you computed <code>Q @ D.T</code> and took the argmax. That's <strong>exact (flat, brute-force) search</strong>: compare the query with every vector. It's perfect (recall 100%) and simple, and for up to roughly a few hundred thousand vectors it's often fast enough.</p>
+<p><strong>Worked cost example.</strong> 10 million chunks, 768 dimensions:</p>
+<div class="formula">10,000,000 × 768 = 7.68 × 10⁹ multiply-adds per query</div>
+<p>Even at tens of GFLOP/s on a CPU, that's a large fraction of a second per query, before concurrency. At 50 queries per second you'd need a lot of hardware. <strong>Approximate nearest-neighbour (ANN)</strong> indexes look at only a small, well-chosen fraction of the vectors and accept that they will sometimes miss a true neighbour.</p>
+<p>ANN quality is measured as <strong>recall@k against flat search</strong>: of the true top-k (from the exact index), what fraction did the ANN index return? Every ANN index has a knob that trades this recall for latency. Every design discussion is about the <strong>recall–latency–memory triangle</strong>: you can pick two to optimize, and the third pays.</p>
+
+<h3>2. FAISS index types: Flat, IVF, HNSW, PQ</h3>
+<p><a href="https://github.com/facebookresearch/faiss">FAISS</a> (Meta) is the reference library. Most vector databases use the same ideas internally, so learn them once here.</p>
+
+<p><strong>IVF (inverted file index): "only search the right neighbourhoods".</strong> Analogy: a library sorted into 1,000 sections. To find a book, you go to the 10 most promising sections, not every shelf.</p>
+<ol>
+<li><strong>Train:</strong> run K-Means (Day 29) on a sample of vectors to get <code>nlist</code> centroids.</li>
+<li><strong>Add:</strong> assign every vector to its nearest centroid's list ("posting list").</li>
+<li><strong>Search:</strong> compare the query with all centroids, pick the <code>nprobe</code> nearest, and search only the vectors in those lists, exactly.</li>
+</ol>
+<div class="formula">vectors scanned ≈ N × nprobe / nlist
+N = 10M, nlist = 1000, nprobe = 10  →  ≈ 100,000 vectors (1%) + 1,000 centroid comparisons</div>
+<p>About 100× less work. The miss case: a true neighbour sits just across a cluster boundary, in a list you didn't probe. Raising <code>nprobe</code> increases recall and latency; <code>nprobe = nlist</code> is flat search again. A common rule of thumb is <code>nlist ≈ 4√N</code> to <code>16√N</code>. IVF needs a training step, and if your data drifts a lot after training, clusters get unbalanced and recall drops; you retrain periodically.</p>
+
+<p><strong>HNSW (Hierarchical Navigable Small World): "a road network with highways".</strong> Each vector is a node connected to about <code>M</code> near neighbours. Upper layers contain few nodes with long-range links (highways); the bottom layer has every node with local links (streets).</p>
+<ol>
+<li><strong>Search</strong> starts at an entry point in the top layer and greedily hops to whichever neighbour is closest to the query, until no neighbour is closer.</li>
+<li>It drops down a layer and repeats with finer links, and at the bottom layer it runs a wider search keeping a candidate list of size <code>efSearch</code>.</li>
+</ol>
+<p>It's the "six degrees of separation" idea: a few long jumps get you to the right region, then short jumps refine. Search cost grows roughly logarithmically with N. Knobs: <code>M</code> (links per node: more = better recall, more memory), <code>efConstruction</code> (build-time effort), <code>efSearch</code> (query-time candidate list: the main recall/latency dial).</p>
+<p>HNSW is the default in most vector DBs (Qdrant, Weaviate, pgvector's HNSW index, Elasticsearch/OpenSearch) because it has excellent recall at low latency and needs no training. Its costs: memory (all vectors plus the graph must be in RAM; with M = 32 roughly 64 links × 4 bytes ≈ 256 bytes extra per vector on the bottom layer, so 1M vectors of 768-d float32 = 3.07 GB of vectors + ≈0.26 GB of links), slower builds, and deletions are awkward (usually marked as tombstones).</p>
+
+<p><strong>PQ (product quantization): "compress the vectors".</strong> Split each vector into <code>m</code> sub-vectors, run K-Means with 256 centroids in each subspace, and store each sub-vector as a 1-byte centroid ID.</p>
+<div class="formula">768-d float32 = 768 × 4 = 3,072 bytes
+PQ with m = 96 sub-vectors × 8 bits = 96 bytes         → 32× smaller
+1M vectors: 3.07 GB  →  96 MB</div>
+<p>Distances are computed approximately from lookup tables, so recall drops. PQ is usually combined with IVF (<code>IVFPQ</code>) for billion-scale search, often followed by re-scoring the top candidates with the original vectors.</p>
+
+<div class="table-wrap"><table>
+<tr><th>Index</th><th>Recall</th><th>Speed</th><th>Memory</th><th>Training?</th><th>Main knob</th><th>Use when</th></tr>
+<tr><td>Flat</td><td>100%</td><td>Slow at scale (O(N))</td><td>Full vectors</td><td>No</td><td>none</td><td>&lt; ~100k–1M vectors; ground truth for evaluation</td></tr>
+<tr><td>IVF-Flat</td><td>High, tunable</td><td>Fast</td><td>Full vectors</td><td>Yes (K-Means)</td><td>nprobe</td><td>Millions of vectors, memory OK, mostly static data</td></tr>
+<tr><td>HNSW</td><td>Very high</td><td>Very fast</td><td>Vectors + graph (most)</td><td>No</td><td>efSearch, M</td><td>Default for low-latency online search</td></tr>
+<tr><td>IVF-PQ</td><td>Lower</td><td>Fast</td><td>Tiny</td><td>Yes</td><td>nprobe, m</td><td>Hundreds of millions to billions; RAM-bound</td></tr>
+</table></div>
+
+<h3>3. Vector databases: what they add</h3>
+<p>A FAISS index is a data structure in your process's memory. A <strong>vector database</strong> wraps an ANN index with what a production system needs:</p>
+<ul>
+<li><strong>Persistence and CRUD:</strong> insert, update and delete documents without rebuilding; survive restarts.</li>
+<li><strong>Metadata storage and filtering:</strong> "only chunks where <code>product = 'credit_card'</code> and <code>effective_date ≥ 2025-01-01</code>".</li>
+<li><strong>Scaling:</strong> sharding, replication, backups, access control, multi-tenancy.</li>
+<li>Often built-in <strong>hybrid search</strong> (sparse + dense) and quantization options.</li>
+</ul>
+<div class="table-wrap"><table>
+<tr><th>Option</th><th>What it is</th><th>Good for</th></tr>
+<tr><td>Chroma</td><td>Lightweight, embedded or server, Python-first</td><td>Prototypes, notebooks, small apps</td></tr>
+<tr><td>pgvector</td><td>Postgres extension: <code>vector</code> column + HNSW/IVFFlat indexes</td><td>You already run Postgres; need joins, transactions, SQL filters; up to roughly tens of millions of vectors</td></tr>
+<tr><td>Qdrant</td><td>Open-source dedicated vector DB (Rust)</td><td>Strong filtering, self-hosting in your VPC, high QPS</td></tr>
+<tr><td>Weaviate</td><td>Open-source vector DB with built-in hybrid and modules</td><td>Hybrid search out of the box, schema-based apps</td></tr>
+<tr><td>Pinecone</td><td>Fully managed SaaS</td><td>No ops team; data can leave your network</td></tr>
+</table></div>
+<div class="note"><strong>Bank lens.</strong> Data residency and access control often decide this before performance does. Customer or internal policy text may not be allowed in a third-party SaaS. pgvector inside an approved Postgres, or a self-hosted Qdrant/Weaviate/OpenSearch, is a common outcome. Row-level permissions ("this RM can only see these documents") must be enforced at retrieval time, typically via metadata filters.</div>
+
+<h3>4. Metadata filtering: pre vs post</h3>
+<p>Suppose you want the top 5 chunks about "foreclosure charges" but only from <code>doc_type = 'home_loan'</code>, which is 2% of the corpus.</p>
+<ul>
+<li><strong>Post-filtering:</strong> ANN search for the top k, then drop results that fail the filter. Simple, fast. But if you fetch top 5 and only 2% match, you'll typically get 0 results. You must over-fetch (top 500) and hope, which wastes work and still isn't guaranteed.</li>
+<li><strong>Pre-filtering:</strong> restrict the candidate set to documents that pass the filter, then search only among them. Always returns k results if they exist. But a restrictive filter can break ANN structures: an HNSW graph with 98% of nodes "forbidden" becomes disconnected, and the greedy walk stalls. With a very selective filter, brute-force over the filtered subset is often best.</li>
+</ul>
+<p>Good vector DBs do <strong>filtered search</strong> inside the index (checking the filter during graph traversal, adding extra links per payload value, or switching to brute force when the filter is very selective). In an interview, say: "post-filtering risks too few results, pre-filtering risks slow or broken ANN search; I'd use the DB's integrated filtering and test recall on selective filters". Also, for permissions, filtering must be enforced, never left to the LLM.</p>
+
+<h3>5. BM25: sparse retrieval that still wins</h3>
+<p><strong>Intuition.</strong> BM25 is a refined TF-IDF (Day 50). A document scores high for a query if it contains the query's words, especially <em>rare</em> words, several times, and isn't padded with lots of other text. The vectors are "sparse": one dimension per vocabulary word, mostly zeros. It's served from an inverted index (word → list of documents), as in Elasticsearch/OpenSearch/Lucene.</p>
+<div class="formula">score(q, d) = Σ over query terms t:  IDF(t) × tf(t,d)·(k₁+1) / ( tf(t,d) + k₁·(1 − b + b·|d|/avgdl) )
+
+IDF(t) = ln( 1 + (N − n(t) + 0.5) / (n(t) + 0.5) )        (Lucene form)
+tf = count of t in d,  |d| = doc length,  avgdl = average doc length,  k₁ ≈ 1.2–2.0,  b ≈ 0.75</div>
+<p><strong>Worked example.</strong> N = 1,000 documents, the term "foreclosure" appears in n = 10 of them. k₁ = 1.5, b = 0.75.</p>
+<div class="formula">IDF = ln(1 + 990.5/10.5) = ln(95.33) ≈ 4.557
+tf = 1, |d| = avgdl:   4.557 × 1·2.5 / (1 + 1.5)        = 4.557
+tf = 2, |d| = avgdl:   4.557 × 2·2.5 / (2 + 1.5)        = 6.511
+tf = 10, |d| = avgdl:  4.557 × 10·2.5 / (10 + 1.5)      = 9.907
+tf = 2, |d| = 2·avgdl: 4.557 × 5 / (2 + 1.5·(0.25+1.5)) = 4.927
+A common word in 500 of 1,000 docs: IDF = ln(1 + 500.5/500.5) = ln 2 ≈ 0.693</div>
+<p>Three lessons: rare terms dominate (IDF 4.56 vs 0.69); repeating a term has <strong>diminishing returns</strong> (10 occurrences ≈ 2× one occurrence, not 10×; k₁ controls this saturation); and long documents are penalized (b controls it).</p>
+<p><strong>Where BM25 beats dense retrieval:</strong> exact identifiers ("MCC 6011", "Form 15G", "RBI/2023-24/53"), product names, rare jargon, error codes, names, and any query where the precise word matters. <strong>Where dense wins:</strong> paraphrases and vocabulary mismatch ("my card got swallowed by the ATM" vs a policy titled "card retention at ATMs").</p>
+
+<h3>6. Hybrid search with Reciprocal Rank Fusion, then reranking</h3>
+<p>Dense and BM25 make <em>different</em> mistakes, so combining them raises recall. The problem: their scores aren't comparable (cosine ∈ [−1, 1], BM25 ∈ [0, ∞) and query-dependent). Two ways to combine:</p>
+<ul>
+<li><strong>Score fusion:</strong> normalize each (min-max per query) and take a weighted sum, α·dense + (1−α)·bm25. Requires tuning α, and min-max is sensitive to outliers.</li>
+<li><strong>Reciprocal Rank Fusion (RRF):</strong> ignore scores, use only ranks.</li>
+</ul>
+<div class="formula">RRF(d) = Σ over rankers r:  1 / (k + rank_r(d))        k = 60 by convention; missing from a list → contributes 0</div>
+<p><strong>Worked example.</strong> BM25 returns [A, B, C, D]; dense returns [C, A, E, B].</p>
+<div class="formula">A: 1/(60+1) + 1/(60+2) = 0.01639 + 0.01613 = 0.03252
+C: 1/(60+3) + 1/(60+1) = 0.01587 + 0.01639 = 0.03227
+B: 1/(60+2) + 1/(60+4) = 0.01613 + 0.01563 = 0.03175
+E:            1/(60+3) = 0.01587
+D: 1/(60+4)            = 0.01563
+Fused ranking: A, C, B, E, D</div>
+<p>Documents that both retrievers like rise to the top; a document strongly preferred by only one (E, D) still appears. The constant k = 60 dampens the advantage of rank 1 over rank 2, so one retriever's top hit can't dominate. RRF is robust, needs no tuning or score calibration, and is the default hybrid method in many systems.</p>
+<p><strong>Reranking.</strong> Retrieval (hybrid) maximizes <em>recall</em>: get the right chunk somewhere in the top 50. A <strong>cross-encoder reranker</strong> (Day 67) then scores each (query, chunk) pair jointly and reorders them for <em>precision</em>; you send only the top 3–8 to the LLM. Typical pipeline:</p>
+<div class="formula">query → [BM25 top 50] + [dense top 50] → RRF → top 50 → cross-encoder → top 5 → LLM</div>
+<p>Rerankers usually give a large lift in MRR/nDCG. The cost is latency (50 forward passes, batched), so tune the rerank depth: reranking 20 vs 100 candidates trades a little recall for a lot of latency. Options: open models (<code>cross-encoder/ms-marco-MiniLM-L6-v2</code>, <code>BAAI/bge-reranker-base</code>) or hosted rerank APIs.</p>
+<p><strong>Worked latency budget.</strong> A customer-service assistant has a 2-second budget for the whole answer, and the LLM generation alone takes about 1.4 s. That leaves roughly 600 ms for everything before it. A plausible split on modest hardware:</p>
+<div class="table-wrap"><table>
+<tr><th>Step</th><th>Typical time</th><th>Notes</th></tr>
+<tr><td>Embed the query (small bi-encoder)</td><td>5–20 ms</td><td>One forward pass; GPU or a quantized CPU model</td></tr>
+<tr><td>HNSW search, top 50</td><td>1–10 ms</td><td>Grows with efSearch and filters</td></tr>
+<tr><td>BM25 search, top 50</td><td>5–30 ms</td><td>Inverted index in OpenSearch/Elasticsearch or the DB's sparse index</td></tr>
+<tr><td>RRF fusion</td><td>&lt; 1 ms</td><td>Pure Python over 100 IDs</td></tr>
+<tr><td>Cross-encoder rerank of 50</td><td>50–300 ms</td><td>Dominant cost; depends on model size, chunk length and hardware</td></tr>
+</table></div>
+<p>The reranker is the only step that can blow the budget, so it's the one you tune: rerank depth (20 vs 50 vs 100), a smaller reranker, shorter chunks, or running it on a GPU. The numbers above are illustrative orders of magnitude; measure your own p50 and p95.</p>
+<p><strong>Common hybrid pitfalls.</strong></p>
+<ul>
+<li><strong>Tokenization destroys codes.</strong> A default tokenizer may split "PL-EMI-STD-07" into "pl", "emi", "std", "07", and match thousands of irrelevant documents on "07". Keep identifiers whole (a custom analyzer, or index the code as a separate keyword field).</li>
+<li><strong>Different chunk sets.</strong> Fusion assumes both retrievers rank the <em>same</em> chunk IDs. If BM25 indexes whole documents and dense indexes 500-token chunks, RRF can't line them up.</li>
+<li><strong>Weighting blindly.</strong> Weighted RRF (multiplying one retriever's term by a weight) or α in score fusion should be tuned on a golden set, not guessed. Start with plain RRF.</li>
+<li><strong>Reranking only what fits.</strong> A reranker can only reorder what retrieval found. If Recall@50 is 70%, no reranker gets you above 70% of queries answerable. Fix recall first, precision second.</li>
+</ul>
+<div class="warn"><strong>Interview trap / project connection: SmartSOP.</strong> Expect: "Was SmartSOP dense-only? What happened when a user asked about a specific SOP number or form code? Did you use a reranker? How did you know retrieval was good, as opposed to the final answer?" A strong answer separates <em>retrieval</em> quality (Recall@k, MRR on labelled queries) from <em>generation</em> quality, explains why IDs and jargon motivate hybrid search, and gives the latency budget for reranking. If SmartSOP was dense-only, say so, and describe the hybrid + rerank design and how you'd measure its gain (you build exactly this in Project 9 tomorrow).</div>
+
+<h3>7. Retrieval metrics: Recall@k, Precision@k, MRR, nDCG</h3>
+<p>You need a <strong>golden set</strong>: queries with their known relevant documents (Day 66). Then for each query:</p>
+<div class="formula">Recall@k    = (# relevant in top k) / (# relevant total)
+Precision@k = (# relevant in top k) / k
+RR          = 1 / (rank of the first relevant result)   (0 if none in the list)
+MRR         = mean of RR over queries
+DCG@k       = Σᵢ₌₁ᵏ relᵢ / log₂(i + 1)
+nDCG@k      = DCG@k / IDCG@k     (IDCG = DCG of the ideal ordering)</div>
+<p><strong>Worked example.</strong> Relevant = {d2, d5, d8}. Retrieved top 5 = [d2, d7, d5, d1, d9].</p>
+<div class="formula">Hits at ranks 1 and 3.
+Recall@5    = 2/3 = 0.667
+Precision@5 = 2/5 = 0.4
+RR          = 1/1 = 1.0
+DCG@5       = 1/log₂2 + 1/log₂4 = 1 + 0.5 = 1.5
+IDCG@5      = 1/log₂2 + 1/log₂3 + 1/log₂4 = 1 + 0.631 + 0.5 = 2.131
+nDCG@5      = 1.5 / 2.131 = 0.704</div>
+<p>If three queries have RR = 1, 1/3, 0, then MRR = (1 + 0.333 + 0)/3 = 0.444.</p>
+<div class="table-wrap"><table>
+<tr><th>Metric</th><th>Answers</th><th>Use for</th></tr>
+<tr><td>Recall@k</td><td>Did the right chunks make it into the top k at all?</td><td>RAG retrieval stage: the LLM can't use what isn't retrieved. The main metric before reranking.</td></tr>
+<tr><td>Precision@k</td><td>How much of the top k is noise?</td><td>Context pollution and token cost in RAG</td></tr>
+<tr><td>MRR</td><td>How high is the <em>first</em> relevant result?</td><td>Single-answer lookups (FAQ, "the" policy clause)</td></tr>
+<tr><td>nDCG@k</td><td>Is the whole ranking good, with graded relevance and position discount?</td><td>Multiple relevant docs with different usefulness (0 = irrelevant, 1 = partial, 2 = perfect)</td></tr>
+</table></div>
+<div class="tip">MRR only looks at the first relevant hit and ignores everything after it. nDCG rewards every relevant doc, weights them by graded relevance, and discounts by position. Report latency (p50/p95) next to every quality metric: a retrieval change is only good if it fits the budget.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Notebook <code>week10/day68_vector_search.ipynb</code>. Install: <code>pip install -U faiss-cpu rank_bm25 sentence-transformers datasets</code>. Corpus: the 10,003 banking77 training texts as "chunks"; queries: 300 test texts. A retrieved document counts as relevant if it has the same intent label as the query, so use Hit@5 (at least one relevant in top 5) and MRR@10 rather than Recall@k (each intent has ~130 relevant docs).</p>
+
+<div class="card"><h4>Task 1: Embed and benchmark Flat vs IVF vs HNSW (15 min)</h4>
+<pre><code>import numpy as np, time, faiss
+from datasets import load_dataset
+from sentence_transformers import SentenceTransformer
+
+ds = load_dataset("PolyAI/banking77")
+docs   = list(ds["train"]["text"]);  doc_lab = np.array(list(ds["train"]["label"]))
+test   = ds["test"].shuffle(seed=0).select(range(300))
+qtexts = list(test["text"]);         q_lab   = np.array(list(test["label"]))
+
+model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+D = model.encode(docs,   batch_size=128, normalize_embeddings=True).astype("float32")  # (10003, 384)
+Q = model.encode(qtexts, batch_size=128, normalize_embeddings=True).astype("float32")
+d, k = D.shape[1], 10
+
+def timed_search(index, Q, k):
+    t0 = time.perf_counter(); S, I = index.search(Q, k)
+    return I, 1000 * (time.perf_counter() - t0) / len(Q)
+
+flat = faiss.IndexFlatIP(d); flat.add(D)
+I_true, ms = timed_search(flat, Q, k)
+print("Flat", round(ms, 3), "ms/query")
+
+def recall_vs_flat(I):        # fraction of the exact top-k that the ANN index found
+    return np.mean([len(set(a) &amp; set(b)) / k for a, b in zip(I, I_true)])
+
+# TODO: IVF with nlist=100; sweep nprobe in [1, 4, 16, 64]
+# TODO: HNSW with M=32; sweep hnsw.efSearch in [16, 64, 256]
+# print recall_vs_flat and ms/query for each setting</code></pre>
+<p><strong>Observe:</strong> IVF recall rises with nprobe (nprobe = 100 = flat); HNSW recall is near 1.0 already at modest efSearch. At 10k vectors everything is sub-millisecond, so the latency differences are small; the <em>shape</em> of the trade-off is what matters, and it becomes dramatic at millions of vectors.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>nlist = 100
+quantizer = faiss.IndexFlatIP(d)
+ivf = faiss.IndexIVFFlat(quantizer, d, nlist, faiss.METRIC_INNER_PRODUCT)
+ivf.train(D); ivf.add(D)
+for nprobe in [1, 4, 16, 64]:
+    ivf.nprobe = nprobe
+    I, ms = timed_search(ivf, Q, k)
+    print(f"IVF nprobe={nprobe:3d}  recall@10={recall_vs_flat(I):.3f}  {ms:.3f} ms/q")
+
+hnsw = faiss.IndexHNSWFlat(d, 32, faiss.METRIC_INNER_PRODUCT)
+hnsw.hnsw.efConstruction = 200
+hnsw.add(D)                                   # no training needed
+for ef in [16, 64, 256]:
+    hnsw.hnsw.efSearch = ef
+    I, ms = timed_search(hnsw, Q, k)
+    print(f"HNSW efSearch={ef:3d}  recall@10={recall_vs_flat(I):.3f}  {ms:.3f} ms/q")
+
+# optional: compressed IVF-PQ (384 dims / 48 sub-vectors, 8 bits each = 48 bytes per vector)
+ivfpq = faiss.IndexIVFPQ(faiss.IndexFlatIP(d), d, nlist, 48, 8, faiss.METRIC_INNER_PRODUCT)
+ivfpq.train(D); ivfpq.add(D); ivfpq.nprobe = 16
+I, ms = timed_search(ivfpq, Q, k)
+print(f"IVFPQ recall@10={recall_vs_flat(I):.3f}  {ms:.3f} ms/q  (vs 1536 bytes/vector float32)")</code></pre>
+<p>FAISS needs <code>float32</code>, C-contiguous arrays. IVF must be trained before <code>add</code>. Because vectors are normalized, inner product = cosine. Expect IVF-PQ recall noticeably below the others: that's the price of 32× compression.</p></div></details></div>
+
+<div class="card"><h4>Task 2: BM25 and RRF hybrid (15 min)</h4>
+<pre><code>import re
+from rank_bm25 import BM25Okapi
+
+def tok(s): return re.findall(r"[a-z0-9]+", s.lower())
+bm25 = BM25Okapi([tok(t) for t in docs])
+
+def bm25_topk(q, k=50):
+    s = bm25.get_scores(tok(q)); return np.argsort(-s)[:k]
+
+def dense_topk(qvec, k=50):
+    _, I = flat.search(qvec[None, :], k); return I[0]
+
+def rrf(rankings, k=60, top=50):
+    # rankings: list of arrays of doc ids, best first. Return fused doc ids, best first.
+    ...
+
+def hit_and_rr(ranked, true_label, k_hit=5, k_rr=10):
+    rel = doc_lab[ranked] == true_label
+    hit = rel[:k_hit].any()
+    first = np.flatnonzero(rel[:k_rr])
+    return hit, (1 / (first[0] + 1) if len(first) else 0.0)
+
+# TODO: for each of the 300 queries, compute Hit@5 and RR@10 for dense, BM25, hybrid. Print the means.</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from collections import defaultdict
+
+def rrf(rankings, k=60, top=50):
+    score = defaultdict(float)
+    for ranking in rankings:
+        for r, doc in enumerate(ranking, start=1):
+            score[doc] += 1.0 / (k + r)
+    return np.array(sorted(score, key=score.get, reverse=True)[:top])
+
+results = {"dense": [], "bm25": [], "hybrid": []}
+for i, q in enumerate(qtexts):
+    dn, bm = dense_topk(Q[i]), bm25_topk(q)
+    for name, ranked in [("dense", dn), ("bm25", bm), ("hybrid", rrf([dn, bm]))]:
+        results[name].append(hit_and_rr(ranked, q_lab[i]))
+for name, r in results.items():
+    r = np.array(r)
+    print(f"{name:7s} Hit@5={r[:,0].mean():.3f}  MRR@10={r[:,1].mean():.3f}")</code></pre>
+<p>On banking77 (short paraphrased queries, few IDs) dense usually beats BM25 clearly, and hybrid lands close to dense, sometimes slightly above or below. That's an honest lesson: hybrid helps most when queries contain exact terms the dense model can't handle (codes, names, jargon). Try adding 10 queries with made-up product codes to both the corpus and the queries and re-run to see BM25's value.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Cross-encoder reranking and its latency (10 min)</h4>
+<pre><code>from sentence_transformers import CrossEncoder
+ce = CrossEncoder("cross-encoder/ms-marco-MiniLM-L6-v2")
+
+def rerank(q, cand_ids, top=10):
+    scores = ce.predict([(q, docs[j]) for j in cand_ids], batch_size=64)
+    return cand_ids[np.argsort(-scores)][:top]
+
+# TODO: for the first 100 queries, rerank the hybrid top 20. Compare MRR@10 with hybrid alone,
+#       and time the rerank step per query.</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>rr_h, rr_r, times = [], [], []
+for i in range(100):
+    cands = rrf([dense_topk(Q[i]), bm25_topk(qtexts[i])], top=20)
+    rr_h.append(hit_and_rr(cands, q_lab[i])[1])
+    t0 = time.perf_counter(); rer = rerank(qtexts[i], cands); times.append(time.perf_counter() - t0)
+    rr_r.append(hit_and_rr(rer, q_lab[i])[1])
+print("MRR hybrid", np.mean(rr_h), " reranked", np.mean(rr_r), " rerank ms p50/p95",
+      np.percentile(times, [50, 95]) * 1000)</code></pre>
+<p>Observe two things. Latency: reranking 20 pairs on CPU costs tens of milliseconds, far more than the FAISS search. Quality: this MS MARCO reranker was trained for <em>question → answer passage</em>, while our "documents" are other customer questions, so it may help less than you'd expect, or even hurt. Lesson: a reranker must match the task, and you only know by measuring on your golden set.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Metric functions (5 min)</h4>
+<p>Write <code>recall_at_k</code>, <code>precision_at_k</code>, <code>reciprocal_rank</code> and <code>ndcg_at_k</code> (binary relevance) for one query given <code>relevant</code> (a set) and <code>retrieved</code> (a list). Test on the reading example: expect 0.667, 0.4, 1.0, 0.704.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import math
+def recall_at_k(rel, ret, k):    return len(set(ret[:k]) &amp; rel) / len(rel)
+def precision_at_k(rel, ret, k): return len(set(ret[:k]) &amp; rel) / k
+def reciprocal_rank(rel, ret):
+    for i, d in enumerate(ret, start=1):
+        if d in rel: return 1 / i
+    return 0.0
+def ndcg_at_k(rel, ret, k):
+    dcg  = sum(1 / math.log2(i + 1) for i, d in enumerate(ret[:k], start=1) if d in rel)
+    idcg = sum(1 / math.log2(i + 1) for i in range(1, min(len(rel), k) + 1))
+    return dcg / idcg
+
+rel, ret = {"d2", "d5", "d8"}, ["d2", "d7", "d5", "d1", "d9"]
+print(recall_at_k(rel, ret, 5), precision_at_k(rel, ret, 5), reciprocal_rank(rel, ret), round(ndcg_at_k(rel, ret, 5), 3))</code></pre></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "IVF vs HNSW: how each finds candidates, and their knobs (nprobe; M/efSearch)" · "RRF formula and why k = 60" · "MRR vs nDCG: what nDCG captures that MRR ignores".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. How does HNSW work at a high level?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>HNSW builds a multi-layer proximity graph. Every vector is a node linked to about M of its nearest neighbours; each node is also randomly assigned a maximum layer, so upper layers are sparse with long-range links and the bottom layer contains everything with short-range links, like highways above local streets. A search starts at an entry point on the top layer, greedily moves to whichever neighbour is closer to the query until it can't improve, then descends a layer and repeats. On the bottom layer it runs a beam search with a candidate list of size efSearch and returns the best k. Cost grows roughly logarithmically with N. Trade-offs: M and efConstruction set graph quality and memory, efSearch is the query-time recall/latency dial; it needs the vectors and graph in RAM, builds are slower than IVF, deletions are awkward, and very selective filters can fragment the graph. It's the default in most vector databases because recall at low latency is excellent without training.</p></div></details></div>
+
+<div class="q"><strong>2. Why hybrid search?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Dense and sparse retrieval fail in different places. Dense embeddings handle paraphrase and vocabulary mismatch but are weak on exact identifiers, product codes, rare jargon, names and numbers, which enterprise and banking queries are full of. BM25 nails exact terms but misses synonyms and paraphrases. Running both and fusing them, usually with Reciprocal Rank Fusion because it uses ranks and needs no score calibration, gives higher recall than either alone, and it's cheap: BM25 on an inverted index adds little latency. I'd still verify on a golden set, since on purely conversational queries dense alone can match hybrid; the gain shows on queries with exact terms. After fusion I'd rerank the top candidates with a cross-encoder for precision.</p></div></details></div>
+
+<div class="q"><strong>3. When would you use pgvector vs a dedicated vector DB?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>pgvector when you already run Postgres and the scale is moderate (up to roughly tens of millions of vectors with HNSW): you get one system to operate, transactions, joins with relational data, SQL filters, existing backups and access control, which matters a lot in a bank where adding a new datastore needs security review. A dedicated vector DB (Qdrant, Weaviate, Milvus, or managed Pinecone) when vector search is the core workload at large scale or high QPS: better filtered-ANN performance, built-in hybrid search and quantization, horizontal sharding, and tuning focused on search. The cost is another system to run and keep in sync with the source of truth. I'd start with pgvector unless benchmarks on my data and latency targets showed it couldn't keep up.</p></div></details></div>
+
+<div class="q"><strong>4. Your RAG answers are wrong. How do you tell whether retrieval or generation is the problem?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Evaluate the stages separately. Build a golden set of queries with the chunks that contain the answer. Measure retrieval alone: Recall@k at the k you pass to the LLM, and MRR. If the right chunk isn't in the context for many failures, it's a retrieval problem: try hybrid search, a reranker, better chunking, a different or fine-tuned embedding model, or query rewriting. If the chunk was retrieved but the answer is still wrong, it's generation: the prompt, context ordering ("lost in the middle"), too many noisy chunks (low precision@k), or the model. Logging retrieved chunk IDs for every production query makes this diagnosis possible after launch.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> Relevant = {d1, d4}. Retrieved = [d3, d1, d7, d4, d9]. Compute Recall@5, Precision@5, and the reciprocal rank (the MRR for this single query).
+<details><summary>Answer</summary><div class="answer">Hits at ranks 2 (d1) and 4 (d4). Recall@5 = 2/2 = 1.0. Precision@5 = 2/5 = 0.4. First relevant at rank 2, so RR = 1/2 = 0.5, and MRR over this one query = 0.5.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Same example: compute nDCG@5 with binary relevance.
+<details><summary>Answer</summary><div class="answer">DCG = 1/log₂(3) + 1/log₂(5) = 0.6309 + 0.4307 = 1.0616. IDCG (both relevant at ranks 1–2) = 1/log₂2 + 1/log₂3 = 1 + 0.6309 = 1.6309. nDCG@5 = 1.0616 / 1.6309 ≈ 0.651.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A document is ranked 1st in BM25 and 3rd in dense retrieval. What's its RRF score with k = 60?
+<details><summary>Answer</summary><div class="answer">1/(60+1) + 1/(60+3) = 0.016393 + 0.015873 = 0.032266 ≈ 0.0323.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> An IVF index holds 20 million vectors with nlist = 4,000 and nprobe = 20. Roughly how many vectors are compared per query (ignoring centroid comparisons), and what fraction of the corpus is that?
+<details><summary>Answer</summary><div class="answer">20,000,000 × 20 / 4,000 = 100,000 vectors, i.e. 0.5% of the corpus (assuming balanced clusters), plus 4,000 centroid comparisons. Unbalanced clusters make the real number higher for queries near big clusters.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What's the trade-off between pre-filtering and post-filtering on metadata?
+<details><summary>Answer</summary><div class="answer">Post-filtering (ANN top k, then drop non-matching) is fast and simple but can return fewer than k results, or none, when the filter is selective, so you over-fetch and hope. Pre-filtering (restrict to matching docs, then search) guarantees k results if they exist, but restrictive filters can make ANN structures inefficient or break graph connectivity, so it may need brute force over the subset. Integrated filtered search in the vector DB, plus testing recall on selective filters, is the practical answer. Security filters (permissions) must always be enforced, never post-hoc in the LLM.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Retrieval is fast but misses exact product codes (e.g. "PL-EMI-STD-07"). What do you change?
+<details><summary>Answer</summary><div class="answer">Add sparse retrieval: BM25 over the same chunks (with a tokenizer that keeps codes intact, or adds the code as a whole token), fused with dense results via RRF. Also extract codes into a metadata field and route queries that match a code regex to an exact filter/lookup. Optionally rerank with a cross-encoder. Then add code-containing queries to the golden set and confirm Recall@5 improves without hurting the paraphrase queries.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write an RRF function that takes several ranked lists of doc IDs and returns the fused order.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from collections import defaultdict
+def rrf(rankings, k=60):
+    score = defaultdict(float)
+    for ranking in rankings:
+        for rank, doc in enumerate(ranking, start=1):
+            score[doc] += 1 / (k + rank)
+    return sorted(score, key=score.get, reverse=True)
+
+rrf([["A","B","C","D"], ["C","A","E","B"]])   # ['A', 'C', 'B', 'E', 'D']</code></pre></div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://github.com/facebookresearch/faiss/wiki/Faiss-indexes">FAISS wiki: Faiss indexes</a> <span class="src">(the summary table of index types, then the IVF and HNSW entries)</span></li>
+<li><a href="https://arxiv.org/abs/1603.09320">Malkov &amp; Yashunin: HNSW paper</a> <span class="src">(section 3 and Fig. 1: the layered search algorithm)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Okapi_BM25">Wikipedia: Okapi BM25</a> <span class="src">(the ranking function and the role of k₁ and b)</span></li>
+<li><a href="https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf">Cormack et al.: Reciprocal Rank Fusion (SIGIR 2009)</a> <span class="src">(2-page paper; the formula and why k = 60)</span></li>
+<li><a href="https://www.sbert.net/examples/sentence_transformer/applications/retrieve_rerank/README.html">Sentence-Transformers: Retrieve &amp; Re-Rank</a> <span class="src">(the bi-encoder + cross-encoder pipeline with code)</span></li>
+<li><a href="https://github.com/pgvector/pgvector">pgvector README</a> <span class="src">(HNSW vs IVFFlat index sections and the filtering notes)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Discounted_cumulative_gain">Wikipedia: Discounted cumulative gain</a> <span class="src">(DCG, IDCG and nDCG with a worked example)</span></li>
+</ul>
+
+<div class="pager"><a href="day-67.html">← Day 67: Embeddings in depth</a><a href="day-69.html">Day 69: Project 9: Hybrid semantic search →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 68 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 50 · RNNs, LSTMs, GRUs &amp; choosing architectures</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-51.html">Day 51 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 8 · Sequence models &amp; NLP · Week 8</p>
+<h1>Day 50: RNNs, LSTMs, GRUs &amp; choosing architectures</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Deep learning · sequences</span><span class="pill">Links to: transaction fraud, Artemis model choice</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="50"> Mark Day 50 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: sequences, RNNs, BPTT, LSTM, GRU, bidirectional, why attention, choosing an architecture</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards (backprop, vanishing gradients, BN vs LN from Day 47)</td></tr>
+<tr><td>45 min</td><td>Read the 8 sections below. Work the RNN and LSTM numeric examples by hand.</td></tr>
+<tr><td>40 min</td><td>Practice tasks 1–4: by-hand RNN, parameter counts, LSTM vs GBM on transaction sequences</td></tr>
+<tr><td>10 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>How an RNN carries a hidden state through time, and why the same weights are reused at every step.</li>
+<li>Why gradients vanish or explode through backprop through time, with a number to show it.</li>
+<li>The three LSTM gates and the cell state, and exactly why the additive cell update fixes vanishing gradients.</li>
+<li>LSTM vs GRU, and when a bidirectional RNN is (and isn't) allowed.</li>
+<li>Why transformers replaced RNNs for text, and when an LSTM is still a sensible choice.</li>
+<li>An architecture-selection table you can recite in an interview: tabular, images, text, time series, streams.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Sequential data: what's different about it</h3>
+<p>So far, most of your models took one fixed-size row and produced one prediction. A customer's credit features went in, and a default probability came out. The order of the columns didn't matter. Shuffle them and the model learns the same thing.</p>
+<p>Sequential data breaks both assumptions:</p>
+<ul>
+<li><strong>Order carries meaning.</strong> "Card blocked, then refund requested" is a different story from "refund requested, then card blocked". "Not bad" is different from "bad, not".</li>
+<li><strong>Length varies.</strong> One customer has 3 transactions this week, another has 300. One email is 12 words, another is 600.</li>
+<li><strong>Dependencies can be far apart.</strong> In "The payment I made to the landlord on Monday, which the app said was successful, <em>has not arrived</em>", the subject and the verb are 15 words apart.</li>
+</ul>
+<p>Examples in banking: a card's transaction stream (fraud), a customer's monthly balances (churn, default), the clickstream in a mobile app (drop-off), a support email (intent), a time series of daily cash withdrawals at an ATM (forecasting).</p>
+<p>There are two broad ways to handle a sequence:</p>
+<ol>
+<li><strong>Flatten it into features</strong>: count, mean, max, "amount of the last transaction", "number of foreign transactions in the last 24 h". Then use a GBM. This is what most bank fraud systems still do, and it works very well when you know which features matter.</li>
+<li><strong>Feed the raw sequence into a model that reads it in order</strong>: RNN, LSTM, GRU, 1-D CNN, or transformer. The model learns the features itself, including order-dependent ones you didn't think of.</li>
+</ol>
+<p>Today is about option 2, and about knowing when option 1 is the better call.</p>
+
+<h3>2. The recurrent neural network (RNN)</h3>
+<p><strong>Intuition.</strong> Think of reading a statement line by line with a notepad. After each line you update your notes ("three small payments in a row, all online, hmm"). You don't re-read the whole statement each time. You read the new line, look at your notes, and write new notes. The notepad is the <strong>hidden state</strong> <code>h_t</code>. The rule for updating the notes is the same for every line. That's <strong>weight sharing over time</strong>.</p>
+<div class="formula">h_t = tanh( W_xh · x_t  +  W_hh · h_(t−1)  +  b_h )
+ŷ   = W_hy · h_T + b_y          (many-to-one: classify the whole sequence)
+
+x_t  : input at step t        (size d, e.g. 4 transaction features)
+h_t  : hidden state at step t (size H, e.g. 32)
+W_xh : H × d     W_hh : H × H     b_h : H
+The SAME W_xh, W_hh, b_h are used at every time step.</div>
+<p>Because the weights are shared, the number of parameters doesn't depend on the sequence length. A 5-step sequence and a 500-step sequence use the same model. That's what lets an RNN handle variable-length input. It's the same trick a CNN uses across space (one kernel slid over the whole image), applied across time.</p>
+<p><strong>Worked example (scalar RNN).</strong> Take d = H = 1, input weight w = 0.5, recurrent weight u = 0.8, bias 0, start with h₀ = 0. Input sequence x = [1, 0.5, −1].</p>
+<div class="formula">h₁ = tanh(0.5·1    + 0.8·0)      = tanh(0.5)    = 0.4621
+h₂ = tanh(0.5·0.5  + 0.8·0.4621) = tanh(0.6197) = 0.5509
+h₃ = tanh(0.5·(−1) + 0.8·0.5509) = tanh(−0.0593) = −0.0592</div>
+<p>Notice how h₂ still "remembers" x₁ through the 0.8·h₁ term, and how the negative x₃ pulls the state back toward zero. The final state h₃ summarizes the whole sequence, and a linear layer on top of it gives the prediction.</p>
+<p><strong>Parameter count.</strong> For input size d and hidden size H, a vanilla RNN layer has H·d + H·H + H weights (PyTorch stores two bias vectors, so it reports H·d + H·H + 2H). For d = 100, H = 128: PyTorch reports 12,800 + 16,384 + 256 = <strong>29,440</strong>.</p>
+<p><strong>Shapes of RNN problems.</strong></p>
+<div class="table-wrap"><table>
+<tr><th>Pattern</th><th>Example</th><th>What you use</th></tr>
+<tr><td>Many-to-one</td><td>Classify a transaction sequence as fraud; classify an email's intent</td><td>Final hidden state h_T (or pooled states) → linear layer</td></tr>
+<tr><td>Many-to-many (aligned)</td><td>Tag each token with an entity label (NER); flag each transaction</td><td>Every h_t → linear layer</td></tr>
+<tr><td>Many-to-many (seq2seq)</td><td>Translation, summarization</td><td>Encoder RNN → decoder RNN (Day 54)</td></tr>
+<tr><td>One-to-many</td><td>Generate text from a starting token</td><td>Feed each output back as the next input</td></tr>
+</table></div>
+
+<h3>3. Backprop through time (BPTT) and why gradients vanish</h3>
+<p>To train an RNN, you <strong>unroll</strong> it: draw one copy of the cell per time step, each copy sharing the same weights. Now it's just a deep feed-forward network with T layers, and you run ordinary backprop on it. That's <strong>backpropagation through time</strong>. Because the weights are shared, the gradient for W_hh is the <em>sum</em> of the gradients from every time step.</p>
+<p>The problem appears when you ask how much the loss at the end depends on an early input. By the chain rule:</p>
+<div class="formula">∂h_T / ∂h_1 = ∏ (t = 2..T)  ∂h_t / ∂h_(t−1)
+            = ∏  diag(tanh′(a_t)) · W_hh
+
+Scalar case:   ∂h_T / ∂h_1 = ∏  u · tanh′(a_t)        with 0 &lt; tanh′ ≤ 1</div>
+<p>It's a product of T − 1 factors. If each factor is a bit below 1, the product shrinks exponentially. If each is a bit above 1, it blows up.</p>
+<div class="formula">factor 0.9 for 50 steps:  0.9⁵⁰ ≈ 0.0052     (the signal from step 1 is ~0.5% of what it was)
+factor 1.1 for 50 steps:  1.1⁵⁰ ≈ 117.4      (the gradient explodes)</div>
+<p>For matrices, the "factor" is governed by the largest singular value of W_hh times the tanh derivatives. Since tanh′ ≤ 1 and is often much smaller when the unit saturates, <strong>vanishing is the common case</strong>. The practical effect: a vanilla RNN learns dependencies across maybe 5–10 steps, and it can't learn that the word 30 tokens back matters.</p>
+<div class="table-wrap"><table>
+<tr><th>Problem</th><th>Symptom</th><th>Fix</th></tr>
+<tr><td>Exploding gradients</td><td>Loss suddenly becomes NaN or jumps; huge gradient norms</td><td><strong>Gradient clipping</strong> (<code>clip_grad_norm_</code>), lower learning rate</td></tr>
+<tr><td>Vanishing gradients</td><td>Model ignores early inputs; long-range accuracy is no better than a short window</td><td><strong>Gated cells</strong> (LSTM/GRU), shorter sequences, attention, skip connections</td></tr>
+<tr><td>Very long sequences (cost)</td><td>Training is slow and memory-hungry</td><td><strong>Truncated BPTT</strong>: backprop only k steps; carry the state forward but detach it</td></tr>
+</table></div>
+<div class="note">Clipping fixes exploding gradients but does nothing for vanishing ones. You can't "clip up" a gradient that is 0.005 because the information is already lost in the product. Vanishing needs an architectural fix, which is what the LSTM is.</div>
+
+<h3>4. The LSTM: a memory with gates</h3>
+<p><strong>Intuition.</strong> The LSTM adds a second state, the <strong>cell state</strong> <code>c_t</code>, which works like a conveyor belt running along the whole sequence. Information can ride on the belt for many steps with very little change. Three <strong>gates</strong>, each a sigmoid producing numbers between 0 and 1, decide what happens to the belt at each step:</p>
+<ul>
+<li><strong>Forget gate f_t</strong>: how much of the old memory to keep (1 = keep everything, 0 = wipe it).</li>
+<li><strong>Input gate i_t</strong>: how much of the new candidate information g_t to write.</li>
+<li><strong>Output gate o_t</strong>: how much of the memory to expose as the hidden state h_t right now.</li>
+</ul>
+<p>Analogy: a fraud analyst's case notes. The forget gate decides "the customer's travel note from last month is no longer relevant". The input gate decides "this 3 a.m. foreign transaction is worth writing down". The output gate decides "for the decision right now, the relevant part of my notes is the card-testing pattern".</p>
+<div class="formula">f_t = σ( W_f · [h_(t−1), x_t] + b_f )        forget gate
+i_t = σ( W_i · [h_(t−1), x_t] + b_i )        input gate
+g_t = tanh( W_g · [h_(t−1), x_t] + b_g )     candidate memory
+o_t = σ( W_o · [h_(t−1), x_t] + b_o )        output gate
+
+c_t = f_t ⊙ c_(t−1)  +  i_t ⊙ g_t            ← ADDITIVE update of the cell
+h_t = o_t ⊙ tanh(c_t)
+
+[h, x] = concatenation,  ⊙ = element-wise product,  σ = sigmoid</div>
+<p><strong>Worked example (one step, scalar).</strong> Suppose the previous cell state is c₀ = 0.5 and the weights produce these pre-activations at this step: forget 1.0, input 0.0, candidate 1.0, output 0.5.</p>
+<div class="formula">f = σ(1.0)    = 0.7311
+i = σ(0.0)    = 0.5000
+g = tanh(1.0) = 0.7616
+o = σ(0.5)    = 0.6225
+
+c₁ = f·c₀ + i·g = 0.7311·0.5 + 0.5·0.7616 = 0.3655 + 0.3808 = 0.7463
+h₁ = o·tanh(c₁) = 0.6225 · tanh(0.7463)  = 0.6225 · 0.6330 = 0.3940</div>
+<p>About 73% of the old memory survived, and half of the new candidate was added on top.</p>
+<p><strong>Why this fixes vanishing gradients.</strong> Look at the gradient along the cell state:</p>
+<div class="formula">∂c_t / ∂c_(t−1) = f_t          (plus smaller indirect terms through the gates)</div>
+<p>There's no squashing tanh and no repeated multiplication by W_hh on this path. If the network learns f_t ≈ 1 for the dimensions that need long memory, the gradient flows back almost unchanged: 0.99⁵⁰ ≈ 0.6 instead of 0.9⁵⁰ ≈ 0.005. Crucially, the network <em>chooses</em> when to forget, based on the input. This is the same idea as the residual connection in ResNets and transformers (Day 48, Day 58): an additive path lets gradients skip through many steps.</p>
+<div class="tip"><strong>Practical detail:</strong> many implementations initialize the forget-gate bias to 1 (or larger), so the LSTM starts out "remembering by default". PyTorch initializes all biases uniformly, so some practitioners set the forget-bias slice manually.</div>
+<p><strong>Parameter count.</strong> There are four blocks (f, i, g, o), each a linear map from [h, x] (size H + d) to H, plus a bias:</p>
+<div class="formula">params = 4 · ( H·(H + d) + H )
+H = 128, d = 100:   4 · (128·228 + 128) = 4 · 29,312 = 117,248
+
+PyTorch nn.LSTM keeps two bias vectors per gate (b_ih and b_hh):
+                    4 · (128·100 + 128·128 + 128 + 128) = 117,760</div>
+<p>Both answers are "correct". In an interview, give the textbook formula and mention that PyTorch reports 512 more because of the duplicate biases. A bidirectional LSTM doubles it (235,520).</p>
+
+<h3>5. The GRU: a lighter gated cell</h3>
+<p>The Gated Recurrent Unit (Cho et al., 2014) merges the cell and hidden state into one, and uses two gates instead of three:</p>
+<div class="formula">z_t = σ( W_z · [h_(t−1), x_t] )                 update gate  (how much to change)
+r_t = σ( W_r · [h_(t−1), x_t] )                 reset gate   (how much past to use for the candidate)
+h̃_t = tanh( W_h · [r_t ⊙ h_(t−1), x_t] )        candidate
+h_t = (1 − z_t) ⊙ h_(t−1)  +  z_t ⊙ h̃_t           interpolate old vs new</div>
+<p>The update gate plays the role of both the forget and input gates together: whatever fraction z_t of new information you write, you forget the same fraction of the old. When z_t ≈ 0 the state is copied forward unchanged, which gives the same gradient highway as the LSTM.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>LSTM</th><th>GRU</th></tr>
+<tr><td>States</td><td>Cell c_t + hidden h_t</td><td>Hidden h_t only</td></tr>
+<tr><td>Gates</td><td>Forget, input, output (+ candidate)</td><td>Update, reset (+ candidate)</td></tr>
+<tr><td>Weight blocks</td><td>4</td><td>3 (about 25% fewer parameters)</td></tr>
+<tr><td>Params, d=100, H=128 (PyTorch)</td><td>117,760</td><td>88,320</td></tr>
+<tr><td>Speed</td><td>Slower</td><td>Faster, less memory</td></tr>
+<tr><td>Accuracy</td><td>Sometimes better on very long or complex dependencies</td><td>Usually comparable; often better on small data</td></tr>
+</table></div>
+<p>Empirical studies (e.g. Chung et al., 2014; Greff et al., "LSTM: A Search Space Odyssey") found no consistent winner. In practice, try a GRU first when you're short on data or latency, and treat the choice as a hyperparameter.</p>
+
+<h3>6. Bidirectional and stacked RNNs</h3>
+<p>A <strong>bidirectional RNN</strong> runs two RNNs: one left-to-right and one right-to-left. At each position you concatenate both hidden states, so every token's representation sees the whole sentence. In "I want to <em>dispute</em> this charge", knowing the word "charge" after "dispute" helps. Bi-LSTMs were the state of the art for tagging tasks (NER, part-of-speech) before BERT, and BERT's "bidirectional" name comes from the same idea.</p>
+<div class="warn"><strong>Interview trap: bidirectional needs the future.</strong> You can only use a bidirectional model when the whole sequence is available at prediction time, such as a finished email or a completed document. You <em>can't</em> use it to score a live transaction stream in real time, because the "backward" RNN would need transactions that haven't happened yet. Using it in training and then serving a different model, or computing it offline with future data, is a form of leakage (Day 36).</div>
+<p><strong>Stacked RNNs</strong> feed the hidden-state sequence of layer 1 into layer 2 (<code>num_layers=2</code> in PyTorch). Two or three layers is common. More than that rarely helps, and it trains slowly.</p>
+<p><strong>Variable-length batches.</strong> To batch sequences of different lengths, you pad them to the same length. You then either use <code>nn.utils.rnn.pack_padded_sequence</code> so the RNN skips padding, or you pick the hidden state at each sequence's true last position. If you just take the state at the final padded position, the model reads a run of zeros before predicting, which quietly hurts accuracy.</p>
+
+<h3>7. The limits of RNNs, and the motivation for attention</h3>
+<p>LSTMs dominated NLP from about 2014 to 2018. Then transformers replaced them. Four reasons:</p>
+<ol>
+<li><strong>Sequential computation.</strong> h_t needs h_(t−1). For a 512-token email, that's 512 steps that can't run in parallel. GPUs are good at doing thousands of things at once, so RNNs leave most of the GPU idle. A transformer processes all positions in one matrix multiplication.</li>
+<li><strong>Long-range dependencies are still hard.</strong> Gating helps, but information from 200 steps back still has to survive 200 updates. In self-attention, any two positions are connected directly, in one step.</li>
+<li><strong>The fixed-size bottleneck.</strong> In seq2seq, the encoder must squeeze a whole sentence into one vector h_T (Day 54). Attention lets the decoder look back at every encoder state.</li>
+<li><strong>Pretraining at scale.</strong> Because transformers parallelize, people could pretrain them on billions of words (BERT, GPT) and fine-tune them. That transfer-learning effect is the biggest reason they won.</li>
+</ol>
+<p>The cost is that self-attention compares every token with every other token, which is O(n²) in sequence length. RNNs are O(n) and need only a fixed-size state at inference. That's why RNN-like ideas came back in "state-space models" (e.g. Mamba) for very long sequences.</p>
+
+<h3>8. Choosing an architecture</h3>
+<p>Interviewers at banks love "which model would you use for X?" The strong answer starts from the data type and the constraints (data size, latency, interpretability), not from what's fashionable.</p>
+<div class="table-wrap"><table>
+<tr><th>Data</th><th>Default first choice</th><th>Strong alternative</th><th>Why</th></tr>
+<tr><td>Tabular (credit, KYC, transactions aggregated per customer)</td><td>GBM (XGBoost / LightGBM / CatBoost)</td><td>Logistic regression (for explainability), MLP</td><td>Trees handle mixed types, missing values, and sharp thresholds. They win most tabular benchmarks (Day 49).</td></tr>
+<tr><td>Images (cheques, ID documents)</td><td>Pretrained CNN (ResNet / EfficientNet), fine-tuned</td><td>Vision transformer (ViT) if there's lots of data</td><td>Locality and translation equivariance; transfer learning works with little data.</td></tr>
+<tr><td>Text (emails, chats, complaints)</td><td>Pretrained transformer: sentence embeddings + linear model, or a fine-tuned BERT-style encoder</td><td>TF-IDF + logistic regression as the baseline; LLM zero/few-shot for low-volume or label-free cases</td><td>Pretrained language knowledge. TF-IDF is a cheap baseline that's hard to beat by much.</td></tr>
+<tr><td>Small or medium time series (daily volumes, demand)</td><td>Seasonal naive / ETS / ARIMA, or a GBM on lag features</td><td>LSTM / temporal transformer only with many related series</td><td>Classical models need little data and are easy to backtest (Day 37).</td></tr>
+<tr><td>Event streams scored in real time (transactions, app events)</td><td>GBM on rolling-window features</td><td>Small LSTM/GRU carrying a state per card, or a small transformer over the last N events</td><td>An RNN's state update is O(1) per new event, which suits streaming on CPU.</td></tr>
+<tr><td>Long documents, generation, translation</td><td>Transformer (encoder for understanding, decoder for generation)</td><td>None really, at modern scale</td><td>Parallel training, pretraining, long-range attention.</td></tr>
+</table></div>
+<p><strong>When an LSTM is still fine in 2026:</strong> small sequential data where pretraining doesn't apply (sensor or transaction features, not text), on-device or CPU-only scoring with a tight latency budget, streaming where you update a per-entity state with each new event instead of re-reading history, and as a strong, cheap baseline next to a transformer.</p>
+
+<div class="warn"><strong>Project connection: Artemis, and "why not deep learning?"</strong> Artemis classified emails with embeddings + XGBoost. An interviewer may ask:
+<ul>
+<li>"Why didn't you train an LSTM or fine-tune a transformer on the emails?" A strong answer covers labelled-data volume per class, latency and cost on the volume path, explainability for operations users, and the fact that pretrained embeddings already carry the language knowledge an LSTM would have to learn from scratch.</li>
+<li>"Did you try a simpler baseline?" Have a number ready for TF-IDF + logistic regression. You'll build this comparison in Project 7 (Day 56).</li>
+<li>Be honest about what you did and didn't test. "We didn't try an LSTM because pretrained embeddings were the stronger starting point for short text, and here is how I'd test it" is a good answer. Claiming you tested something you didn't is not.</li>
+</ul></div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week08/day50_rnn.ipynb</code>. You need <code>torch</code>, <code>numpy</code>, <code>scikit-learn</code>. Everything runs on a laptop CPU in a couple of minutes.</p>
+
+<div class="card"><h4>Task 1: An RNN step by hand, then in NumPy (8 min)</h4>
+<p>Reproduce the worked example from section 2. Then extend it to vectors.</p>
+<pre><code>import numpy as np
+
+def rnn_forward(X, W_xh, W_hh, b):
+    """X: (T, d). Returns all hidden states, shape (T, H)."""
+    H = W_hh.shape[0]
+    h = np.zeros(H)
+    states = []
+    for x_t in X:
+        h = ...          # one line: the RNN update
+        states.append(h)
+    return np.array(states)
+
+# scalar check from the reading: expect [0.4621, 0.5509, -0.0592]
+print(rnn_forward(np.array([[1.0], [0.5], [-1.0]]),
+                  np.array([[0.5]]), np.array([[0.8]]), np.array([0.0])).ravel().round(4))</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>h = np.tanh(W_xh @ x_t + W_hh @ h + b)</code></pre>
+<p>Then try u = 0.8 vs u = 0.3 with a long input like <code>[1] + [0]*30</code> and print h_t. With u = 0.3 the trace of the first input disappears within a few steps; that's the forward-pass version of vanishing memory.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Count parameters and check the formula (5 min)</h4>
+<pre><code>import torch.nn as nn
+count = lambda m: sum(p.numel() for p in m.parameters())
+for cls in (nn.RNN, nn.GRU, nn.LSTM):
+    print(cls.__name__, count(cls(input_size=100, hidden_size=128)))
+print("bi-LSTM", count(nn.LSTM(100, 128, bidirectional=True)))
+print("2-layer LSTM", count(nn.LSTM(100, 128, num_layers=2)))</code></pre>
+<p><strong>Expected:</strong> RNN 29,440 · GRU 88,320 · LSTM 117,760 · bi-LSTM 235,520. Before running the last line, predict the 2-layer count. (Hint: layer 2's input size is 128, not 100.)</p>
+<details><summary>Show solution</summary><div class="answer">
+<p>Layer 1: 117,760. Layer 2: 4·(128·128 + 128·128 + 256) = 132,096. Total <strong>249,856</strong>.</p></div></details></div>
+
+<div class="card"><h4>Task 3: LSTM on transaction sequences vs a GBM on aggregates (20 min)</h4>
+<p>Each "customer" has their last 20 transactions with 4 features: log-amount, hour of day, is-foreign, merchant risk. Fraud cases contain a <strong>card-testing pattern</strong>: 2–4 tiny transactions immediately followed by a large foreign one at night. To make it realistic, half of the legitimate customers have the <em>same ingredients</em> (tiny transactions and one large foreign night-time one) but scattered in time, not in that order. So the order is the signal.</p>
+<pre><code>import numpy as np, torch, torch.nn as nn, time
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.metrics import roc_auc_score, average_precision_score
+
+def make_data(n=6000, T=20, fraud_rate=0.1, seed=0):
+    rng = np.random.default_rng(seed)
+    X = np.zeros((n, T, 4), dtype=np.float32)   # log_amount, hour/24, is_foreign, merchant_risk
+    y = (rng.random(n) < fraud_rate).astype(np.int64)
+    for i in range(n):
+        base = rng.normal(3.5, 0.6)                       # this customer's typical log-amount
+        X[i, :, 0] = rng.normal(base, 0.5, T)
+        X[i, :, 1] = rng.integers(7, 23, T) / 24
+        X[i, :, 2] = rng.random(T) < 0.05
+        X[i, :, 3] = rng.beta(2, 8, T)
+        if y[i]:
+            # card testing: k tiny txns, then a big foreign night-time one
+            k = rng.integers(2, 5); s = rng.integers(0, T - k - 1)
+            X[i, s:s+k, 0] = rng.normal(0.5, 0.3, k)
+            X[i, s+k, 0] = base + rng.normal(2.0, 0.5)
+            X[i, s+k, 2] = 1
+            X[i, s+k, 1] = rng.integers(0, 5) / 24
+        elif rng.random() < 0.5:
+            # decoy: same ingredients, scattered in time
+            k = rng.integers(2, 5); idx = rng.choice(T, k + 1, replace=False)
+            if np.all(np.diff(np.sort(idx)) == 1): idx = rng.choice(T, k + 1, replace=False)
+            X[i, idx[:k], 0] = rng.normal(0.5, 0.3, k)
+            X[i, idx[k], 0] = base + rng.normal(2.0, 0.5)
+            X[i, idx[k], 2] = 1
+            X[i, idx[k], 1] = rng.integers(0, 5) / 24
+    return X, y
+
+X, y = make_data()
+ntr = 4800
+Xtr, ytr, Xte, yte = X[:ntr], y[:ntr], X[ntr:], y[ntr:]
+
+# --- (a) GBM on order-free aggregates ---
+def aggregate(X):
+    a = X[:, :, 0]
+    return np.column_stack([a.mean(1), a.std(1), a.max(1), a.min(1), a[:, -1],
+                            X[:, :, 2].sum(1), X[:, :, 1].min(1), X[:, :, 3].mean(1),
+                            (a < 1.0).sum(1)])
+gbm = HistGradientBoostingClassifier(max_iter=300, learning_rate=0.05, random_state=0)
+# TODO: fit on aggregate(Xtr), predict_proba on aggregate(Xte), print ROC-AUC and PR-AUC
+
+# --- (b) LSTM on the raw sequence ---
+class LSTMClf(nn.Module):
+    def __init__(self, d_in=4, h=32):
+        super().__init__()
+        self.lstm = nn.LSTM(d_in, h, batch_first=True)
+        self.head = nn.Linear(h, 1)
+    def forward(self, x):
+        # TODO: run the LSTM, take the final hidden state, return one logit per sequence
+        ...
+
+# TODO: standardize features with TRAIN mean/std, train 25 epochs with Adam(lr=3e-3),
+#       BCEWithLogitsLoss, batch size 64, gradient clipping at 1.0; report the same metrics</code></pre>
+<p><strong>What to observe.</strong> With the seed above you should see roughly: GBM ROC-AUC ≈ 0.80, PR-AUC ≈ 0.23; LSTM ROC-AUC ≈ 0.999, PR-AUC ≈ 0.99. Exact numbers vary a little by machine. The GBM sees the same <em>counts</em> for fraud and decoys, so it can't separate them. The LSTM reads the order.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>gbm.fit(aggregate(Xtr), ytr)
+p = gbm.predict_proba(aggregate(Xte))[:, 1]
+print("GBM  ROC-AUC %.3f  PR-AUC %.3f" % (roc_auc_score(yte, p), average_precision_score(yte, p)))
+
+class LSTMClf(nn.Module):
+    def __init__(self, d_in=4, h=32):
+        super().__init__()
+        self.lstm = nn.LSTM(d_in, h, batch_first=True)
+        self.head = nn.Linear(h, 1)
+    def forward(self, x):
+        _, (h_n, _) = self.lstm(x)          # h_n: (num_layers, batch, h)
+        return self.head(h_n[-1]).squeeze(-1)
+
+torch.manual_seed(0)
+mu, sd = Xtr.reshape(-1, 4).mean(0), Xtr.reshape(-1, 4).std(0) + 1e-6
+tr_x = torch.tensor((Xtr - mu) / sd); te_x = torch.tensor((Xte - mu) / sd)
+tr_y = torch.tensor(ytr, dtype=torch.float32)
+model = LSTMClf(); opt = torch.optim.Adam(model.parameters(), lr=3e-3)
+lossf = nn.BCEWithLogitsLoss()
+for epoch in range(25):
+    model.train(); perm = torch.randperm(len(tr_x))
+    for b in range(0, len(perm), 64):
+        idx = perm[b:b+64]
+        opt.zero_grad()
+        loss = lossf(model(tr_x[idx]), tr_y[idx])
+        loss.backward()
+        nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        opt.step()
+model.eval()
+with torch.no_grad():
+    q = torch.sigmoid(model(te_x)).numpy()
+print("LSTM ROC-AUC %.3f  PR-AUC %.3f" % (roc_auc_score(yte, q), average_precision_score(yte, q)))</code></pre>
+<p>Note that standardization uses the training statistics only, and PR-AUC is reported alongside ROC-AUC because fraud is only 10% of the data (Day 19).</p></div></details></div>
+
+<div class="card"><h4>Task 4: Give the GBM an order-aware feature, then time both (7 min)</h4>
+<p>A good feature engineer would have spotted the pattern. Add one feature: "the longest run of small transactions immediately before a large one". Refit the GBM. Then time the LSTM on single sequences.</p>
+<pre><code>def small_then_big(X):
+    a = X[:, :, 0]
+    small = a &lt; 1.2
+    big = a &gt; (np.median(a, 1, keepdims=True) + 1.0)
+    out = np.zeros(len(X))
+    for i in range(len(X)):
+        best = 0
+        for t in np.where(big[i])[0]:
+            k = 0
+            while t - k - 1 &gt;= 0 and small[i, t - k - 1]:
+                k += 1
+            best = max(best, k)
+        out[i] = best
+    return out
+
+# TODO: stack it onto aggregate(...), refit the GBM, report metrics.
+# TODO: time model(te_x[i:i+1]) for 200 single sequences under torch.no_grad()</code></pre>
+<p><strong>What to observe.</strong> The GBM jumps to ROC-AUC ≈ 0.995 and PR-AUC ≈ 0.99, about level with the LSTM. A single-sequence LSTM forward pass takes well under 1 ms on a laptop CPU.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>A2tr = np.column_stack([aggregate(Xtr), small_then_big(Xtr)])
+A2te = np.column_stack([aggregate(Xte), small_then_big(Xte)])
+g2 = HistGradientBoostingClassifier(max_iter=300, learning_rate=0.05, random_state=0).fit(A2tr, ytr)
+p2 = g2.predict_proba(A2te)[:, 1]
+print("GBM + order feature  ROC-AUC %.3f  PR-AUC %.3f" % (roc_auc_score(yte, p2), average_precision_score(yte, p2)))
+
+with torch.no_grad():
+    t = time.perf_counter()
+    for i in range(200):
+        model(te_x[i:i+1])
+    print("ms per sequence: %.2f" % ((time.perf_counter() - t) / 200 * 1000))</code></pre>
+<p><strong>The lesson to write down:</strong> sequence models learn order-dependent patterns you didn't engineer. A GBM matches them once a human encodes the pattern. In a bank, that trade-off is real: the GBM with named features is easier to explain to model-risk reviewers, and the LSTM can find patterns nobody thought of. Many fraud teams run both, or feed LSTM-derived scores into the GBM as a feature.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards to <code>flashcards.md</code>, for example: "Why does c_t = f⊙c + i⊙g stop gradients vanishing?", "LSTM params formula and the PyTorch +2H·4 bias detail", "When is a bidirectional RNN not allowed?"</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Explain the LSTM gates.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>An LSTM keeps a cell state, a memory vector that runs through time, and uses three sigmoid gates computed from the current input and the previous hidden state. The forget gate decides how much of the old cell state to keep. The input gate decides how much of a new tanh candidate to write. The cell is updated additively: c_t = f ⊙ c_(t−1) + i ⊙ g. The output gate then decides how much of tanh(c_t) to expose as the hidden state h_t, which is what the next layer sees.</p>
+<p>The key point is the additive update. The gradient along the cell is roughly f_t, with no repeated multiplication by a weight matrix and no squashing, so when the network learns f ≈ 1 it can carry information and gradients across many steps. That's why LSTMs learn long dependencies that vanilla RNNs can't. The cost is four weight blocks instead of one, so about 4× the parameters and compute of a vanilla RNN.</p></div></details></div>
+
+<div class="q"><strong>2. Why did transformers replace RNNs?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Three reasons. First, parallelism: an RNN must compute h_t after h_(t−1), so training can't parallelize over the sequence, while self-attention processes all positions in a few matrix multiplications, which GPUs do very well. Second, path length: in an RNN, information between distant tokens passes through many state updates and degrades; in attention, any two tokens interact directly in one layer. Third, and most important in practice, the parallelism made it feasible to pretrain huge models on web-scale text and fine-tune them, which gave large accuracy gains across almost every NLP task.</p>
+<p>The trade-off is cost: attention is O(n²) in sequence length and needs the whole context at inference, while an RNN is O(n) with a fixed-size state. That's why long-context research has brought back recurrent ideas such as state-space models.</p></div></details></div>
+
+<div class="q"><strong>3. When would you still use an LSTM?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>When the data is a sequence but not natural language, so pretrained transformers don't help much: for example transaction or sensor streams. When there's a tight latency or hardware budget, like CPU or on-device scoring in a few milliseconds. When it's streaming: I can keep an LSTM state per card and update it in O(1) per new transaction, instead of re-reading the last N events with attention. And when the data is small, where a small GRU or LSTM with few parameters overfits less than a transformer trained from scratch.</p>
+<p>I'd still benchmark it against a GBM on rolling-window features, because for most tabular-ish event data that baseline is very strong and easier to explain to model-risk teams.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) How do you batch variable-length sequences for an RNN?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Pad every sequence in the batch to the same length and keep the true lengths. Then either pack the batch with <code>pack_padded_sequence(x, lengths, batch_first=True, enforce_sorted=False)</code> so the RNN stops at each sequence's real end and h_n is the correct last state, or run on the padded batch and gather the output at position length−1 for each sequence. Bucketing sequences of similar length reduces wasted padding. The bug to avoid is taking the output at the final padded position, because then the model has just read a run of zero vectors. For left-to-right models some people pad on the left instead, which also makes the last position correct.</p></div></details></div>
+
+<div class="q"><strong>5. (Extra) A colleague wants an LSTM to forecast daily ATM cash demand for 300 ATMs with two years of history. What do you say?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Start with baselines: seasonal naive (same weekday last week) and a GBM on lag, rolling and calendar features (day of week, month-end, salary days, holidays), trained across all ATMs as one global model. Backtest with rolling-origin evaluation and report a scale-free metric like MASE or WAPE. Two years × 300 series is about 220k points, which is enough for a global deep model, so an LSTM or a temporal transformer is worth trying <em>after</em> the baselines. It only earns its place if it beats the GBM in the backtest by enough to justify the extra complexity. In my experience on this kind of data the GBM is usually hard to beat, and it's easier to explain and maintain.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> An LSTM has hidden size 128 and input size 100. Using the formula 4·(H·(H+d) + H), how many parameters does it have? What will <code>nn.LSTM(100, 128)</code> report, and why is it different?
+<details><summary>Answer</summary><div class="answer">
+<p>4 · (128 · 228 + 128) = 4 · (29,184 + 128) = 4 · 29,312 = <strong>117,248</strong>. Four weight blocks (forget, input, candidate, output), each mapping the concatenated [h, x] of size 228 to 128, plus one bias each.</p>
+<p>PyTorch reports <strong>117,760</strong>: it keeps two bias vectors per block (b_ih and b_hh), so it adds 4 · 128 = 512 more. The two biases are mathematically redundant; they exist for cuDNN compatibility.</p></div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What is BPTT?
+<details><summary>Answer</summary><div class="answer">Backpropagation through time: unroll the RNN over the T steps of the sequence into a deep feed-forward graph whose layers share weights, then apply ordinary backprop. The gradient for each shared weight is the sum of its gradients from every time step. Truncated BPTT limits backprop to the last k steps for long sequences (carry the hidden state forward but detach it from the graph) to save memory and time, at the cost of not learning dependencies longer than k.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> GRU vs LSTM: what's the difference?
+<details><summary>Answer</summary><div class="answer">The GRU has no separate cell state and uses two gates (update and reset) instead of three. Its update gate interpolates between the old state and a new candidate, so "forget" and "write" are tied together. It has 3 weight blocks instead of 4, so about 25% fewer parameters (88,320 vs 117,760 for d=100, H=128 in PyTorch) and it runs faster. Accuracy is usually comparable; the LSTM sometimes edges ahead on long, complex dependencies, and the GRU often does better on small datasets.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> In a scalar RNN, each backward step multiplies the gradient by about 0.9. What fraction of the gradient from step 50 reaches step 1? What if the factor is 1.1?
+<details><summary>Answer</summary><div class="answer">There are 49 or 50 multiplications depending on how you count; using 50: 0.9⁵⁰ ≈ <strong>0.0052</strong>, so about 0.5% survives (vanishing). 1.1⁵⁰ ≈ <strong>117.4</strong>, so the gradient is 117× larger (exploding). Clipping handles the second case; gating (LSTM/GRU) handles the first.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> <code>out, (h_n, c_n) = nn.LSTM(4, 32, num_layers=2, batch_first=True)(x)</code> with <code>x</code> of shape (64, 20, 4). What are the shapes of <code>out</code>, <code>h_n</code>, and <code>c_n</code>? Which slice do you feed to a classifier head?
+<details><summary>Answer</summary><div class="answer"><code>out</code>: (64, 20, 32), the top layer's hidden state at every step. <code>h_n</code> and <code>c_n</code>: (2, 64, 32), the final hidden and cell state for each of the 2 layers. Note that <code>batch_first</code> doesn't change h_n's layout. For a many-to-one classifier, use <code>h_n[-1]</code> (shape (64, 32)), the last layer's final state, which equals <code>out[:, -1, :]</code> when there's no padding.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> You need to score a user's transaction sequence in real time on CPU in under 5 ms. What architecture?
+<details><summary>Answer</summary><div class="answer">
+<p>First choice: a GBM (LightGBM/XGBoost) on rolling-window features kept in a feature store (counts and sums over the last 1 h / 24 h / 7 d, time since last transaction, new merchant, new country, amount vs the customer's median). Tree inference takes well under 1 ms, and it's explainable.</p>
+<p>If order patterns matter, add a small GRU/LSTM (hidden size 32–64) that keeps a <strong>per-card hidden state</strong>: each new transaction is one O(1) state update (sub-millisecond on CPU), and you store h (and c) per card in a fast key-value store. Don't use a bidirectional model (it needs future events). Avoid a large transformer re-reading the full history per event unless you've measured that it fits the budget. Its LSTM score can also be fed into the GBM as a feature. Measure p95/p99 latency end to end, including the feature lookup, not just model time.</p></div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why can't you use a bidirectional LSTM to flag transactions as they arrive?
+<details><summary>Answer</summary><div class="answer">The backward direction reads the sequence from the end, so the representation at transaction t depends on transactions after t. At scoring time those haven't happened yet. Training on a bidirectional model and evaluating offline would leak future information and overstate performance. Use a unidirectional model for streaming; bidirectional is fine for complete inputs like a finished email.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://colah.github.io/posts/2015-08-Understanding-LSTMs/">Chris Olah: Understanding LSTM Networks</a> <span class="src">(the whole post; the clearest gate-by-gate diagrams)</span></li>
+<li><a href="https://d2l.ai/chapter_recurrent-modern/lstm.html">Dive into Deep Learning: LSTM</a> <span class="src">(10.1, and 10.2 for GRU; read the equations and the from-scratch code)</span></li>
+<li><a href="https://d2l.ai/chapter_recurrent-neural-networks/bptt.html">Dive into Deep Learning: Backpropagation Through Time</a> <span class="src">(9.7: the gradient-product derivation and truncation)</span></li>
+<li><a href="https://karpathy.github.io/2015/05/21/rnn-effectiveness/">Andrej Karpathy: The Unreasonable Effectiveness of RNNs</a> <span class="src">(read for intuition about what hidden states learn)</span></li>
+<li><a href="https://pytorch.org/docs/stable/generated/torch.nn.LSTM.html">PyTorch <code>nn.LSTM</code> docs</a> <span class="src">(the equations, the two bias vectors, and the output shapes)</span></li>
+<li><a href="https://arxiv.org/abs/1503.04069">Greff et al.: LSTM: A Search Space Odyssey</a> <span class="src">(abstract and conclusions: which gates matter)</span></li>
+</ul>
+
+<div class="pager"><a href="day-49.html">← Day 49: Project 6: Neural nets vs GBMs + SQL CTEs</a><a href="day-51.html">Day 51: Text preprocessing &amp; tokenization →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 50 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

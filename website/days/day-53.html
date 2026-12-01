@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 53 · Word2Vec, GloVe, FastText</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-54.html">Day 54 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 8 · Sequence models &amp; NLP · Week 8</p>
+<h1>Day 53: Word embeddings: Word2Vec, GloVe, FastText</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Representation learning</span><span class="pill">Dataset: banking77</span><span class="pill">Links to: Artemis embeddings, Project 7</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="53"> Mark Day 53 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: distributional hypothesis, dense vs sparse, CBOW vs skip-gram, negative sampling, GloVe, FastText, analogies, static vs contextual, averaging</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: TF-IDF numeric example and its limits (Day 52)</td></tr>
+<tr><td>40 min</td><td>Read sections 1–9. Work the skip-gram pairs and negative-sampling loss by hand.</td></tr>
+<tr><td>45 min</td><td>Practice: gensim Word2Vec and FastText on banking77, compare with pretrained GloVe, averaged-embedding classifier vs TF-IDF</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>The distributional hypothesis, and why dense vectors fix the vocabulary-mismatch problem of TF-IDF.</li>
+<li>How Word2Vec learns embeddings as a by-product of a prediction task (CBOW and skip-gram), and why negative sampling is needed.</li>
+<li>How GloVe and FastText differ, and how FastText handles an unseen word.</li>
+<li>Why static embeddings can't tell "bank" (river) from "bank" (money), and why averaging word vectors gives a weak sentence embedding.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The distributional hypothesis</h3>
+<p>"You shall know a word by the company it keeps" (J. R. Firth, 1957). Words that appear in similar contexts have similar meanings. Consider:</p>
+<ul>
+<li>"My <strong>card</strong> was declined at the shop."</li>
+<li>"My <strong>debit card</strong> was blocked yesterday."</li>
+<li>"The <strong>credit card</strong> has an annual fee."</li>
+</ul>
+<p>Now imagine the word "visa" in the same positions. Nobody told you what it means, but you could guess from the neighbours: "declined", "blocked", "fee". Embedding methods turn this into an algorithm: represent each word by the words that tend to appear near it, compress that into a short dense vector, and words with similar neighbours end up with similar vectors.</p>
+
+<h3>2. Dense vs sparse representations</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>Sparse (one-hot, BoW, TF-IDF)</th><th>Dense embeddings</th></tr>
+<tr><td>Dimension</td><td>Vocabulary size (10,000–1,000,000)</td><td>Small: 50–1,536</td></tr>
+<tr><td>Values</td><td>Mostly zeros</td><td>Real numbers, all non-zero</td></tr>
+<tr><td>Similarity of "car" and "automobile"</td><td>0 (different columns)</td><td>High (similar contexts)</td></tr>
+<tr><td>Learned from</td><td>Counting</td><td>Prediction or factorization of co-occurrences over a big corpus</td></tr>
+<tr><td>Dimensions meaningful?</td><td>Yes: each is one word</td><td>No: meaning is spread across dimensions</td></tr>
+</table></div>
+<p>A <strong>one-hot</strong> vector for the word at index 3 in a vocabulary of 5 is [0, 0, 0, 1, 0]. All one-hot vectors are orthogonal, so there's no notion of similarity. An <strong>embedding matrix</strong> E of shape (V, d) turns a one-hot into a dense vector by lookup: one-hot × E = row 3 of E. That's all an embedding layer does (<code>nn.Embedding</code>). Word2Vec's job is to learn good values for E.</p>
+
+<h3>3. Word2Vec: learn embeddings by predicting neighbours</h3>
+<p>Word2Vec (Mikolov et al., 2013) is a shallow network trained on a <em>fake task</em>: predict words from their context. We don't care about the task. The by-product, the learned weight matrix, <em>is</em> the embedding. If two words are interchangeable in context, the network is forced to give them similar vectors so that they predict similar things.</p>
+<p>The corpus is just raw text. No labels. The "window size" c defines which words count as context.</p>
+
+<h4>Skip-gram: word → context</h4>
+<p>Given a centre word, predict each word within c positions around it. Take "the quick brown fox jumps" with window c = 2 and centre "brown". The training pairs (center, context) are: (brown, the), (brown, quick), (brown, fox), (brown, jumps). That is <strong>4 pairs</strong> for a middle word: 2 on each side. Words near the edges have fewer. For a 9-word sentence with c = 2, total pairs = 2 + 3 + 4·5 + 3 + 2 = 30.</p>
+<p>The model has two embedding matrices: a "centre" matrix and a "context" matrix, both V × d. The score that word o appears near centre word c is the dot product of their vectors, turned into a probability with softmax:</p>
+<div class="formula">P(o | c) = exp(u_o · v_c) / Σ_w exp(u_w · v_c)        (v = centre vector, u = context vector)
+loss = − log P(o | c), summed over all (c, o) pairs</div>
+<p>After training, v_c (or the average of v and u) is the word's embedding.</p>
+
+<h4>CBOW: context → word</h4>
+<p>The reverse: average the vectors of the context words and predict the centre word. For "the quick ___ fox jumps": average the vectors of the, quick, fox, jumps, and predict "brown".</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Skip-gram</th><th>CBOW</th></tr>
+<tr><td>Predicts</td><td>Context words from the centre</td><td>Centre word from averaged context</td></tr>
+<tr><td>Training examples</td><td>Many (one per pair)</td><td>One per position</td></tr>
+<tr><td>Speed</td><td>Slower</td><td>Faster</td></tr>
+<tr><td>Rare words</td><td><strong>Better.</strong> Each rare word gets its own update as a centre, instead of being averaged away.</td><td>Worse: rare words get smoothed into the context average</td></tr>
+<tr><td>Frequent words</td><td>Fine</td><td>Slightly better</td></tr>
+</table></div>
+<p>Rule of thumb: skip-gram for smaller corpora and when rare words matter (a bank's domain jargon). CBOW for large corpora when speed matters.</p>
+<p><strong>Window size.</strong> Small windows (2–3) capture <em>syntactic/functional</em> similarity: words that fill the same slot (card ↔ account). Large windows (5–10) capture <em>topical</em> relatedness (card ↔ payment ↔ bank). Pick it to match the task.</p>
+
+<h3>4. Negative sampling: why the softmax is too expensive</h3>
+<p>The softmax denominator sums over the whole vocabulary. With V = 100,000 words, <em>every training pair</em> needs 100,000 dot products, and gradient updates to all of them. That is far too slow on billions of pairs.</p>
+<p><strong>Negative sampling</strong> changes the task from "which of 100,000 words?" to a cheap yes/no question: "is (centre, context) a <em>real</em> pair?" For each real pair, we also draw k random "negative" words (k = 5–20 for small data, 2–5 for large) that didn't occur there. The loss pushes the real pair's dot product up and the fake pairs' down:</p>
+<div class="formula">loss = − log σ(u_o · v_c) − Σ over k negatives n of  log σ(− u_n · v_c)        σ(x) = 1 / (1 + e⁻ˣ)</div>
+<p><strong>Worked example.</strong> Real pair: u_o · v_c = 2.0. Two negatives with dot products 0.5 and −1.0.</p>
+<div class="formula">−log σ(2.0)   = −log(0.881) = 0.127      (real pair, already scored high: small loss)
+−log σ(−0.5)  = −log(0.378) = 0.974      (first negative, dot = 0.5: the term is −log σ(−0.5), large because we want its score to be low)
+−log σ(1.0)   = −log(0.731) = 0.313      (the second negative: σ(−(−1.0)) = σ(1.0))
+total = 0.127 + 0.974 + 0.313 = 1.414</div>
+<p>Read the middle line carefully: for the first negative, dot = 0.5, and the term is −log σ(−0.5) = 0.974: a large penalty because the model gave a random word a positive score. For the second negative, dot = −1.0, so the term is −log σ(1.0) = 0.313, a smaller penalty since the model already rated it as unlikely. Gradient descent shrinks these.</p>
+<p>The cost per pair drops from V dot products to k + 1 (6 instead of 100,000). Negatives are sampled from the unigram distribution raised to the power 0.75, which gives rare words more chance than their raw frequency would. Another trick, <strong>subsampling</strong> of very frequent words ("the"), throws away many of their occurrences, so training focuses on informative pairs.</p>
+<p><strong>Size check.</strong> V = 50,000 and d = 300: each matrix has 15 million numbers; two matrices = 30 million parameters. That's why Word2Vec trains on a CPU in minutes to hours, yet captures a lot.</p>
+
+<h3>5. GloVe: embeddings from global co-occurrence counts</h3>
+<p>Word2Vec learns from local windows, one pair at a time. <strong>GloVe</strong> (Stanford, 2014) first counts how often every pair of words co-occurs across the whole corpus, building a co-occurrence matrix X, where X_ij is the count of word j near word i. Then it learns vectors so that their dot product predicts the <em>log</em> of the count:</p>
+<div class="formula">w_i · w̃_j + b_i + b̃_j ≈ log X_ij          (weighted least squares; very frequent pairs are down-weighted)</div>
+<p>The motivating insight is that <em>ratios</em> of co-occurrence probabilities encode meaning. P(solid | ice) / P(solid | steam) is large, P(gas | ice) / P(gas | steam) is small, and P(water | ice) / P(water | steam) ≈ 1, because water is related to both. GloVe's vectors are built to reproduce those ratios.</p>
+<p>In practice Word2Vec and GloVe give similar quality. GloVe uses global statistics and trains fast once the count matrix exists. Both are <strong>static</strong>: one vector per word type. Pretrained GloVe vectors (trained on Wikipedia + Gigaword or Common Crawl) are easy to download, which is why they became a default starting point.</p>
+
+<h3>6. FastText: embeddings from subwords</h3>
+<p>Word2Vec and GloVe treat each word as an atomic symbol. Two consequences: (1) a word not seen in training has <strong>no vector at all</strong> (OOV), and (2) "refund", "refunded", "refunding" get unrelated vectors unless each is frequent enough to learn its own.</p>
+<p><strong>FastText</strong> (Facebook, 2016) represents a word as the <em>sum of vectors of its character n-grams</em> (default lengths 3 to 6) plus the whole word. The word "where" is wrapped with boundary markers as <code>&lt;where&gt;</code>. Its 3-grams are <code>&lt;wh, whe, her, ere, re&gt;</code>. With n from 3 to 6 that gives 14 n-grams plus the whole word, 15 vectors in total. The training objective is skip-gram with negative sampling, but the "word vector" is built from these pieces.</p>
+<ul>
+<li><strong>OOV words get vectors.</strong> "recieved" (typo) shares n-grams like <code>&lt;re</code>, <code>rec</code>, <code>ece</code>, <code>eiv</code> with "received". FastText builds a sensible vector for it from its n-grams, so it lands near "received". A new word like "chargebacks" builds from known pieces of "chargeback".</li>
+<li><strong>Morphology is shared.</strong> "refund / refunded / refunding" share most n-grams, so their vectors are close. This is a big win for morphologically rich languages (Hindi, German, Turkish) and for noisy text with typos.</li>
+<li><strong>Cost:</strong> a larger model (n-gram buckets are hashed into a fixed table, e.g. 2 million buckets) and slower training.</li>
+</ul>
+<div class="table-wrap"><table>
+<tr><th></th><th>Word2Vec</th><th>GloVe</th><th>FastText</th></tr>
+<tr><td>Learns from</td><td>Local windows (prediction)</td><td>Global co-occurrence matrix (regression on log counts)</td><td>Local windows over character n-grams</td></tr>
+<tr><td>OOV words</td><td>No vector</td><td>No vector</td><td>Vector built from n-grams</td></tr>
+<tr><td>Typos / morphology</td><td>Poor</td><td>Poor</td><td>Good</td></tr>
+<tr><td>Context-dependent?</td><td>No (static)</td><td>No (static)</td><td>No (static)</td></tr>
+</table></div>
+
+<h3>7. Analogies and what they show</h3>
+<p>The famous result: <code>vec("king") − vec("man") + vec("woman") ≈ vec("queen")</code>. It suggests that relationships such as gender, tense or country → capital become roughly <em>consistent directions</em> in the vector space. A toy example with two made-up dimensions (royalty, male):</p>
+<div class="formula">king = [0.9, 0.8]   man = [0.1, 0.8]   woman = [0.1, −0.8]   queen = [0.9, −0.8]   princess = [0.7, −0.7]
+
+king − man + woman = [0.9 − 0.1 + 0.1,  0.8 − 0.8 − 0.8] = [0.9, −0.8]
+cos(result, queen) = 1.00     cos(result, princess) = 0.998     cos(result, king) = 0.117</div>
+<p>The result matches "queen" and not "king". Removing "man" removes the male direction, and adding "woman" adds the female one. In real embeddings the match is noisy. Important caveats:</p>
+<ul>
+<li>When people search for the nearest neighbour they <strong>exclude the input words</strong>. Without that, the nearest vector is often "king" itself.</li>
+<li>Analogies work for some relations (capitals, plurals) and fail for many. Don't treat it as a reliable reasoning tool.</li>
+<li>Embeddings absorb <strong>social bias</strong> from text: "man : programmer :: woman : homemaker" was a famous finding. For a bank, never use raw embeddings in credit decisions without bias audits.</li>
+</ul>
+
+<h3>8. Static vs contextual embeddings</h3>
+<p>A static embedding gives each word <em>type</em> one vector, whatever the sentence. Think of the word "bank":</p>
+<ul>
+<li>"She deposited cash at the <strong>bank</strong>."</li>
+<li>"They had a picnic on the river <strong>bank</strong>."</li>
+</ul>
+<p>Word2Vec produces <em>one</em> vector for "bank", a blend of both senses, weighted by how often each occurs in training. For a banking corpus, it is mostly the money sense, but "bank" in "bank holiday", "blood bank" or "bank transfer" still gets the same vector. <strong>Contextual embeddings</strong> (ELMo, then BERT and every transformer) compute a different vector for each <em>occurrence</em>, using the whole sentence. This resolves polysemy. It is the key step you'll finish building on Days 54–58. Static embeddings are still useful: tiny, fast, and fine for keyword-like tasks, query expansion, and as the input layer of older models.</p>
+
+<h3>9. Sentence embeddings by averaging, and why that's weak</h3>
+<p>A simple way to represent a sentence: average its word vectors.</p>
+<div class="formula">words: [1, 2], [3, 4], [5, 0]   →   mean = [3, 2]</div>
+<p>It's fast and gives a surprisingly decent baseline. But:</p>
+<ul>
+<li><strong>Order is lost:</strong> "dog bites man" = "man bites dog".</li>
+<li><strong>Negation is diluted:</strong> "not happy" averages the vector for "not" with "happy", landing close to "happy"-ish content.</li>
+<li><strong>Frequent filler words dominate</strong> unless you drop stop words or weight by idf (TF-IDF-weighted averaging is a better baseline).</li>
+<li><strong>Vectors from a model trained for word similarity</strong> weren't trained so that sentence <em>averages</em> are meaningful, so differences between sentences get washed out. Models like Sentence-BERT (Day 56) are trained <em>directly</em> so that whole-sentence vectors are comparable by cosine. That's why Artemis-style label merging uses sentence-transformer embeddings and not averaged Word2Vec.</li>
+</ul>
+<div class="warn"><strong>Interview trap / project connection (Artemis, Project 7).</strong> Your Artemis pipeline used embeddings of email text as features for XGBoost. Be ready for: "Which embedding model, and why not Word2Vec or TF-IDF?" A strong answer: contextual sentence embeddings capture paraphrase and word sense; averaged static vectors lose order and negation; you compared against TF-IDF as a baseline; you tested whether domain-specific text (account types, product names) was handled well; and you know the limits (embeddings of negation and numbers are unreliable). Also: "What dimension, and did you fine-tune?" Know your numbers.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Work in <code>week08/day53_embeddings.ipynb</code>. Install: <code>pip install gensim datasets scikit-learn</code>. gensim 4.x uses <code>vector_size</code> (not <code>size</code>) and <code>epochs</code> (not <code>iter</code>).</p>
+
+<div class="card"><h4>Task 1: Train Word2Vec and FastText on banking77 text (15 min)</h4>
+<p>Use all banking77 messages (train + test text; no labels are used for this unsupervised step, though for the classifier in Task 3 you must keep the split). Tokenize with a simple lowercase regex. Train skip-gram Word2Vec (<code>vector_size=100, window=5, min_count=2, negative=10, epochs=50</code>) and FastText with the same settings. Then print the 8 nearest neighbours of "card", "transfer", "pin" and "refund" from each.</p>
+<pre><code>import re
+from datasets import load_dataset
+from gensim.models import Word2Vec, FastText
+
+try:
+    ds = load_dataset("PolyAI/banking77")
+except Exception:
+    ds = load_dataset("PolyAI/banking77", revision="refs/convert/parquet")
+tok = lambda s: re.findall(r"[a-z0-9']+", s.lower())
+train_texts, test_texts = ds["train"]["text"], ds["test"]["text"]
+train_y, test_y = ds["train"]["label"], ds["test"]["label"]
+corpus = [tok(t) for t in train_texts + test_texts]     # unsupervised, no labels used
+
+# TODO: train w2v (sg=1) and ft with workers=4, seed=1
+# TODO: print most_similar for ["card", "transfer", "pin", "refund"]</code></pre>
+<p><strong>Observe:</strong> the neighbours of "card" should be things like "debit", "credit", "visa"; "refund" might return "refunded" or "reverted". With ~13,000 short messages the vocabulary is small and the results are noisy. Rare words will have poor vectors. That's the point: domain training data is small.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>w2v = Word2Vec(corpus, vector_size=100, window=5, min_count=2, sg=1, negative=10,
+               epochs=50, workers=4, seed=1)
+ft  = FastText(corpus, vector_size=100, window=5, min_count=2, sg=1, negative=10,
+               epochs=50, workers=4, seed=1, min_n=3, max_n=6)
+print(len(w2v.wv), "words in vocabulary")
+for w in ["card", "transfer", "pin", "refund"]:
+    print(w, "W2V:", [x for x, _ in w2v.wv.most_similar(w, topn=8)])
+    print(w, "FT: ", [x for x, _ in ft.wv.most_similar(w, topn=8)])</code></pre>
+<p>Use <code>workers=1</code> and a fixed seed if you need exactly reproducible results. Multi-threading makes gensim training non-deterministic.</p></div></details></div>
+
+<div class="card"><h4>Task 2: OOV words and pretrained GloVe (10 min)</h4>
+<p>(a) Ask both models for the vector of the typo "recieved" (a misspelling in the data may or may not exist; also try "chargebackz"). What happens with Word2Vec vs FastText? (b) Load pretrained GloVe (<code>glove-wiki-gigaword-100</code>, a ~130 MB download) and compare neighbours of "card" and "bank" with your domain-trained model. (c) Do the analogy king − man + woman with GloVe.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>w = "chargebackz"
+print(w in w2v.wv.key_to_index)         # False
+try: w2v.wv[w]
+except KeyError as e: print("W2V KeyError:", e)
+print(ft.wv[w][:5])                      # works: built from character n-grams
+print(ft.wv.most_similar(w, topn=5))     # neighbours should include chargeback-like or similar-form words
+
+import gensim.downloader as api
+glove = api.load("glove-wiki-gigaword-100")
+print(glove.most_similar("card", topn=8))
+print(glove.most_similar("bank", topn=8))      # a mix of financial and geographic words: one vector, several senses
+print(glove.most_similar(positive=["king", "woman"], negative=["man"], topn=3))   # queen should appear near the top</code></pre>
+<p>Notice: GloVe's "bank" neighbours mix money words with other senses (it's one static vector). Your domain model's "card" neighbours are banking-specific (debit, credit), while GloVe's include general uses (games, cards). That's the pretrained-vs-domain trade-off.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Averaged-embedding classifier vs TF-IDF (15 min)</h4>
+<p>Represent each message as the mean of its word vectors (ignoring OOV words). Train a LogisticRegression on the train set and report test macro-F1 for: (a) your Word2Vec, (b) your FastText, (c) pretrained GloVe, and (d) the TF-IDF + LogisticRegression baseline from Day 52. Write the ranking, and one sentence on why.</p>
+<pre><code>import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import f1_score
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.pipeline import make_pipeline
+
+def avg_vectors(texts, kv, dim):
+    # TODO: for each text, tokenize, average kv[w] for w in kv if present, else a zero vector
+    ...</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def avg_vectors(texts, kv, dim):
+    out = np.zeros((len(texts), dim), dtype="float32")
+    for i, t in enumerate(texts):
+        vecs = [kv[w] for w in tok(t) if w in kv]
+        if vecs: out[i] = np.mean(vecs, axis=0)
+    return out
+
+results = {}
+for name, kv, dim in [("Word2Vec (domain)", w2v.wv, 100), ("FastText (domain)", ft.wv, 100), ("GloVe (pretrained)", glove, 100)]:
+    Xtr, Xte = avg_vectors(train_texts, kv, dim), avg_vectors(test_texts, kv, dim)
+    clf = LogisticRegression(max_iter=2000, C=10).fit(Xtr, train_y)
+    results[name] = f1_score(test_y, clf.predict(Xte), average="macro")
+
+tfidf = make_pipeline(TfidfVectorizer(ngram_range=(1, 2), min_df=2, sublinear_tf=True),
+                      LogisticRegression(C=10, max_iter=1000)).fit(train_texts, train_y)
+results["TF-IDF + LR"] = f1_score(test_y, tfidf.predict(test_texts), average="macro")
+for k, v in results.items(): print(f"{k:22s} macro-F1 = {v:.3f}")</code></pre>
+<p>Typical outcome: TF-IDF + LR is higher than every averaged-embedding model (my expectation is roughly 0.85+ for TF-IDF vs somewhere around 0.7–0.85 for averaged vectors, but your numbers will vary). Reasons: averaging discards order and which word matters, the classifier has only 100 dimensions to separate 77 intents, and Word2Vec trained on 13k short messages is data-starved. <em>Lesson:</em> static averaged embeddings are not an automatic upgrade over TF-IDF. Sentence-level models (Day 56 and Project 7) are, as they are trained for sentence meaning.</p>
+<p><strong>Leakage note:</strong> the Word2Vec/FastText training used the test <em>text</em> (but no labels). That's a mild, unsupervised leak that real pipelines avoid. For a clean comparison, retrain on <code>train_texts</code> only and see how much the numbers change.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Window size and analogy experiments (5 min)</h4>
+<p>Retrain skip-gram with <code>window=2</code> and <code>window=10</code>. Compare the neighbours of "card" and "pin". Which window gives more "same-role" neighbours (e.g. other nouns for a payment instrument) vs more "topically related" words (e.g. "declined", "atm")?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>for win in [2, 10]:
+    m = Word2Vec(corpus, vector_size=100, window=win, min_count=2, sg=1, negative=10, epochs=30, workers=4, seed=1)
+    for w in ["card", "pin"]:
+        print(win, w, [x for x, _ in m.wv.most_similar(w, topn=8)])</code></pre>
+<p>Smaller windows tend to give words that substitute for each other; larger windows give words that co-occur in the same topic. On a small corpus the effect is subtle. Describe what you see, and don't over-claim.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards, for example: "CBOW vs skip-gram: which for rare words?", "Why negative sampling?", "How does FastText embed an unseen word?" Save your macro-F1 table. You'll extend it with sentence embeddings in Project 7.</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. CBOW vs skip-gram: which is better for rare words?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Skip-gram. CBOW averages the context vectors to predict one centre word, so a rare word gets one smoothed update per occurrence and its signal is washed out. Skip-gram treats each (centre, context) pair as its own training example, so a rare word, as a centre, produces several updates and learns a more distinct vector. The trade-off is that skip-gram is slower, since it creates many more training pairs. CBOW is faster and slightly better on frequent words. For a domain corpus with jargon and limited data, I'd choose skip-gram with negative sampling, and if typos or morphology matter, FastText.</p></div></details></div>
+
+<div class="q"><strong>2. What is negative sampling and why is it needed?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The softmax over the vocabulary needs a sum over all V words (maybe 100,000) for every training pair, which is far too slow. Negative sampling turns the task into binary classification: for each real (centre, context) pair, push up its score σ(u·v), and for k randomly sampled "negative" words push down the score. Cost per pair falls from V to k+1 dot products. Negatives are drawn from the unigram distribution raised to the 0.75 power, so rarer words get sampled more often than their frequency suggests. It isn't an exact softmax, but it learns good embeddings, and it's closely related to implicitly factorizing a shifted pointwise-mutual-information matrix.</p></div></details></div>
+
+<div class="q"><strong>3. Static vs contextual embeddings?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Static embeddings (Word2Vec, GloVe, FastText) assign one vector per word type, so "bank" in "river bank" and "bank transfer" gets the same vector, a blend of senses. Contextual embeddings (ELMo, BERT and other transformers) compute the vector for each token occurrence from the whole sentence, so the two uses of "bank" differ. That resolves polysemy and captures word order and negation far better. Static vectors are tiny, fast and need no GPU, so they remain useful for lightweight pipelines, but for most semantic tasks, such as search, classification of paraphrases and RAG, contextual or sentence-level embeddings win.</p></div></details></div>
+
+<div class="q"><strong>4. How does FastText embed a word it has never seen, and what are the downsides?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>FastText represents each word as the sum of vectors for its character n-grams (3 to 6 characters, with boundary markers) plus the word itself. An unseen word still has known n-grams, so we can build its vector by summing those. A misspelling like "recieved" lands near "received", and "chargebacks" near "chargeback". The downsides: a larger model (hashed n-gram table), slower training, and that vectors for words whose meaning differs from their spelling-neighbours can mislead (e.g. unrelated words sharing n-grams). It is still static, so polysemy remains.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) Why use sentence-transformer embeddings in Artemis rather than averaging Word2Vec vectors, and how would you check the choice?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>Averaged static vectors lose order, dilute negation, and weight all words equally. Sentence encoders are trained so that whole-sentence vectors reflect meaning and can be compared with cosine.</li>
+<li>The choice was tested: the same classifier on TF-IDF, averaged word vectors, and sentence embeddings, with macro-F1 and per-class results, not only accuracy.</li>
+<li>Awareness of weaknesses: negation, numbers and domain jargon; mitigated by fine-tuning, domain evaluation sets, or hybrid features with TF-IDF.</li>
+<li>Practical considerations: embedding dimension, latency, cost, model versioning, and re-embedding when the model changes.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> Skip-gram with window 2: how many (center, context) pairs does a middle word produce?
+<details><summary>Answer</summary><div class="answer"><strong>4</strong>: 2 words to the left and 2 to the right. A word at the edge of a sentence has fewer (a first word has 2, the second word 3). For a 9-word sentence the total is 2 + 3 + 4·5 + 3 + 2 = 30 pairs.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> How does FastText handle an unseen word?
+<details><summary>Answer</summary><div class="answer">It builds the vector from the word's character n-grams (3–6 characters with boundary markers), summing the learned vectors for those n-grams that exist in its hashed n-gram table. Words that share n-grams with known words get nearby vectors, so typos and new inflections get sensible embeddings. Word2Vec and GloVe have no vector for an unseen word.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does king − man + woman ≈ queen show? What does it not show?
+<details><summary>Answer</summary><div class="answer">It shows that some semantic relations, here gender, are encoded as approximately constant directions in the embedding space, a by-product of predicting context. It does not show that embeddings "understand" or reliably reason: the effect is noisy, works for only some relations, requires excluding the query words from the nearest-neighbour search, and the same geometry encodes societal biases from the training text.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Domain jargon (e.g. "demurrage", "chargeback"): pretrained or domain-trained embeddings?
+<details><summary>Answer</summary><div class="answer">Pretrained general-purpose vectors (GloVe, a wiki-trained model) may not have these words at all, or give them weak, generic vectors. Domain-trained embeddings capture the right neighbours, but need enough text: a small corpus yields noisy vectors. Practical choice: start from pretrained vectors and fine-tune on domain text, or train FastText on the domain corpus (it also handles variants and typos). Evaluate on a domain task (retrieval or classification), not on the analogy test. For modern work, use a transformer sentence encoder (possibly fine-tuned on the domain), where subword tokenization handles unseen jargon.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A Word2Vec model with a vocabulary of 50,000 words and 300 dimensions: how many parameters, and how many numbers are in the final embedding table you keep?
+<details><summary>Answer</summary><div class="answer">Two matrices (centre and context), each 50,000 × 300 = 15,000,000, so <strong>30,000,000</strong> parameters in total. You usually keep one matrix (15 million numbers, about 60 MB as float32) as "the embeddings".</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Negative sampling with one real pair scoring u·v = 2.0 and two negatives scoring 0.5 and −1.0. Compute the loss.
+<details><summary>Answer</summary><div class="answer">Loss = −ln σ(2.0) − ln σ(−0.5) − ln σ(1.0) = 0.127 + 0.974 + 0.313 = <strong>1.414</strong>. (The negative scoring 0.5 contributes the most: the model wrongly rates it as likely to be a real pair. The second negative scores −1.0, so the term is −ln σ(−(−1.0)) = −ln σ(1.0).)</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A softmax over V = 100,000 words vs negative sampling with k = 5: how many dot products per training pair?
+<details><summary>Answer</summary><div class="answer">Full softmax: 100,000. Negative sampling: 1 real + 5 negatives = <strong>6</strong>, roughly 16,700× fewer.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write the gensim call to train skip-gram with negative sampling, 100 dimensions, window 5, ignoring words seen fewer than 3 times. What happens when you ask <code>model.wv["zzzzz"]</code> for a word not in the vocabulary?
+<details><summary>Answer</summary><div class="answer"><pre><code>from gensim.models import Word2Vec
+model = Word2Vec(sentences, vector_size=100, window=5, min_count=3, sg=1, negative=5, workers=4)
+model.wv["zzzzz"]      # raises KeyError: "Key 'zzzzz' not present"</code></pre>
+<code>sg=1</code> selects skip-gram (0 is CBOW). A FastText model returns a vector instead of raising.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why does averaging word vectors give a weak sentence embedding?
+<details><summary>Answer</summary><div class="answer">Averaging is order-invariant ("dog bites man" = "man bites dog"), dilutes negation ("not happy" is pulled towards "happy"), lets frequent filler words dominate unless weighted, and the vectors were not trained so that sentence-level averages carry meaning. Sentence encoders (SBERT) are trained with a sentence-level objective on pairs, which fixes this. A cheap improvement is TF-IDF-weighted averaging.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your averaged-GloVe classifier scores lower than TF-IDF + LR on a 77-class intent task. Name three reasons and one next step.
+<details><summary>Answer</summary><div class="answer">(1) Averaging loses which words matter and their order; TF-IDF weights discriminative words directly. (2) 100 dense dimensions must separate 77 classes, while TF-IDF gives the classifier 20,000 sparse dimensions. (3) Pretrained vectors may not cover banking jargon (OOV words become zeros), and one vector per word can't separate senses. Next step: switch to sentence-level embeddings (Day 56) or combine TF-IDF and embedding features, and compare on the same split.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://jalammar.github.io/illustrated-word2vec/">Jay Alammar: The Illustrated Word2vec</a> <span class="src">(the whole post; the skip-gram and negative sampling diagrams are the best visual intuition)</span></li>
+<li><a href="https://arxiv.org/abs/1301.3781">Mikolov et al., Efficient Estimation of Word Representations in Vector Space (arXiv)</a> <span class="src">(the CBOW and skip-gram architectures)</span></li>
+<li><a href="https://arxiv.org/abs/1310.4546">Mikolov et al., Distributed Representations of Words and Phrases (arXiv)</a> <span class="src">(negative sampling and subsampling of frequent words)</span></li>
+<li><a href="https://aclanthology.org/D14-1162/">Pennington et al., GloVe: Global Vectors for Word Representation (ACL Anthology)</a> <span class="src">(the objective in Section 3 and the co-occurrence ratio argument)</span></li>
+<li><a href="https://arxiv.org/abs/1607.04606">Bojanowski et al., Enriching Word Vectors with Subword Information (arXiv)</a> <span class="src">(the FastText n-gram model, Section 3)</span></li>
+<li><a href="https://radimrehurek.com/gensim/models/word2vec.html">gensim Word2Vec documentation</a> <span class="src">(parameters: vector_size, window, sg, negative, min_count)</span></li>
+</ul>
+
+<div class="pager"><a href="day-52.html">← Day 52: Bag of Words &amp; TF-IDF</a><a href="day-54.html">Day 54: Language models, seq2seq &amp; attention →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 53 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

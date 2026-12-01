@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 73 · RAG evaluation &amp; debugging</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-74.html">Day 74 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 11 · RAG, LangChain, agents · Week 11</p>
+<h1>Day 73: RAG evaluation &amp; debugging</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Recall@k · faithfulness · LLM judges</span><span class="pill">Golden set · failure taxonomy</span><span class="pill">Links to: SmartSOP</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="73"> Mark Day 73 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: two systems in one, retrieval metrics, generation metrics, judges, golden sets, failure taxonomy, debugging workflow, regression suites</a></li>
+<li><a href="#practice">Hands-on practice: a 30-question golden set and an eval harness</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: the 7 RAG stages (Day 71), RRF and Recall@k (Day 68), structured output (Day 72). Paper only.</td></tr>
+<tr><td>35 min</td><td>Read the 8 sections below. Work the metric examples by hand.</td></tr>
+<tr><td>50 min</td><td>Practice tasks 1–5 (needs <code>week11/rag72.py</code> and <code>policies/</code> from Days 71–72)</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Why a RAG system is two systems (retrieval and generation) and must be evaluated as two.</li>
+<li>Recall@k, precision@k, MRR, context recall and context precision, with a worked example.</li>
+<li>Faithfulness, answer relevance and correctness, and why an answer can be faithful but wrong.</li>
+<li>How LLM judges and RAGAS-style metrics work, and how to check that a judge can be trusted.</li>
+<li>How to build a golden set cheaply and how many questions you really need.</li>
+<li>A failure taxonomy and a step-by-step debugging process. This is how you would prove SmartSOP's answers were reliable.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. A RAG system is two systems</h3>
+<p>Imagine a student writing an open-book exam answer. Two things can go wrong. The student can open the book at the wrong page. Or the student can open the right page and still write something the page doesn't say. These are different failures with different fixes, and a single score ("the answer was wrong") can't tell them apart.</p>
+<p>So you always evaluate two components:</p>
+<ul>
+<li><strong>Retrieval:</strong> did the right chunks reach the prompt? Needs no LLM to measure if you have labelled sources.</li>
+<li><strong>Generation:</strong> given those chunks, was the answer grounded, correct and well formed?</li>
+</ul>
+<p>Crossing the two gives four cases. This table is the most useful thing to remember today.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Generation good</th><th>Generation bad</th></tr>
+<tr><td><strong>Retrieval good</strong> (gold chunk in context)</td><td>Working as intended.</td><td>Prompt, model, context order or context overload. Fix the generation side.</td></tr>
+<tr><td><strong>Retrieval bad</strong> (gold chunk missing)</td><td>Either the model abstained correctly ("I don't know"), or it got lucky from its own memory (dangerous: you can't rely on it).</td><td>Fix retrieval first. Nothing downstream can repair missing evidence.</td></tr>
+</table></div>
+<p>Most RAG quality problems sit in the bottom row. That is why you measure retrieval before you touch the prompt.</p>
+
+<h3>2. Retrieval metrics</h3>
+<p>For each question in your golden set you know which chunk (or section) contains the answer: the <strong>gold</strong> set. You run the retriever and compare. The metrics are the ones from Day 68, now used as a diagnostic:</p>
+<div class="formula">hit@k        = 1 if at least one gold chunk is in the top k, else 0
+recall@k     = (gold chunks in top k) / (total gold chunks)
+precision@k  = (gold chunks in top k) / k
+RR           = 1 / (rank of the first gold chunk), 0 if none     MRR = mean of RR over questions</div>
+<p><strong>Worked example</strong> with four questions and top-5 results (x = irrelevant):</p>
+<div class="table-wrap"><table>
+<tr><th>Question</th><th>Gold</th><th>Retrieved top 5</th><th>hit@3</th><th>recall@3</th><th>RR</th></tr>
+<tr><td>Q1</td><td>{A}</td><td>A x x x x</td><td>1</td><td>1.0</td><td>1</td></tr>
+<tr><td>Q2</td><td>{B}</td><td>x x B x x</td><td>1</td><td>1.0</td><td>1/3 = 0.333</td></tr>
+<tr><td>Q3</td><td>{C, D}</td><td>x C x x x</td><td>1</td><td>0.5</td><td>1/2 = 0.5</td></tr>
+<tr><td>Q4</td><td>{E}</td><td>x x x x x</td><td>0</td><td>0.0</td><td>0</td></tr>
+</table></div>
+<div class="formula">mean hit@3    = (1+1+1+0)/4 = 0.75
+mean recall@3 = (1+1+0.5+0)/4 = 0.625
+MRR           = (1 + 0.333 + 0.5 + 0)/4 = 0.458
+precision@5 per question = 0.2, 0.2, 0.2, 0 → mean 0.15</div>
+<p>Notice how they differ. Hit@3 says "75% of questions got at least something". Recall@3 punishes Q3, whose answer needs two chunks and only got one. MRR punishes Q2 for ranking the right chunk third. Precision@5 is low by construction, since most questions have only 1–2 gold chunks and you send 5.</p>
+<p><strong>Which one matters for RAG?</strong> Recall is the one to watch. If the gold chunk isn't in the prompt, the answer can't be right. Precision matters second, because irrelevant chunks cost tokens and give the model chances to pick the wrong number. Rank matters when you truncate the context or when the model under-uses the middle of the prompt. When you have no gold labels, <em>RAGAS-style context recall</em> asks an LLM whether each sentence of a reference answer can be found in the retrieved context. It's a weaker but label-free proxy. <em>Context precision</em> asks what fraction of the retrieved chunks were useful, weighted by rank.</p>
+<div class="tip"><strong>Label at section level, not chunk level.</strong> If your gold labels are exact chunk IDs, changing the chunk size breaks every label. Label by <em>source document and section</em> (e.g. <code>fees_schedule#debit-card-fees</code>), and map any chunk to its section. Then you can compare chunk sizes and parent-document retrieval (Day 74) on the same golden set. Today's code does this.</div>
+
+<h3>3. Generation metrics</h3>
+<p>Given the retrieved context, three properties matter, and they are independent:</p>
+<ul>
+<li><strong>Faithfulness (groundedness):</strong> is every claim in the answer supported by the retrieved context? This does <em>not</em> ask whether the claim is true in the world.</li>
+<li><strong>Answer relevance:</strong> does the answer address the question that was asked? An answer can be perfectly grounded and off topic ("The FD rates are…" in reply to a card question).</li>
+<li><strong>Correctness:</strong> does the answer match the reference answer (the right facts and numbers)? This needs ground truth.</li>
+</ul>
+<p><strong>Faithful but wrong.</strong> Suppose retrieval returned the credit-card replacement chunk ("Rs 100") for "What does a lost debit card replacement cost?". The model answers "Rs 100 [card_disputes#card-replacement-after-fraud-0]". Every claim is supported by the context, so faithfulness is 1.0. The answer is still wrong (the debit fee is Rs 200). The root cause is retrieval, and faithfulness hid it. <strong>The reverse is also possible:</strong> an answer can be correct and unfaithful, when the model recalls the right fee from its training data while the context doesn't contain it. That one is dangerous in production, because it works until the real fee changes.</p>
+<p><strong>Faithfulness as a number.</strong> The standard recipe: split the answer into atomic claims, check each against the context, and compute <code>supported claims / total claims</code>. An answer with 5 claims of which 4 are supported scores 0.8.</p>
+<p><strong>Abstention is a metric too.</strong> Your golden set must include questions the corpus cannot answer. Measure: (a) abstention recall, the fraction of unanswerable questions where the system says "I don't know"; and (b) over-abstention, the fraction of answerable questions where it wrongly abstains. A system can look great by refusing often, so always report both.</p>
+<p><strong>Cheap deterministic checks first.</strong> Before any LLM judge: does the answer contain the key number (regex)? Does every cited chunk ID exist in the retrieved set? Is there at least one citation? Is the abstain sentence present exactly? These are free, repeatable and catch a lot.</p>
+
+<h3>4. LLM judges and RAGAS-style metrics</h3>
+<p>Some properties (is this claim supported? is this answer equivalent to the reference?) need language understanding, so you use an LLM as the grader. You met this on Day 66. For RAG, libraries such as <strong>RAGAS</strong> package four standard metrics: <em>faithfulness</em>, <em>answer relevancy</em>, <em>context precision</em> and <em>context recall</em>. They are all LLM-based. You can use the library, but you should understand what each does, so you can build a lean version yourself and explain it. Today you build one.</p>
+<p>Making a judge reliable:</p>
+<ul>
+<li><strong>Decompose.</strong> "Is this answer good, 1–10?" is noisy. "List the claims; for each, supported yes/no" is far more stable.</li>
+<li><strong>Structured output.</strong> Force a schema (Day 72) so you can parse verdicts, and ask for a short reason <em>before</em> the verdict.</li>
+<li><strong>Known biases.</strong> Judges prefer longer answers (verbosity bias), prefer their own model family's style (self-preference), and are swayed by position when comparing two answers. Use a different or stronger model as judge when you can, and randomise order in pairwise comparisons.</li>
+<li><strong>Calibrate against humans.</strong> Hand-label 20–30 outputs, run the judge, and measure agreement (percent agreement, or Cohen's kappa from Day 66). If the judge disagrees with you on 30% of cases, its scores aren't trustworthy yet, so improve the rubric.</li>
+<li><strong>Judge the judge's blind spots.</strong> Include a few deliberately wrong-but-fluent answers in the set. A good judge fails them.</li>
+</ul>
+<div class="note">A small local model (8B) is a weak judge. It's fine for learning the workflow, but for any number you'd quote in an interview, calibrate it against your own labels first and say so.</div>
+
+<h3>5. Golden datasets</h3>
+<p>A <strong>golden set</strong> is a fixed list of questions with known answers and known sources. It is the single most valuable asset in a RAG project, because every decision (chunk size, embedding model, prompt, reranker) becomes a measurement instead of an argument.</p>
+<p>Each row needs: the question; the gold source section(s); a short reference answer; a pattern or list of key facts that must appear; whether it's answerable; and a type tag (lookup, numeric, confusable-number, multi-section, unanswerable). The tags let you report per type, which is where the insight is: overall recall of 0.85 might hide 1.0 on lookups and 0.4 on multi-section questions.</p>
+<p><strong>How to build one cheaply:</strong></p>
+<ol>
+<li><strong>Start by hand with 20–30 real questions.</strong> Pull them from support tickets, search logs, or the team that uses the SOPs. Real questions are messier than ones you invent (typos, vague wording, two questions in one), and that's the point.</li>
+<li><strong>Add synthetic questions.</strong> Sample a chunk, ask an LLM "write a question this chunk answers, and the answer" (and "write one that sounds like a customer, not a lawyer"). You know the gold source by construction. <em>Always review them</em>: synthetic questions tend to copy the chunk's wording, which flatters keyword and dense retrieval alike and makes your scores look better than reality.</li>
+<li><strong>Add the hard cases on purpose:</strong> confusable numbers, questions that need two sections, questions the corpus can't answer, questions that were true under an old policy version.</li>
+<li><strong>Freeze and version it.</strong> Keep it in git. Never tune on the same questions you report on. If you iterate a lot, hold out a quarter of the set that you only look at for the final number.</li>
+</ol>
+<p><strong>How many questions?</strong> More than you think. The standard error of an accuracy estimate is √(p(1−p)/n). With n = 30 and p = 0.8, that's √(0.16/30) = 0.073, so the 95% interval is about ±0.14. A system scoring 0.80 and one scoring 0.87 on 30 questions are not distinguishable. Treat 30 questions as a smoke test that catches big failures, aim for 100+ before you claim a small improvement, and compare systems <em>per question</em> (which questions flipped from wrong to right) rather than only by the average.</p>
+
+<h3>6. A failure taxonomy</h3>
+<p>When you look at failing questions, label each with a cause. The label tells you the fix. Counting labels over the whole golden set tells you where to spend your week.</p>
+<div class="table-wrap"><table>
+<tr><th>Failure</th><th>What you see</th><th>How to confirm</th><th>Typical fix</th></tr>
+<tr><td><strong>Missing content</strong></td><td>The answer isn't in the corpus at all.</td><td>Search the raw documents. Gold section doesn't exist.</td><td>Add the document, or make sure the system abstains.</td></tr>
+<tr><td><strong>Missed top-k</strong></td><td>The answer is in the index but not retrieved.</td><td>Gold section not in top-k. Check if it's in the top 20.</td><td>Hybrid search, query rewriting, better chunking, bigger k plus a reranker (Day 74).</td></tr>
+<tr><td><strong>Lost in context</strong></td><td>Gold chunk <em>was</em> retrieved but the model ignored it.</td><td>Gold in context, answer wrong or abstains. Often with many chunks or the gold in the middle.</td><td>Fewer, better chunks (rerank), put best first, shorter context, stronger model.</td></tr>
+<tr><td><strong>Wrong format</strong></td><td>Right content, but wrong citation format, wrong units or ignores output rules.</td><td>Deterministic checks fail while the judge passes.</td><td>Clearer prompt, structured output, validators and retries.</td></tr>
+<tr><td><strong>Incomplete</strong></td><td>Correct but misses a part, often on multi-part questions.</td><td>Judge says "partial". Needed 2+ sections.</td><td>Decomposition, larger k, parent chunks.</td></tr>
+<tr><td><strong>Hallucinated</strong></td><td>Claims not in the context, or an answer to an unanswerable question.</td><td>Low faithfulness, or non-abstention on unanswerable rows.</td><td>Stronger grounding rule, abstain path, lower temperature, claim-level checking.</td></tr>
+<tr><td><strong>Outdated</strong></td><td>Correct for an old version of the policy.</td><td>Retrieved chunk has an older effective date.</td><td>Version metadata, filter to current, re-index on change.</td></tr>
+</table></div>
+<p>Start the labelling with deterministic rules (today's <code>diagnose()</code> function does this), then review by hand. Some labels, such as missing content and outdated, need a human who knows the corpus.</p>
+
+<h3>7. A debugging workflow</h3>
+<p>"The answer is wrong" is a symptom. Work through the same steps every time:</p>
+<ol>
+<li><strong>Reproduce.</strong> Fix temperature at 0, save the question, the retrieved chunks with their ranks and scores, the final prompt, and the raw answer (a trace, as on Day 72).</li>
+<li><strong>Split the chain.</strong> Look only at the retrieved chunks. Is the gold section there?</li>
+<li><strong>If it's missing,</strong> ask in order: is it in the index at all (ingestion bug: bad parse, a table dropped, a filter that removed it)? Is it in the top 20 but not the top 5 (a ranking problem, so try a reranker)? Does the question's wording share neither words nor meaning with the chunk (a query problem, so try rewriting)? Was it cut apart by chunking?</li>
+<li><strong>If it's present,</strong> look at where it is in the prompt, how many other chunks compete with it (especially ones with confusable numbers), and whether the prompt rules were followed. Then try the same prompt with a stronger model to separate "prompt problem" from "model capacity problem".</li>
+<li><strong>Change one thing, re-run the whole golden set,</strong> and look at which questions flipped, in both directions. A fix that helps three questions and breaks two is a trade-off you should see, not discover in production.</li>
+</ol>
+<p><strong>A worked triage.</strong> You report two runs. Run A: context recall 0.95, faithfulness 0.60. Retrieval is fine, so the model is the problem: 40% of the claims it writes aren't in the context. Work on the prompt (stricter grounding rule, quote-then-answer), lower temperature, a stronger model, or a claim-level verifier. Adding a reranker here would waste a week. Run B: context recall 0.50. Half the time the evidence never arrives, so any generation work is pointless. Try the cheap retrieval wins first: hybrid search for exact terms, then query rewriting, then chunking and k, then a reranker. Look at the misses before choosing, because "missed because of a part-number" and "missed because the question was vague" have different fixes.</p>
+
+<h3>8. Regression suites</h3>
+<p>Once the golden set exists, turn it into a test. Run it on every change to the prompt, the embedding model, the chunking, the LLM version, or a library upgrade. Store a <code>baseline.json</code> of metrics, and fail the build if recall or faithfulness drops by more than a tolerance (say 3 points), or if any question that used to pass now fails. Report by question type, and keep the list of flipped questions in the output, since that is what you read first.</p>
+<p>Two production notes. Provider models are updated silently, so run the suite on a schedule as well as on code changes. And evaluate the <em>whole</em> pipeline with its real retriever and prompt, not generation with hand-picked context. Component tests find bugs, and end-to-end runs find the system's actual behaviour.</p>
+
+<div class="warn"><strong>Interview trap / project connection: SmartSOP.</strong> "How did you evaluate SmartSOP? Was there a golden set?" is on the likely-questions list. If the honest answer is that evaluation was informal (users tried it and liked it), say so plainly, then show what you'd do now: a golden set from real SOP questions, retrieval recall@k by question type, a calibrated faithfulness judge, abstention precision/recall, a failure taxonomy, and a regression suite. Never invent accuracy figures. A candidate who says "I didn't have this then, here is exactly how I'd prove it, and I built it on a public corpus (P10)" beats one who quotes an unmeasured "95%". Also be ready for "how would you prove the answers were reliable to a risk team?": retrieval recall, faithfulness on a sample reviewed by SMEs, abstention behaviour, and monitoring in production.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Work in <code>week11/</code>. You need <code>rag72.py</code> from Day 72 (with <code>load_and_split</code>, <code>build_retrievers</code>, <code>format_docs</code>, <code>make_rag_chain</code>, <code>SYSTEM</code>, <code>prompt</code>), plus <code>policies/</code> from Day 71. If you didn't save them, copy them from the Day 72 solutions now. Today's code goes into two new files: <code>golden.py</code> and <code>evalkit.py</code>. Day 74 and Day 75 import them.</p>
+<pre><code>pip install -U pandas pydantic pytest</code></pre>
+
+<div class="card"><h4>Task 1: The golden set (15 min)</h4>
+<p>Write <code>golden.py</code> with a list <code>GOLDEN</code> of 30 dicts. Fields: <code>q</code>, <code>gold</code> (list of section IDs like <code>"fees_schedule#debit-card-fees"</code>, empty for unanswerable), <code>must</code> (list of regexes that must all appear in a correct answer), <code>ref</code> (reference answer), <code>type</code>. Aim for: 20+ answerable single-section questions (include numeric and confusable ones), 2+ multi-section, and 4 unanswerable. Start with these three, then write the rest yourself from the policies before you peek at the solution. Section IDs are <code>file#slug-of-heading</code>, e.g. <code>kyc_policy#periodic-updation-re-kyc</code>.</p>
+<pre><code>GOLDEN = [
+  dict(q="What does it cost to replace a lost debit card?", type="confusable",
+       gold=["fees_schedule#debit-card-fees"], must=[r"\b200\b"], ref="Rs 200."),
+  dict(q="What is the interest rate on a home loan?", type="unanswerable",
+       gold=[], must=[], ref="Not covered by the policies."),
+  # ... 28 more
+]
+for i, g in enumerate(GOLDEN, 1): g["id"] = f"g{i:02d}"</code></pre>
+<p>Then add a function <code>synth_questions(chunks, llm, n)</code> that asks the LLM, via <code>with_structured_output</code>, to write one customer-style question and a short answer for each of <code>n</code> random chunks. Don't add its output to the golden set until you have read each one.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># golden.py
+def G(q, type, gold, must, ref): return dict(q=q, type=type, gold=gold, must=must, ref=ref)
+FEE, DSP, GRV, FD, KYC = "fees_schedule#", "card_disputes#", "grievance_redressal#", "fixed_deposits#", "kyc_policy#"
+
+GOLDEN = [
+ G("What is the minimum monthly average balance for a savings account in a metro branch?", "lookup",
+   [FEE+"minimum-average-balance"], [r"10,000"], "Rs 10,000 in metro branches."),
+ G("What is the maximum charge per month for not maintaining the minimum balance in a metro branch?", "numeric",
+   [FEE+"charges-for-not-maintaining-the-balance"], [r"\b500\b"], "5% of the shortfall, capped at Rs 500 per month in metro branches."),
+ G("How many free transactions do I get per month at Northwind ATMs?", "lookup",
+   [FEE+"atm-withdrawals"], [r"\b5\b"], "5 free transactions per month."),
+ G("How much does an ATM withdrawal cost beyond the free limit?", "numeric",
+   [FEE+"atm-withdrawals"], [r"\b21\b"], "Rs 21 plus GST per transaction."),
+ G("What does it cost to replace a lost debit card?", "confusable",
+   [FEE+"debit-card-fees"], [r"\b200\b"], "Rs 200."),
+ G("What does a credit card replacement cost when it is not because of fraud?", "confusable",
+   [DSP+"card-replacement-after-fraud"], [r"\b100\b"], "Rs 100."),
+ G("What does an IMPS transfer of Rs 50,000 cost?", "numeric",
+   [FEE+"fund-transfers"], [r"Rs\.? ?5(?!\d|\.\d|,\d)"], "Rs 5 (amounts above Rs 1,000 up to Rs 1 lakh)."),
+ G("Are NEFT transfers through mobile banking free?", "lookup",
+   [FEE+"fund-transfers"], [r"free"], "Yes, free through internet or mobile banking."),
+ G("Within how many days must I raise a dispute about a duplicate merchant charge?", "lookup",
+   [DSP+"time-limits-for-raising-a-dispute"], [r"30 days"], "Within 30 days of the statement date."),
+ G("I reported an unauthorised transaction after 2 working days of the alert. What is my liability?", "numeric",
+   [DSP+"customer-liability-for-unauthorised-transactions"], [r"zero|no liability|Rs 0|nil"], "Zero liability (reported within 3 working days)."),
+ G("I reported an unauthorised Rs 40,000 transaction after 5 working days. What is my liability?", "numeric",
+   [DSP+"customer-liability-for-unauthorised-transactions"], [r"10,000"], "Limited to the lower of the transaction value or Rs 10,000, so Rs 10,000."),
+ G("How soon do I get provisional credit for an unauthorised transaction?", "lookup",
+   [DSP+"provisional-credit"], [r"10 working days"], "Within 10 working days of the report."),
+ G("How quickly is a complaint acknowledged?", "lookup",
+   [GRV+"level-1-customer-care-and-branches"], [r"24 hours"], "Within 24 hours."),
+ G("Who do I escalate to if I get no reply to my complaint in 7 working days?", "lookup",
+   [GRV+"level-2-grievance-redressal-officer"], [r"Grievance Redressal Officer|GRO"], "The regional Grievance Redressal Officer."),
+ G("How much compensation do I get for a delayed complaint resolution?", "numeric",
+   [GRV+"compensation"], [r"\b100\b", r"5,000"], "Rs 100 per day of delay, up to Rs 5,000."),
+ G("How long do I have to approach the Ombudsman after the bank's final reply?", "lookup",
+   [GRV+"external-escalation-banking-ombudsman"], [r"one year|1 year|12 months"], "Within one year."),
+ G("What is the FD interest rate for 2 years for a general customer?", "numeric",
+   [FD+"interest-rates"], [r"7(\.00?)?%"], "7.00%."),
+ G("What is the senior citizen FD rate for a 7 to 45 day deposit?", "numeric",
+   [FD+"interest-rates"], [r"4(\.00?)?%"], "4.00%."),
+ G("What is the penalty for withdrawing an FD early?", "lookup",
+   [FD+"premature-withdrawal"], [r"1%"], "1%, applied to the rate for the period actually held."),
+ G("Can I withdraw a tax-saver FD before maturity?", "lookup",
+   [FD+"premature-withdrawal"], [r"5 years"], "No, not before 5 years."),
+ G("How much can I borrow against my fixed deposit?", "lookup",
+   [FD+"loans-against-deposits"], [r"90%"], "Up to 90% of the deposit value."),
+ G("Which document is mandatory to open an account?", "lookup",
+   [KYC+"officially-valid-documents"], [r"PAN", r"Form 60"], "A PAN or Form 60."),
+ G("How often must KYC be updated for a high-risk customer?", "lookup",
+   [KYC+"periodic-updation-re-kyc"], [r"2 years|two years"], "At least once every 2 years."),
+ G("What does a partial freeze on my account mean?", "lookup",
+   [KYC+"account-restrictions"], [r"credit", r"debit"], "Credits are allowed but debits are blocked until KYC is updated."),
+ G("I am 67 and break my 2-year FD after 14 months. Which rate applies and what is the penalty?", "multi",
+   [FD+"premature-withdrawal", FD+"interest-rates"], [r"1%", r"7\.5"], "The senior rate for the period held (above 1 year to 3 years: 7.50%), minus a 1% penalty."),
+ G("Someone used my debit card without my consent and I reported it on the 5th working day. What is my liability, and is the replacement card free?", "multi",
+   [DSP+"customer-liability-for-unauthorised-transactions", DSP+"card-replacement-after-fraud"], [r"10,000", r"free"],
+   "Liability is limited to the lower of the transaction value or Rs 10,000. A card blocked because of fraud is replaced free."),
+ G("What is the interest rate on a home loan?", "unanswerable", [], [], "Not covered."),
+ G("What is the annual fee for a credit card?", "unanswerable", [], [], "Not covered (only a replacement fee is mentioned)."),
+ G("How do I close my savings account?", "unanswerable", [], [], "Not covered."),
+ G("What is the NEFT cut-off time on Sundays?", "unanswerable", [], [], "Not covered."),
+]
+for i, g in enumerate(GOLDEN, 1): g["id"] = f"g{i:02d}"
+assert len(GOLDEN) == 30</code></pre>
+<pre><code># add to evalkit.py later; synthetic questions
+import random
+from pydantic import BaseModel
+class SynthQA(BaseModel):
+    question: str   # how a customer would ask, not copying the chunk's wording
+    answer: str     # short, taken only from the chunk
+
+def synth_questions(chunks, llm, n=10, seed=0):
+    rnd = random.Random(seed)
+    chain = llm.with_structured_output(SynthQA)
+    out = []
+    for c in rnd.sample(chunks, n):
+        qa = chain.invoke("Write one question a bank customer would ask that this text answers, "
+                          "in everyday words, plus a short answer.\n\n" + c.page_content)
+        out.append(dict(q=qa.question, ref=qa.answer, gold=[c.metadata["source"] + "#" + c.metadata["chunk_id"].split("#")[1].rsplit("-", 1)[0]],
+                        type="synthetic", must=[]))
+    return out   # REVIEW each by hand before use</code></pre>
+<p>Note the two multi-section questions (g27, g28) and the four unanswerable ones. One unanswerable question ("annual fee for a credit card") is deliberately close to content that exists (the credit card replacement fee), which tests whether the model abstains on near-misses.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Retrieval evaluation (10 min)</h4>
+<p>In <code>evalkit.py</code>, write <code>section_of(chunk_id)</code> and <code>retrieval_eval(retrieve, golden, k)</code>, where <code>retrieve</code> is any function question → list of Documents. Return a summary dict (mean recall, hit, MRR, precision, average context characters) and per-question rows. Evaluate the dense retriever and the hybrid retriever from Day 72 at k = 5. Print a per-type table and the list of questions where recall &lt; 1.</p>
+<pre><code>import re, os
+from rag72 import load_and_split, build_retrievers
+
+def section_of(chunk_id): ...
+def retrieval_eval(retrieve, golden, k=5): ...
+
+chunks = load_and_split()
+vs, dense, hybrid = build_retrievers(chunks, k=5)
+# summary, rows = retrieval_eval(lambda q: dense.invoke(q), GOLDEN, k=5)</code></pre>
+<p><strong>What to observe:</strong> which question types lose recall, and whether hybrid changes the multi-section questions. Write one sentence per miss on why you think it missed.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># evalkit.py (part 1)
+import re, os, json
+from collections import Counter
+import pandas as pd
+
+def section_of(chunk_id):
+    return chunk_id.rsplit("-", 1)[0]          # "fees_schedule#debit-card-fees-0" -&gt; "fees_schedule#debit-card-fees"
+
+def retrieval_eval(retrieve, golden, k=5):
+    rows = []
+    for g in golden:
+        if not g["gold"]:
+            continue                            # unanswerable rows have no gold section
+        docs = retrieve(g["q"])[:k]
+        secs = [section_of(d.metadata["chunk_id"]) for d in docs]
+        gold = set(g["gold"])
+        ranks = [i + 1 for i, s in enumerate(secs) if s in gold]
+        rows.append(dict(id=g["id"], type=g["type"], q=g["q"],
+                         recall=len(gold &amp; set(secs)) / len(gold),
+                         hit=int(bool(ranks)),
+                         rr=1 / ranks[0] if ranks else 0.0,
+                         precision=sum(s in gold for s in secs) / max(len(secs), 1),
+                         ctx_chars=sum(len(d.page_content) for d in docs),
+                         retrieved=secs))
+    df = pd.DataFrame(rows)
+    summary = df[["recall", "hit", "rr", "precision", "ctx_chars"]].mean().to_dict()
+    return summary, df
+
+if __name__ == "__main__":
+    from golden import GOLDEN
+    from rag72 import load_and_split, build_retrievers
+    chunks = load_and_split()
+    vs, dense, hybrid = build_retrievers(chunks, k=5)
+    for name, r in [("dense", dense), ("hybrid", hybrid)]:
+        s, df = retrieval_eval(lambda q: r.invoke(q), GOLDEN, k=5)
+        print(name, {m: round(v, 3) for m, v in s.items()})
+        print(df.groupby("type")[["recall", "rr"]].mean().round(2))
+        print(df[df.recall &lt; 1][["id", "q", "retrieved"]].to_string(), "\n")</code></pre>
+<p>Hybrid retrieval is a <code>RunnableParallel | RunnableLambda</code> from Day 72, and it has <code>.invoke</code> like any Runnable, so the same function works for both. Your numbers depend on the embedding model and library versions. The pattern to look for is that single-section lookups sit near the top and the multi-section and vague questions are where recall drops.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Generation evaluation: deterministic checks plus two LLM judges (15 min)</h4>
+<p>For every golden question, run the Day 72 chain (<code>make_rag_chain(hybrid, llm)</code>) and record: the answer; whether it abstained (<code>"I don't know based on the available policies"</code>); invalid citations (cited IDs not in the retrieved set); <code>regex_ok</code> (all <code>must</code> patterns match); <strong>faithfulness</strong> (claim-level LLM judge with a Pydantic schema, <code>supported/total</code>); and <strong>correctness</strong> (LLM judge, <code>correct / partial / incorrect</code> versus <code>ref</code>). For unanswerable rows, correctness is simply "did it abstain".</p>
+<pre><code>from typing import Literal
+from pydantic import BaseModel, Field
+from langchain.chat_models import init_chat_model
+from langchain_core.prompts import ChatPromptTemplate
+
+def get_llm(temperature=0): ...            # init_chat_model from the 3 env vars, as on Day 72
+
+class Claim(BaseModel): ...                # claim: str, supported: bool
+class Faithfulness(BaseModel): ...         # claims: list[Claim]
+class Correctness(BaseModel): ...          # reasoning: str, verdict: Literal[...]
+
+def faithfulness(judge, context, answer): ...      # float or None
+def correctness(judge, question, ref, answer): ... # "correct" | "partial" | "incorrect"
+def invalid_citations(answer, retrieved_ids): ...
+def generation_eval(chain, golden, judge, k=5): ...</code></pre>
+<p><strong>What to observe:</strong> over-abstention (answerable but "I don't know"), non-abstention on unanswerable rows, and any row where <code>regex_ok</code> is true but the judge says "incorrect" (or the reverse). Those disagreements show you where the judge or your regex is wrong. Open five rows by hand.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># evalkit.py (part 2)
+from typing import Literal
+from pydantic import BaseModel, Field
+from langchain.chat_models import init_chat_model
+from langchain_core.prompts import ChatPromptTemplate
+from rag72 import format_docs
+
+def get_llm(temperature=0):
+    return init_chat_model(os.environ["LLM_MODEL"], model_provider="openai",
+                           base_url=os.environ["LLM_BASE_URL"], api_key=os.environ["LLM_API_KEY"],
+                           temperature=temperature)
+
+IDK = "I don't know based on the available policies"
+CITE = re.compile(r"\[([a-z_]+#[a-z0-9-]+)\]")
+
+def invalid_citations(answer, retrieved_ids):
+    return sorted(set(CITE.findall(answer)) - set(retrieved_ids))
+
+class Claim(BaseModel):
+    claim: str
+    supported: bool = Field(description="True only if the context states or directly implies the claim")
+class Faithfulness(BaseModel):
+    claims: list[Claim]
+
+FAITH = ChatPromptTemplate.from_messages([
+    ("system", "You check whether an answer is grounded in a context. Split the answer into atomic factual claims "
+               "(ignore bracketed citations and filler). For each claim decide if the CONTEXT supports it. "
+               "Use only the context, never your own knowledge."),
+    ("human", "Context:\n{context}\n\nAnswer:\n{answer}")])
+
+def faithfulness(judge, context, answer):
+    v = (FAITH | judge.with_structured_output(Faithfulness)).invoke({"context": context, "answer": answer})
+    return sum(c.supported for c in v.claims) / len(v.claims) if v.claims else None
+
+class Correctness(BaseModel):
+    reasoning: str
+    verdict: Literal["correct", "partial", "incorrect"]
+
+CORRECT = ChatPromptTemplate.from_messages([
+    ("system", "Compare a candidate answer to a reference answer for the question. "
+               "correct = same key facts and numbers; partial = some key fact missing; "
+               "incorrect = contradicts the reference or has a wrong number. Judge facts, not style or length."),
+    ("human", "Question: {q}\nReference: {ref}\nCandidate: {answer}")])
+
+def correctness(judge, q, ref, answer):
+    return (CORRECT | judge.with_structured_output(Correctness)).invoke(
+        {"q": q, "ref": ref, "answer": answer}).verdict
+
+def generation_eval(chain, golden, judge, k=5):
+    rows = []
+    for g in golden:
+        out = chain.invoke(g["q"])
+        docs, ans = out["docs"][:k], out["answer"]
+        ids = [d.metadata["chunk_id"] for d in docs]
+        secs = {section_of(i) for i in ids}
+        idk = ans.strip().startswith(IDK)
+        r = dict(id=g["id"], type=g["type"], q=g["q"], answer=ans, idk=idk, answerable=bool(g["gold"]),
+                 invalid_cites=invalid_citations(ans, ids))
+        if g["gold"]:
+            r["recall"] = len(set(g["gold"]) &amp; secs) / len(g["gold"])
+            r["regex_ok"] = all(re.search(p, ans, re.I) for p in g["must"])
+            r["faith"] = None if idk else faithfulness(judge, format_docs(docs), ans)
+            r["verdict"] = correctness(judge, g["q"], g["ref"], ans)
+        else:
+            r["verdict"] = "correct" if idk else "incorrect"
+        rows.append(r)
+    return pd.DataFrame(rows)
+
+# usage
+# from rag72 import make_rag_chain
+# judge = get_llm(); chain = make_rag_chain(hybrid, get_llm())
+# df = generation_eval(chain, GOLDEN, judge)
+# print(df.groupby("type")[["faith"]].mean(), df.verdict.value_counts())
+# print(df[df.answerable &amp; (df.regex_ok != (df.verdict == "correct"))][["id", "answer", "verdict"]])</code></pre>
+<p>Why ask for <code>reasoning</code> before <code>verdict</code>? Field order in the schema is generation order, so the model writes its justification first and the verdict follows from it. If a provider rejects <code>Literal</code> in a schema, use <code>str</code> and validate it yourself. With a small local model, structured output can fail on some rows: wrap the judge calls in <code>.with_retry(stop_after_attempt=2)</code>, and report how many rows the judge failed to score instead of silently dropping them.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Label every failure with the taxonomy (10 min)</h4>
+<p>Write <code>diagnose(row)</code> that returns one label per row using the DataFrame from Task 3, with the rules: unanswerable and did not abstain → <code>hallucinated</code>; answerable with recall &lt; 1 and (abstained or wrong) → <code>missed top-k</code>; recall = 1 and abstained → <code>lost in context / over-abstained</code>; recall = 1, answered, faithfulness &lt; 0.8 → <code>hallucinated</code>; invalid citations → <code>wrong format (citation)</code>; recall = 1, faithful, but not correct → <code>incomplete or wrong number</code>; otherwise <code>ok</code>. Count the labels. Then hand-review the five worst rows and write a one-line fix for each.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def diagnose(r):
+    if not r["answerable"]:
+        return "ok" if r["idk"] else "hallucinated (should abstain)"
+    if r["invalid_cites"]:
+        return "wrong format (citation)"
+    if r["recall"] &lt; 1:
+        return "missed top-k" if (r["idk"] or r["verdict"] != "correct") else "ok (lucky: gold not retrieved)"
+    if r["idk"]:
+        return "lost in context / over-abstained"
+    if r["faith"] is not None and r["faith"] &lt; 0.8:
+        return "hallucinated"
+    if r["verdict"] != "correct":
+        return "incomplete or wrong number"
+    return "ok"
+
+df["failure"] = df.apply(diagnose, axis=1)
+print(Counter(df.failure).most_common())
+print(df[df.failure != "ok"][["id", "type", "failure", "q"]].to_string())</code></pre>
+<p>The label <code>ok (lucky: gold not retrieved)</code> is worth keeping. It flags answers that were right without the evidence, which is the "correct but unfaithful" case from the reading. Two labels the code cannot produce are <em>missing content</em> and <em>outdated</em>. For those, review by hand: the unanswerable rows cover missing content, and outdated needs two versions of a document in your index (try it on Day 74's freshness section).</p></div></details></div>
+
+<div class="card"><h4>Task 5: A regression test (5 min)</h4>
+<p>Save today's retrieval numbers as <code>baseline.json</code>. Write <code>test_rag_regression.py</code> (pytest) that re-runs <code>retrieval_eval</code> for the hybrid retriever and fails if recall drops more than 0.03 below baseline, or if any question that previously hit now misses. Retrieval-only tests need no LLM, so they run in seconds. Note this is the habit, not the thresholds.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># save once
+# import json; json.dump({"recall": s["recall"], "hits": df[df.hit == 1].id.tolist()}, open("baseline.json", "w"))
+
+# test_rag_regression.py
+import json
+from golden import GOLDEN
+from evalkit import retrieval_eval
+from rag72 import load_and_split, build_retrievers
+
+def test_hybrid_retrieval_no_regression():
+    base = json.load(open("baseline.json"))
+    _, _, hybrid = build_retrievers(load_and_split(), k=5)
+    s, df = retrieval_eval(lambda q: hybrid.invoke(q), GOLDEN, k=5)
+    broken = sorted(set(base["hits"]) - set(df[df.hit == 1].id))
+    assert s["recall"] &gt;= base["recall"] - 0.03, f"recall fell: {s['recall']:.3f} vs {base['recall']:.3f}"
+    assert not broken, f"questions that used to hit now miss: {broken}"</code></pre>
+<p>Run <code>pytest -q</code>. In a real project this goes in CI and also runs nightly, and a second test covers generation on a smaller subset because it costs money and time.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "RAG debugging: the four cells of retrieval good/bad × generation good/bad and what to fix in each." (2) "Faithfulness vs correctness: one example of faithful-but-wrong." (3) "Standard error for accuracy p on n questions, and what n=30 can and can't show."</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. How do you evaluate a RAG system?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I evaluate retrieval and generation separately, on a golden set of real and synthetic questions with labelled source sections and reference answers, including questions the corpus can't answer. For retrieval I report recall@k, MRR and context precision, broken down by question type. For generation I report faithfulness (claim-level, judged against the retrieved context), answer relevance and correctness against the reference, plus abstention precision and recall, and cheap deterministic checks like citation validity. LLM judges are calibrated against a few dozen human labels before I trust them. Then I label failures with a taxonomy (missed top-k, lost in context, hallucinated, outdated and so on) so the next change targets the biggest cause. Finally I wire the set into a regression test that runs on every prompt, model or index change, and I keep monitoring online (user feedback, abstention rate, escalations).</p></div></details></div>
+
+<div class="q"><strong>2. The answer is wrong. How do you find out whether retrieval or generation failed?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I look at the retrieved chunks before I look at the answer. If the right section isn't in the top-k, it's a retrieval failure. Then I check whether it's in the index at all (ingestion or parsing problem), whether it's just ranked below k (reranking or bigger candidate pool), or whether the question and chunk share neither words nor meaning (query rewriting or hybrid). If the right chunk <em>is</em> in the context, it's a generation failure: I look at where it sits in the prompt, how many competing chunks have confusable numbers, and whether the prompt's rules were followed. I'll also re-run the same prompt on a stronger model to separate a prompt problem from model capacity. I change one thing and re-run the full golden set so I can see which questions flip.</p></div></details></div>
+
+<div class="q"><strong>3. How do you build a golden set cheaply?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Start with 20–30 real questions from support tickets, search logs or the people who use the documents, and label the gold section and a reference answer by hand. Extend with synthetic questions: an LLM writes a customer-style question from a sampled chunk, so the gold source is known by construction, and a human reviews each one, because synthetic questions copy the chunk's wording and flatter retrieval. Add hard cases on purpose: confusable numbers, multi-section answers, unanswerable questions, and outdated-policy cases. Label at section level so the set survives chunk-size changes, version it in git, and hold some out. And be honest about size: 30 questions give about ±14 points at 95% confidence, so use them to catch big failures and grow the set before claiming small gains.</p></div></details></div>
+
+<div class="q"><strong>4. Can an answer be faithful but wrong? Why does it matter?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Yes. Faithfulness only checks the answer against the retrieved context, not against reality. If retrieval returns the credit-card replacement fee for a debit-card question, an answer quoting it is fully faithful and wrong. So faithfulness alone can hide a retrieval failure, and you need correctness (against ground truth) and retrieval recall next to it. The inverse also matters: an answer can be correct but unfaithful, because the model used memory instead of the context. It works until the policy changes, so I flag those rows too.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) How would you prove SmartSOP's answers were reliable?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>A golden set from real SOP questions (from the people who used it), with labelled source sections and reference answers, plus unanswerable and near-miss questions.</li>
+<li>Retrieval recall@k by question type. A faithfulness judge calibrated on human-labelled samples, and SME review of a random sample of answers. The sample size, stated honestly.</li>
+<li>Abstention behaviour: how often it said "I don't know" when it should and shouldn't.</li>
+<li>A failure taxonomy and the top causes found, with the fix and the before/after numbers.</li>
+<li>Ongoing monitoring: user feedback, escalation rate, and a regression suite on every change.</li>
+<li>If the original project had less than this, say what was actually measured at the time, and that P10 is your measured version of the same design.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> Faithfulness vs correctness: can an answer be faithful but wrong? Give an example.
+<details><summary>Answer</summary><div class="answer">Yes. Faithfulness = every claim is supported by the <em>retrieved context</em>. Correctness = matches ground truth. If retrieval fetches the wrong chunk (credit card replacement, Rs 100) for a debit card question and the model quotes it, the answer is faithful (1.0) and wrong (the debit fee is Rs 200). The failure is retrieval, and the faithfulness score hides it. That's why you track recall and correctness alongside faithfulness.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Context recall is 0.95 but faithfulness is 0.6. Where do you focus?
+<details><summary>Answer</summary><div class="answer">On generation. The right evidence is arriving 95% of the time, yet 40% of the claims in the answers aren't supported by it. Tighten the grounding instruction (answer only from the context, quote the supporting sentence, abstain otherwise), lower the temperature, reduce distracting chunks (rerank to fewer), try a stronger model, and add a claim-level verification step. A reranker or hybrid search would target the wrong half. Also check the judge: read 10 low-faithfulness rows, because a harsh judge can produce a low score from correct paraphrases.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Context recall is 0.5. What do you try first?
+<details><summary>Answer</summary><div class="answer">Open the misses and classify them before changing anything. Then the cheap fixes in order: (1) hybrid search if misses involve codes, names or numbers; (2) query rewriting or multi-query if the questions are vague or conversational; (3) chunking (structure-aware, headers in chunks) and k; (4) retrieve 20–50 and add a cross-encoder reranker; (5) check ingestion for dropped tables or failed parses. Each is measured on the golden set. Don't touch the prompt: with half the evidence missing, generation work is wasted.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a function that checks that every cited chunk ID exists in the retrieved set.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>import re
+CITE = re.compile(r"\[([a-z_]+#[a-z0-9-]+)\]")
+
+def invalid_citations(answer, retrieved_ids):
+    """Return cited IDs that were NOT retrieved (empty list = all valid)."""
+    return sorted(set(CITE.findall(answer)) - set(retrieved_ids))
+
+assert invalid_citations("Rs 200 [a#x-0]. Also [b#y-1].", ["a#x-0"]) == ["b#y-1"]</code></pre>
+It catches fabricated or stale IDs. It doesn't prove the cited chunk actually supports the sentence. That needs the claim-level judge.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Gold = {d2, d5}. Retrieved top 5 = [d7, d2, d9, d1, d5]. Compute recall@3, recall@5, precision@5 and RR.
+<details><summary>Answer</summary><div class="answer">Top 3 = [d7, d2, d9] contains d2 only: recall@3 = 1/2 = 0.5. Top 5 contains d2 and d5: recall@5 = 2/2 = 1.0, precision@5 = 2/5 = 0.4. The first gold item (d2) is at rank 2, so RR = 1/2 = 0.5.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Four questions have RR of 1, 1/3, 1/2 and 0. What is MRR? Then: a system scores 24/30 on correctness. What is the 95% interval?
+<details><summary>Answer</summary><div class="answer">MRR = (1 + 0.3333 + 0.5 + 0) / 4 = 0.4583. For 24/30: p = 0.8, standard error = √(0.8 × 0.2 / 30) = 0.0730, so 95% ≈ 0.8 ± 1.96 × 0.0730 = 0.8 ± 0.143, i.e. about 0.66 to 0.94. That's wide: a competing system at 27/30 (0.9) is inside this interval, so you can't call it better from this set alone.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> An answer contains 5 atomic claims. The judge marks 4 as supported. What is faithfulness? If the judge marks one of the 4 wrongly, what happens to your conclusion?
+<details><summary>Answer</summary><div class="answer">Faithfulness = 4/5 = 0.8. If one "supported" claim is actually unsupported, the true value is 3/5 = 0.6. The judge's error inflates the score by 0.2 for this answer, which is why you calibrate the judge against human labels and look at low and high scores alike. A judge that is too lenient hides hallucinations.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your judge gives almost every answer 5/5. What do you check?
+<details><summary>Answer</summary><div class="answer">Whether the judge can fail anything. Add deliberately wrong but fluent answers (wrong number, claim not in context, an answer to a different question) and see if it catches them. Compare its verdicts with 20–30 human labels. Check for verbosity or self-preference bias (is the judge the same model that wrote the answers?). Make the rubric concrete (decompose into claims, require quoting evidence) and try a stronger judge model. If it still passes bad answers, don't use it as the headline metric.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> You change the embedding model. Recall@5 rises from 0.80 to 0.85 on 30 questions, but two questions that used to hit now miss. Do you ship it?
+<details><summary>Answer</summary><div class="answer">Not on the average alone. 0.05 on 30 questions is inside the noise (±0.14). Look at the per-question diff: which 3+ questions gained and which 2 were lost, and what types they are. If the lost ones are the high-stakes ones (e.g. liability limits), that matters more than the average. Grow the golden set (add synthetic and real questions), or run a paired comparison across more questions, and check latency and index size. Ship if the gain is consistent on a larger set and the regressions are understood and acceptable.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://docs.ragas.io/">RAGAS documentation</a> <span class="src">(the metrics list: faithfulness, answer relevancy, context precision, context recall. Read how each is computed.)</span></li>
+<li><a href="https://arxiv.org/abs/2309.15217">Es et al., RAGAS: Automated Evaluation of Retrieval Augmented Generation</a> <span class="src">(abstract and Section 3 for the metric definitions)</span></li>
+<li><a href="https://arxiv.org/abs/2306.05685">Zheng et al., Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena</a> <span class="src">(the section on judge biases: position, verbosity, self-enhancement)</span></li>
+<li><a href="https://arxiv.org/abs/2307.03172">Liu et al., Lost in the Middle</a> <span class="src">(why evidence in the middle of a long context is used less)</span></li>
+<li><a href="https://hamel.dev/blog/posts/evals/">Hamel Husain: Your AI product needs evals</a> <span class="src">(the practical loop of looking at data, writing tests and iterating)</span></li>
+<li><a href="https://docs.pydantic.dev/latest/concepts/models/">Pydantic: Models</a> <span class="src">(for the judge schemas)</span></li>
+</ul>
+
+<div class="pager"><a href="day-72.html">← Day 72: LangChain fundamentals</a><a href="day-74.html">Day 74: Advanced RAG →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 73 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

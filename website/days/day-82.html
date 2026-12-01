@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 82 · MLOps: pipelines, tracking, serving</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-83.html">Day 83 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 4 · Agents &amp; production AI · Week 12</p>
+<h1>Day 82: MLOps: pipelines, tracking, serving</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">MLOps</span><span class="pill">Links to: Artemis, Project 3</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="82"> Mark Day 82 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: pipeline, tracking, registry, serving, FastAPI, Docker, skew, CI/CD, rollout</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 80 (guardrails, eval, cost) and Project 11 (what did the checkpointer give you?)</td></tr>
+<tr><td>35 min</td><td>Read the 9 sections below</td></tr>
+<tr><td>55 min</td><td>Practice tasks 1–4: MLflow tracking and registry, FastAPI service, tests, Dockerfile</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud, then the model answers</td></tr>
+<tr><td>10 min</td><td>Quiz</td></tr>
+</table></div>
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>How a model goes from a notebook to production at a bank, stage by stage, and what can go wrong at each.</li>
+<li>What MLflow tracks (params, metrics, artifacts) and what goes into a model registry entry.</li>
+<li>Batch vs online vs streaming inference, and how to pick for a given use case.</li>
+<li>What training-serving skew is, and three ways to prevent it.</li>
+<li>Shadow, canary and A/B deployment, and why shadow is the safest first step.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The ML pipeline: from raw data to a deployed model</h3>
+<p><strong>Intuition: a factory line, not a craft workshop.</strong> In a notebook you make one model by hand. In production you need an assembly line you can run again next month, on new data, by someone else, and get a result you can explain to an auditor. The pipeline is that line.</p>
+<div class="formula">ingest → validate → features → train → evaluate → register → deploy → monitor (Day 83)
+ data    schema,     transform,   fit     metrics,    version +    shadow/    drift,
+         ranges      split by     model   gates       metadata     canary     performance
+                     time</div>
+<div class="table-wrap"><table>
+<tr><th>Stage</th><th>What happens</th><th>What goes wrong if you skip it</th></tr>
+<tr><td><strong>Ingest</strong></td><td>Pull data from the warehouse or files, with a recorded snapshot id or date range</td><td>"Which data trained this model?" has no answer</td></tr>
+<tr><td><strong>Validate</strong></td><td>Check schema, null rates, ranges, category values, row counts</td><td>A silently broken upstream table trains a bad model</td></tr>
+<tr><td><strong>Features</strong></td><td>Cleaning, encoding, aggregates (e.g. transactions in the last 30 days)</td><td>Different logic in training and serving: skew (section 7)</td></tr>
+<tr><td><strong>Train</strong></td><td>Fit with fixed seeds and logged parameters</td><td>Not reproducible</td></tr>
+<tr><td><strong>Evaluate</strong></td><td>Metrics on a time-based holdout, per segment, versus the current model</td><td>Shipping a model that's worse on a key segment</td></tr>
+<tr><td><strong>Register</strong></td><td>Store the model with its metadata and a version number</td><td>No rollback target, no lineage</td></tr>
+<tr><td><strong>Deploy</strong></td><td>Serve it behind an API or a batch job, gradually</td><td>A big-bang release with no safety net</td></tr>
+</table></div>
+<p>In a bank, add <strong>approval gates</strong>: a model risk or validation team reviews high-impact models (credit, fraud) and signs off before production. The registry is where that sign-off is recorded.</p>
+<div class="warn"><strong>Interview trap / project connection: Artemis.</strong> You trained an XGBoost classifier on embeddings of LLM-cleaned email text. Expect: "How would you retrain it? What if the cleaning prompt changes? How do you version the embedding model and the cleaning step together with the classifier?" A strong answer: the <em>whole pipeline</em> is the versioned artifact. A new cleaning prompt or embedding model changes the features, so the classifier must be retrained and evaluated, and they're registered together (or the registry entry records the prompt version and embedding model id as tags).</div>
+
+<h3>2. Experiment tracking with MLflow</h3>
+<p><strong>Intuition: a lab notebook that writes itself.</strong> After 40 training runs you'll ask "which run had AUC 0.93, and what were its settings?" Without tracking, the answer lives in a lost notebook cell. MLflow records, for every run:</p>
+<ul>
+<li><strong>Parameters:</strong> inputs you chose (<code>max_depth=6</code>, <code>learning_rate=0.1</code>, data snapshot id).</li>
+<li><strong>Metrics:</strong> results (<code>auc</code>, <code>recall_at_1pct_fpr</code>), optionally over time (loss per epoch, using <code>step=</code>).</li>
+<li><strong>Artifacts:</strong> files (the model, plots, a confusion matrix, the feature list).</li>
+<li><strong>Tags and metadata:</strong> git commit, who ran it, the data version, notes.</li>
+</ul>
+<p>Runs belong to an <strong>experiment</strong> (a named group, e.g. <code>fraud-detection</code>). The MLflow UI (<code>mlflow ui</code>) lets you sort, filter, compare runs side by side, and download artifacts.</p>
+<pre><code>import mlflow, mlflow.sklearn
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import roc_auc_score, average_precision_score
+
+mlflow.set_tracking_uri("sqlite:///mlflow.db")          # a local DB; also required for the model registry
+mlflow.set_experiment("fraud-detection")
+
+X, y = make_classification(n_samples=20000, n_features=12, weights=[0.98], flip_y=0.01, random_state=0)
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.25, stratify=y, random_state=0)
+
+with mlflow.start_run(run_name="rf-depth8") as run:
+    params = {"n_estimators": 200, "max_depth": 8, "class_weight": "balanced"}
+    model = RandomForestClassifier(**params, random_state=0, n_jobs=-1).fit(Xtr, ytr)
+    p = model.predict_proba(Xte)[:, 1]
+    mlflow.log_params(params)
+    mlflow.log_metrics({"auc": roc_auc_score(yte, p), "pr_auc": average_precision_score(yte, p)})
+    mlflow.set_tag("data_version", "synthetic-v1")
+    mlflow.sklearn.log_model(model, name="model")       # MLflow 2.x: use artifact_path="model"
+    print(run.info.run_id)</code></pre>
+<p><strong>Autologging.</strong> <code>mlflow.sklearn.autolog()</code> (and <code>mlflow.xgboost.autolog()</code>) record parameters, training metrics and the model with no extra code. Good for exploration; for production, log the metrics you care about explicitly (time-split test metrics, per-segment metrics).</p>
+<p><strong>What good tracking enables.</strong> Reproducing a result, answering an audit question months later ("show the exact data version and parameters of the model that approved these loans"), comparing runs fairly, and rolling back.</p>
+<div class="warn"><strong>Pitfall: tracking the wrong metric.</strong> For a fraud model with 0.5% positives, accuracy is 99.5% for a model that predicts "never fraud". Log PR-AUC, recall at a fixed false-positive budget, and the business metric (alerts per day), not accuracy. See Day 22 on imbalanced metrics.</div>
+
+<h3>3. Model registry, versioning and data versioning</h3>
+<p>Tracking tells you what happened in an experiment. The <strong>registry</strong> is the controlled shelf of models that may go to production. A <strong>registry entry</strong> (a model version) holds:</p>
+<ul>
+<li>The <strong>model artifact</strong> and its <strong>version number</strong> (immutable: v3 never changes).</li>
+<li><strong>Lineage:</strong> the run id, code commit, training data version, feature list, library versions.</li>
+<li><strong>Signature:</strong> expected input columns and types, output type.</li>
+<li><strong>Evaluation results</strong> and the comparison with the previous version.</li>
+<li><strong>Approval status and owner:</strong> who approved it, when, under which model-risk ticket.</li>
+<li><strong>Aliases</strong> (or stages): <code>champion</code> = the version serving production, <code>challenger</code> = under test. Serving code loads <code>models:/fraud-model@champion</code>, so promoting a new version means moving the alias, not redeploying code. Rolling back means moving it back.</li>
+</ul>
+<pre><code>from mlflow import MlflowClient
+client = MlflowClient()
+mv = mlflow.register_model(f"runs:/{run.info.run_id}/model", "fraud-model")   # creates version 1 (or the next)
+client.set_registered_model_alias("fraud-model", "challenger", mv.version)
+# after validation and sign-off:
+client.set_registered_model_alias("fraud-model", "champion", mv.version)
+model = mlflow.sklearn.load_model("models:/fraud-model@champion")</code></pre>
+<div class="note">Older MLflow tutorials use <em>stages</em> (<code>Staging</code>, <code>Production</code>). Stages are deprecated in favour of aliases and tags. Interviewers may still say "stages", so know both.</div>
+<p><strong>Data versioning.</strong> Models are functions of code <em>and</em> data. Git versions code but can't hold a 20 GB table. <strong>DVC</strong> stores small pointer files in git that reference data in remote storage by content hash. Other options: warehouse table snapshots or time travel (Delta Lake, Iceberg), or simply an immutable dated path (<code>s3://bank/train/2026-11-01/</code>). The point is the same: for any model, you can retrieve the exact training data.</p>
+
+<h3>4. Serving modes: batch, online, streaming</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>Batch</th><th>Online (real-time)</th><th>Streaming</th></tr>
+<tr><td>How</td><td>Scheduled job scores many records, writes results to a table</td><td>API call per request; answer in milliseconds</td><td>Continuous consumer of an event stream (Kafka), scoring events as they arrive, with state</td></tr>
+<tr><td>Latency</td><td>Minutes to hours</td><td>10–200 ms typical</td><td>Sub-second, but pipeline-style</td></tr>
+<tr><td>Cost</td><td>Lowest (runs when needed, big efficient batches)</td><td>Highest (always-on, over-provisioned for peaks)</td><td>High (always-on) plus engineering complexity</td></tr>
+<tr><td>Features</td><td>Anything in the warehouse</td><td>Only what you can fetch in the latency budget</td><td>Windowed aggregates over the stream</td></tr>
+<tr><td>Bank examples</td><td>Monthly credit-limit review, collections prioritization, churn lists</td><td>Card-transaction fraud approval, loan eligibility on the app, chatbot</td><td>Real-time AML alerting, sessions anomaly detection</td></tr>
+</table></div>
+<p><strong>How to choose:</strong> ask "when is the decision needed, and what is the cost of waiting?" If nobody acts on the answer until tomorrow, run a batch. The prediction for a monthly credit-limit review can be computed overnight for all 12 million accounts: at 4,000 rows per second that is 12,000,000 / 4,000 = 3,000 s = 50 minutes. A card transaction must be approved or declined in the 100 ms before the terminal times out, so it needs online inference. Email routing (the Artemis shape) usually tolerates seconds to minutes: a queue and workers, or micro-batches, are cheaper than a synchronous API.</p>
+<p>A common hybrid: <strong>precompute heavy features in batch</strong> (customer's 90-day average spend, updated nightly) and <strong>fetch them in the online path</strong> by customer id, so the online request does only a cheap lookup plus model scoring.</p>
+
+<h3>5. Serving a model with FastAPI</h3>
+<p><strong>Why FastAPI:</strong> it is fast, async-capable, and validates inputs with Pydantic types, so a malformed request gets a clear 422 error before it ever reaches your model. It also generates interactive docs at <code>/docs</code> automatically.</p>
+<p>A model service has a few standard pieces:</p>
+<ul>
+<li><strong>Load the model once at startup</strong> (a <code>lifespan</code> handler), not per request.</li>
+<li><strong>Request and response schemas</strong> (Pydantic) with constraints: amounts positive, enumerations for categories.</li>
+<li><strong><code>/predict</code></strong> for scoring; <strong><code>/health</code></strong> for liveness (the process is up) and often <strong><code>/ready</code></strong> for readiness (the model is loaded). Orchestrators like Kubernetes use these to restart or route traffic.</li>
+<li><strong>Version in the response</strong> (<code>model_version</code>) so every prediction can be traced to a model.</li>
+<li><strong>Logging</strong> of requests, predictions and latency (without sensitive raw data) for monitoring (Day 83).</li>
+</ul>
+<pre><code>from contextlib import asynccontextmanager
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+import numpy as np
+
+state = {}
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    state["model"] = load_model()           # e.g. mlflow.sklearn.load_model("models:/fraud-model@champion")
+    state["version"] = "3"
+    yield
+    state.clear()
+
+app = FastAPI(title="Fraud scoring", lifespan=lifespan)
+
+class Txn(BaseModel):
+    amount: float = Field(gt=0, le=10_000_000)
+    hour: int = Field(ge=0, le=23)
+    merchant_risk: float = Field(ge=0, le=1)
+
+class Score(BaseModel):
+    fraud_probability: float
+    decision: str
+    model_version: str
+
+@app.get("/health")
+def health(): return {"status": "ok"}
+
+@app.post("/predict", response_model=Score)
+def predict(t: Txn):
+    p = float(state["model"].predict_proba([[t.amount, t.hour, t.merchant_risk]])[0, 1])
+    return Score(fraud_probability=p, decision="review" if p &gt; 0.5 else "approve", model_version=state["version"])</code></pre>
+<p><strong>Sync or async endpoints?</strong> A plain <code>def</code> endpoint runs in a thread pool, which is the right default for CPU-bound sklearn/XGBoost inference. Use <code>async def</code> when the endpoint waits on I/O (a feature store call, a database, an LLM API) using an async client. A blocking model call inside <code>async def</code> freezes the event loop for all requests, which is a classic mistake.</p>
+<p><strong>Throughput levers:</strong> several worker processes (<code>uvicorn --workers 4</code> or gunicorn with uvicorn workers), batching requests, a smaller model, ONNX, and horizontal scaling (Day 83).</p>
+
+<h3>6. Containerization: Docker basics</h3>
+<p><strong>Intuition: a shipping container for software.</strong> "Works on my laptop" fails because of different Python versions, libraries, and OS packages. A Docker <strong>image</strong> packages your code with exactly those dependencies. A <strong>container</strong> is a running instance of an image. The same image runs on your laptop, in CI, and in production Kubernetes.</p>
+<pre><code>FROM python:3.11-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt     # separate layer: cached unless requirements change
+COPY app/ app/
+COPY model/ model/                                      # or download from the registry at startup
+EXPOSE 8000
+HEALTHCHECK CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"
+USER 1000                                               # do not run as root
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]</code></pre>
+<ul>
+<li><strong>Layer caching:</strong> copy <code>requirements.txt</code> and install <em>before</em> copying your code. Code changes often, dependencies rarely, so rebuilds are fast.</li>
+<li><strong>Pin versions</strong> (<code>scikit-learn==1.5.2</code>): a model pickled with one sklearn version may fail or behave differently in another.</li>
+<li><strong>Small images:</strong> <code>-slim</code> bases, <code>.dockerignore</code> for data and notebooks.</li>
+<li><strong>Security:</strong> non-root user, no secrets baked into the image (inject as environment variables or from a secrets manager), scan images for vulnerabilities.</li>
+<li><strong>Commands:</strong> <code>docker build -t fraud-api:1.0 .</code> and <code>docker run -p 8000:8000 fraud-api:1.0</code>.</li>
+</ul>
+
+<h3>7. Feature stores and training–serving skew</h3>
+<p><strong>Training–serving skew</strong> means the model sees different feature values in production than it saw in training for the same underlying reality. The model is fine; the inputs are different. Typical causes:</p>
+<ul>
+<li><strong>Two code paths:</strong> the training pipeline computes <code>avg_spend_30d</code> in SQL, the API recomputes it in Python with a slightly different window or null handling.</li>
+<li><strong>Different preprocessing state:</strong> training scaled with a fitted scaler, serving forgot it (or refit it on live data).</li>
+<li><strong>Point-in-time leakage in training:</strong> the training feature used data from <em>after</em> the prediction time (which isn't available live), so offline metrics are optimistic.</li>
+<li><strong>Stale or missing features online</strong> (the nightly job didn't run) filled with defaults the model never saw.</li>
+</ul>
+<p><strong>Worked example.</strong> A model was trained on <code>amount</code> standardized with mean 5,000 and standard deviation 2,000. A live transaction of ₹9,000 should enter the model as z = (9,000 − 5,000) / 2,000 = 2.0. If the service forgets to scale, the model receives 9,000, which in z-score units is 4,500 standard deviations out. The model still returns a number with no error, which is why skew is dangerous: it fails silently.</p>
+<p><strong>Prevention:</strong></p>
+<ol>
+<li><strong>One transformation code path</strong>: wrap preprocessing and model in one sklearn <code>Pipeline</code> and save the pipeline, not the bare model.</li>
+<li>A <strong>feature store</strong> (Feast, Tecton, Databricks/SageMaker feature stores): features are defined once, computed to an <em>offline store</em> for training (with point-in-time-correct joins) and an <em>online store</em> for low-latency serving, using the same definitions.</li>
+<li><strong>Log features at serving time</strong> and train on the logged values (the strongest guard against skew).</li>
+<li><strong>Compare distributions</strong> of training and live features (PSI, Day 83) and run an integration test that scores the same rows through both paths and asserts equal output.</li>
+</ol>
+
+<h3>8. CI/CD for ML</h3>
+<p>Software CI/CD runs tests on every change. ML adds <strong>data and model</strong> checks. A realistic pipeline:</p>
+<div class="table-wrap"><table>
+<tr><th>Gate</th><th>Checks</th></tr>
+<tr><td><strong>On a code change (CI)</strong></td><td>Lint, unit tests for feature functions, API schema tests, a tiny training run on sample data (smoke test), build the Docker image</td></tr>
+<tr><td><strong>On a new training run</strong></td><td>Data validation passed; <strong>performance gate</strong>: new model beats or matches the champion on a time-based holdout (AUC, recall at fixed FPR) and doesn't regress on key segments; fairness metrics within limits (Day 84); latency of a single prediction under budget</td></tr>
+<tr><td><strong>On registration</strong></td><td>Signature and metadata present; model-risk sign-off recorded (human approval)</td></tr>
+<tr><td><strong>On deploy (CD)</strong></td><td>Start in shadow or canary; automatic rollback if error rate or latency crosses a threshold</td></tr>
+</table></div>
+<p>The ML-specific idea is that <em>a model is gated like code</em>: no merge or promotion without passing automated checks. Continuous <em>training</em> (retraining on a schedule or a trigger) is a pipeline that can run itself, but promotion to champion in a regulated setting usually stays human-approved.</p>
+
+<h3>9. Deployment strategies: shadow, canary, A/B</h3>
+<p>The new model is better offline. Offline isn't production: the data may differ, the features may be stale, latency may be higher. So you release in steps that limit damage.</p>
+<div class="table-wrap"><table>
+<tr><th>Strategy</th><th>What happens</th><th>User impact</th><th>Tells you</th><th>Use when</th></tr>
+<tr><td><strong>Shadow</strong></td><td>New model receives a copy of live traffic; its predictions are logged but <strong>never used</strong></td><td>None</td><td>Latency, errors, prediction distribution, agreement with champion, later (when labels arrive) real accuracy</td><td>First step for any high-risk model (fraud, credit)</td></tr>
+<tr><td><strong>Canary</strong></td><td>New model serves a small slice (1–5%), watched closely, ramped up (5% → 25% → 100%) or rolled back</td><td>Small, real</td><td>Real-world behaviour and business metrics on a small blast radius</td><td>After shadow looks healthy</td></tr>
+<tr><td><strong>A/B test</strong></td><td>Random split of users between models for a fixed duration, compared statistically on a business metric</td><td>Real, for half</td><td>Causal effect of the new model on a business outcome (conversion, losses)</td><td>When the question is "does it improve the business metric?" and risk is tolerable</td></tr>
+<tr><td><strong>Blue/green</strong></td><td>Two full environments; switch traffic at once; keep the old one for instant rollback</td><td>All at once, but reversible</td><td>—</td><td>Infrastructure or API changes</td></tr>
+</table></div>
+<p><strong>Worked example: why a small canary can't prove a fraud model.</strong> A service gets 200,000 transactions a day with a 0.5% fraud rate. A 5% canary is 10,000 transactions, which contains about 10,000 × 0.005 = 50 fraud cases. A recall estimate from 50 positives is noisy (a difference between 80% and 86% is not detectable), and fraud labels also arrive weeks later (chargebacks). So the canary tells you about <em>latency, errors, alert volume, and score distribution</em>, and the quality verdict comes from shadow evaluation once labels are in, or a longer window. Choose the rollout metric to match what you can measure in the time you have.</p>
+<p><strong>Shadow in practice:</strong> call both models; return only the champion's answer; log both with the request id. Compare: do they agree (say 97%)? Is the new model's alert rate 1.2% vs 1.0% (2,400 vs 2,000 alerts a day at 200,000 transactions: can the ops team handle 400 more)? Is p95 latency within budget? Then join with labels as they arrive.</p>
+<div class="tip"><strong>Rollback must be boring.</strong> With the alias design in section 3, rollback is "move <code>champion</code> back to the previous version" plus a config refresh. Practice it. A deployment strategy without a tested rollback is only hope.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Work in <code>week12/day82_mlops/</code>. Install: <code>pip install mlflow fastapi "uvicorn[standard]" httpx pytest scikit-learn pandas</code>. The task uses a synthetic fraud-style dataset so it works anywhere. For real data, use the Project 3 dataset: <a href="https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud">Credit Card Fraud Detection on Kaggle</a>, and reuse the training code you wrote then.</p>
+
+<div class="card"><h4>Task 1: Log runs to MLflow and register the best model (20 min)</h4>
+<p>Generate the data, then train three configurations of a gradient boosting or random forest model. For each run, log parameters, ROC-AUC, PR-AUC, and recall at 1% false-positive rate, and the model. Then find the best run by PR-AUC programmatically and register it, give it the alias <code>champion</code>, and load it by alias to check it predicts. Finally open <code>mlflow ui --backend-store-uri sqlite:///mlflow.db</code> and compare the runs.</p>
+<pre><code>import numpy as np, mlflow, mlflow.sklearn
+from mlflow import MlflowClient
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.metrics import roc_auc_score, average_precision_score, roc_curve
+
+mlflow.set_tracking_uri("sqlite:///mlflow.db")
+mlflow.set_experiment("fraud-detection")
+# TODO: data, a recall_at_fpr(y, p, fpr=0.01) helper, three runs, pick the best run, register, alias, load</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>X, y = make_classification(n_samples=30000, n_features=12, n_informative=6, weights=[0.98], flip_y=0.005,
+                           class_sep=1.0, random_state=0)
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.25, stratify=y, random_state=0)
+
+def recall_at_fpr(y, p, fpr=0.01):
+    f, t, thr = roc_curve(y, p)
+    return float(t[np.searchsorted(f, fpr, side="right") - 1])      # best TPR with FPR &lt;= 1%
+
+configs = [{"max_depth": 3, "learning_rate": 0.1, "max_iter": 100},
+           {"max_depth": 6, "learning_rate": 0.1, "max_iter": 200},
+           {"max_depth": None, "learning_rate": 0.05, "max_iter": 300}]
+for i, cfg in enumerate(configs):
+    with mlflow.start_run(run_name=f"hgb-{i}"):
+        m = HistGradientBoostingClassifier(**cfg, class_weight="balanced", random_state=0).fit(Xtr, ytr)
+        p = m.predict_proba(Xte)[:, 1]
+        mlflow.log_params({**cfg, "data_version": "synthetic-v1"})
+        mlflow.log_metrics({"auc": roc_auc_score(yte, p), "pr_auc": average_precision_score(yte, p),
+                            "recall_at_1pct_fpr": recall_at_fpr(yte, p)})
+        mlflow.sklearn.log_model(m, name="model")       # MLflow 2.x: artifact_path="model"
+
+client = MlflowClient()
+exp = client.get_experiment_by_name("fraud-detection")
+best = client.search_runs([exp.experiment_id], order_by=["metrics.pr_auc DESC"], max_results=1)[0]
+print("best run", best.info.run_name, best.data.metrics)
+
+mv = mlflow.register_model(f"runs:/{best.info.run_id}/model", "fraud-model")
+client.set_registered_model_alias("fraud-model", "champion", mv.version)
+champ = mlflow.sklearn.load_model("models:/fraud-model@champion")
+print(champ.predict_proba(Xte[:3])[:, 1])</code></pre>
+<p>What to observe: the UI shows 3 runs with sortable metrics; the registry page lists <code>fraud-model</code> version 1 with the <code>champion</code> alias. Re-running the script creates version 2: the registry versions are immutable, and moving the alias is how you promote.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Serve it with FastAPI (/predict, /health) with Pydantic validation (15 min)</h4>
+<p>Create <code>app/main.py</code>. The model takes 12 features. Define a request with a <code>features: list[float]</code> field that must have exactly 12 items (Pydantic constraints <code>min_length</code>, <code>max_length</code>), optionally a <code>txn_id: str</code>, and a response with <code>fraud_probability</code>, <code>decision</code> (threshold 0.5) and <code>model_version</code>. Load the champion model at startup using <code>lifespan</code>. Add <code>/health</code>. Run it with <code>uvicorn app.main:app --reload</code> and call it with curl. Try a request with 3 features and see the 422.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># app/main.py
+from contextlib import asynccontextmanager
+import mlflow, mlflow.sklearn
+from fastapi import FastAPI
+from pydantic import BaseModel, Field
+from mlflow import MlflowClient
+
+N_FEATURES = 12
+state: dict = {}
+
+def load_champion():
+    mlflow.set_tracking_uri("sqlite:///mlflow.db")
+    mv = MlflowClient().get_model_version_by_alias("fraud-model", "champion")
+    return mlflow.sklearn.load_model("models:/fraud-model@champion"), mv.version
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    state["model"], state["version"] = load_champion()
+    yield
+    state.clear()
+
+app = FastAPI(title="Fraud scoring", lifespan=lifespan)
+
+class PredictRequest(BaseModel):
+    txn_id: str | None = None
+    features: list[float] = Field(min_length=N_FEATURES, max_length=N_FEATURES)
+
+class PredictResponse(BaseModel):
+    txn_id: str | None
+    fraud_probability: float
+    decision: str
+    model_version: str
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "model_loaded": "model" in state}
+
+@app.post("/predict", response_model=PredictResponse)
+def predict(req: PredictRequest):
+    p = float(state["model"].predict_proba([req.features])[0, 1])
+    return PredictResponse(txn_id=req.txn_id, fraud_probability=p,
+                           decision="review" if p &gt; 0.5 else "approve", model_version=state["version"])</code></pre>
+<pre><code>curl -s localhost:8000/health
+curl -s -X POST localhost:8000/predict -H 'content-type: application/json' \
+  -d '{"txn_id":"T1","features":[0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1.0,1.1,1.2]}'
+curl -s -X POST localhost:8000/predict -H 'content-type: application/json' -d '{"features":[1,2,3]}'   # 422 with a clear message</code></pre>
+<p>The endpoint is a plain <code>def</code> on purpose: sklearn inference is CPU-bound, so FastAPI runs it in a thread pool. Open <code>http://localhost:8000/docs</code> to see the auto-generated documentation.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Tests for the service (10 min)</h4>
+<p>Write <code>tests/test_api.py</code> with 3 tests using <code>fastapi.testclient.TestClient</code> (as a context manager, so the lifespan runs): health returns 200; a valid request returns a probability between 0 and 1 and a <code>model_version</code>; wrong feature count returns 422. Run <code>pytest -q</code>. (Day 83 adds more tests: invariance and performance gates.)</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># tests/test_api.py
+from fastapi.testclient import TestClient
+from app.main import app
+
+def test_health():
+    with TestClient(app) as c:
+        r = c.get("/health")
+        assert r.status_code == 200 and r.json()["model_loaded"] is True
+
+def test_predict_valid():
+    with TestClient(app) as c:
+        r = c.post("/predict", json={"txn_id": "T1", "features": [0.0] * 12})
+        assert r.status_code == 200
+        body = r.json()
+        assert 0.0 &lt;= body["fraud_probability"] &lt;= 1.0
+        assert body["model_version"]
+
+def test_predict_wrong_length():
+    with TestClient(app) as c:
+        assert c.post("/predict", json={"features": [1, 2, 3]}).status_code == 422</code></pre>
+<p>Run from the folder that contains <code>app/</code> and <code>mlflow.db</code> (the loader reads the local registry). In CI you would point the tests at a small test model instead.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Dockerfile and a skew experiment (10 min)</h4>
+<p>(a) Write a <code>Dockerfile</code> and <code>requirements.txt</code> for the service (the build is optional; if Docker is installed run <code>docker build -t fraud-api:1.0 .</code>). Use the layer-caching order from section 6. Note: the container needs the model files, so either copy <code>mlruns/</code> and <code>mlflow.db</code> in for the demo, or export the model with <code>mlflow.sklearn.save_model(champ, "model")</code> and load it from that path.</p>
+<p>(b) Show training-serving skew in 5 lines: train logistic regression with a <code>StandardScaler</code>, then score a row <em>with</em> and <em>without</em> scaling and compare the probabilities. Then fix it by using a <code>Pipeline</code>.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># Dockerfile
+FROM python:3.11-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY app/ app/
+COPY model/ model/
+EXPOSE 8000
+USER 1000
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+# requirements.txt (pin the versions you trained with: check `pip freeze | grep -i -E "scikit|fastapi|uvicorn|pydantic|mlflow"`)
+scikit-learn==1.5.2
+fastapi==0.115.0
+uvicorn[standard]==0.30.6</code></pre>
+<pre><code>import numpy as np
+from sklearn.linear_model import LogisticRegression
+from sklearn.preprocessing import StandardScaler
+from sklearn.pipeline import make_pipeline
+
+rng = np.random.default_rng(0)
+amount = rng.normal(5000, 2000, 5000)
+X = amount.reshape(-1, 1); y = (amount &gt; 7000).astype(int)
+
+scaler = StandardScaler().fit(X)
+clf = LogisticRegression().fit(scaler.transform(X), y)
+for amt in (9000.0, 3000.0):
+    row = np.array([[amt]])
+    print(amt, "correct:", clf.predict_proba(scaler.transform(row))[0, 1],
+          "| skewed (forgot to scale):", clf.predict_proba(row)[0, 1])
+# 9000 -> both near 1. 3000 -> correct is near 0 (z = -1, below the 7000 cut-off) but skewed is near 1:
+# raw numbers in the thousands push the logit far positive, so every row looks like "high amount".
+
+pipe = make_pipeline(StandardScaler(), LogisticRegression()).fit(X, y)  # ONE artifact: scaling cannot be forgotten
+print("pipeline:", pipe.predict_proba(np.array([[3000.0]]))[0, 1])</code></pre>
+<p>What to observe: the skewed service flips the decision for the 3,000 row (from about 0 to about 1) and raises no error. Skew is silent. Save the Pipeline, not the bare classifier.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards to add:</strong> "Pipeline stages from data to monitoring", "What goes in a registry entry?", "Shadow vs canary vs A/B".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds before opening the model answer.</p>
+
+<div class="q"><strong>1. How do you deploy an ML model?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I treat it as a pipeline, not a file. Data is validated and versioned; training is reproducible and tracked (parameters, metrics, data version, code commit) in something like MLflow; the best candidate is evaluated on a time-based holdout against the current champion, including per-segment checks; if it passes the gates it's registered with its lineage and, in a bank, signed off by model risk. For serving I choose batch, online or streaming from the latency need: batch scoring for monthly reviews, an API for real-time decisions. The online service is a container (FastAPI with Pydantic schemas, health checks, the model loaded once at startup, pinned dependencies) with the preprocessing inside the same pipeline artifact as the model. I release through shadow, then canary, with an alias-based rollback, and then monitor inputs, predictions, latency and (when labels arrive) performance.</p></div></details></div>
+
+<div class="q"><strong>2. What is training–serving skew?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The features the model receives in production differ from those it was trained on, for the same real-world situation. Causes include separate code paths for feature computation (SQL for training, Python for serving), forgetting or refitting scalers and encoders, point-in-time leakage in training, and stale or defaulted features online. It fails silently: the model still returns a plausible-looking number. I prevent it with one transformation path (a single pipeline artifact or a feature store with shared definitions), logging the served features and training on them, tests that push the same rows through both paths and compare, and monitoring feature distributions with PSI.</p></div></details></div>
+
+<div class="q"><strong>3. Shadow vs canary deployment?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>In shadow, the new model gets a copy of real traffic but its output is never used, so there is zero customer risk. It tells you about latency, errors, score distributions, agreement with the champion, and eventually accuracy once labels arrive. In a canary, the new model serves a small real fraction (1–5%) and I watch metrics before ramping up, so it has real but limited impact and tests behaviour including downstream effects. I do shadow first for high-risk models like fraud or credit, then canary, then full rollout; and I choose the canary's success metrics knowing what's measurable in the window: with a 0.5% fraud rate and 5% traffic, there are too few positives to judge recall quickly, so I watch alert volume, latency and error rates, and let delayed labels decide quality.</p></div></details></div>
+
+<div class="q"><strong>4. (Your project) Artemis: how would you productionize it so it can be retrained and rolled back safely?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>The unit of versioning is the whole chain: cleaning prompt and LLM version, embedding model, label mapping, classifier. A change to any of them is a new version that requires re-evaluation.</li>
+<li>Tracked experiments with the metrics that matter (per-class precision and recall, not only overall), a held-out set that was never used to merge labels or tune thresholds.</li>
+<li>Batch vs online decision with reasoning (emails usually tolerate seconds to minutes).</li>
+<li>Shadow-compare the new classifier on live emails, track the confusion with human-corrected labels, and use a confidence threshold that routes low-confidence emails to a human.</li>
+<li>Rollback by alias; keep old embeddings/model available.</li>
+<li>Be honest about what was actually in production on your team, and what you'd add.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>5. Why not just pickle the model and load it in the API?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>You can for a demo, but a raw pickle has no lineage (which data and code produced it), no input signature, no version or approval record, and it's tied to exact library versions (unpickling under a different sklearn version can fail or behave differently). It's also a security risk to load pickles from untrusted sources, since unpickling can execute code. A registry plus pinned container images gives reproducibility, auditability, and rollback; formats like ONNX or MLflow's model flavors reduce the version fragility.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first, then check.</p>
+
+<div class="q"><span class="tag">Concept</span> Batch or online for: (a) a monthly credit-limit review, (b) card-transaction fraud, (c) email routing?
+<details><summary>Answer</summary><div class="answer">(a) <strong>Batch</strong>: decisions are periodic, all accounts are known in advance, no one needs an answer in milliseconds; run overnight. (b) <strong>Online</strong>: the approve/decline decision must come in about 100 ms while the customer waits; features must be available at request time. (c) Usually <strong>near-real-time or micro-batch</strong> via a queue and workers: seconds to minutes is acceptable, so it's cheaper than a synchronous low-latency API; use online only if routing must happen before a response (e.g. a chat widget).</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a FastAPI endpoint with a Pydantic request model for a loan score with <code>income</code> (positive float) and <code>age</code> (18–100).
+<details><summary>Answer</summary><div class="answer"><pre><code>from fastapi import FastAPI
+from pydantic import BaseModel, Field
+
+app = FastAPI()
+
+class LoanRequest(BaseModel):
+    income: float = Field(gt=0)
+    age: int = Field(ge=18, le=100)
+
+class LoanScore(BaseModel):
+    score: float
+
+@app.post("/score", response_model=LoanScore)
+def score(req: LoanRequest):
+    return LoanScore(score=min(1.0, req.income / 1_000_000))   # placeholder for model.predict</code></pre>
+Invalid inputs (income = −5, age = 12) never reach the function: FastAPI returns 422 with details.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What goes into a model registry entry?
+<details><summary>Answer</summary><div class="answer">The immutable model artifact and version number; lineage (run id, code commit, training data version, feature list, library versions); the input/output signature; evaluation metrics and the comparison against the previous champion; approval status, approver and ticket; aliases or stages (champion, challenger); owner and a description/model card; dependencies needed to serve it.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> The new model is better offline. How do you roll it out safely?
+<details><summary>Answer</summary><div class="answer">Check the gates (time-based holdout, per-segment, latency, fairness), register it as challenger, get sign-off. Run it in <strong>shadow</strong> on live traffic and compare latency, errors, score distributions, agreement and alert volume. Then a <strong>canary</strong> at 1–5% with automatic rollback thresholds, then ramp up. Evaluate on labels once they arrive (they may be delayed). Promote by moving the alias; keep the previous version one command away for rollback. Keep monitoring after full rollout.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A service handles 200,000 transactions a day with a 0.5% fraud rate. You canary the new model on 5% of traffic. How many transactions and expected fraud cases does the canary see per day? Is that enough to compare recall?
+<details><summary>Answer</summary><div class="answer">5% × 200,000 = <strong>10,000 transactions</strong>; fraud cases = 10,000 × 0.005 = <strong>50</strong> per day. That is too few for a tight recall comparison (the standard error of a recall near 80% on 50 positives is about √(0.8×0.2/50) ≈ 5.7 percentage points), and labels may arrive weeks later. Use the canary for latency, errors and alert volume, and judge accuracy with shadow data once labels land, or extend the window.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A batch job scores 12 million accounts at 4,000 rows per second. How long does it take? If it must finish in 20 minutes, what throughput (or how many parallel workers at 4,000 rows/s) do you need?
+<details><summary>Answer</summary><div class="answer">12,000,000 / 4,000 = 3,000 s = 50 minutes. For 20 minutes (1,200 s) you need 12,000,000 / 1,200 = 10,000 rows/s, i.e. 2.5 workers' worth, so <strong>3 parallel workers</strong> (partition the accounts into 3 shards) assuming linear scaling.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your API's offline AUC was 0.94 but production predictions look very different from training. What do you check first?
+<details><summary>Answer</summary><div class="answer">Training-serving skew before anything else: compare feature distributions logged in production against training (mean, nulls, ranges, PSI); verify the serving code applies the same preprocessing (scaler, encoder, null handling) by pushing the same raw rows through both paths; check for stale or defaulted online features; check for point-in-time leakage in training features that inflated the offline AUC. Only then consider real drift or a bug in labels.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://github.com/mlflow/mlflow">MLflow on GitHub</a> <span class="src">(README quickstart; the official docs site, mlflow.org/docs, has the Tracking and Model Registry guides: read both)</span></li>
+<li><a href="https://fastapi.tiangolo.com/tutorial/first-steps/">FastAPI tutorial</a> <span class="src">(first steps, request body, and testing sections)</span></li>
+<li><a href="https://docs.docker.com/get-started/docker-concepts/the-basics/what-is-an-image/">Docker docs: What is an image?</a> <span class="src">(images, layers and containers in the get-started guide)</span></li>
+<li><a href="https://huyenchip.com/mlops/">Chip Huyen: MLOps resources</a> <span class="src">(her stage-by-stage guides to deployment and monitoring)</span></li>
+<li><a href="https://dvc.org/doc/start">DVC: Get started</a> <span class="src">(data versioning basics)</span></li>
+</ul>
+
+<div class="pager"><a href="day-81.html">← Day 81: Project 11: LangGraph dispute agent</a><a href="day-83.html">Day 83: Monitoring, drift, scaling, cost, testing →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 82 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

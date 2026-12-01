@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 3 · Linear systems, rank, least squares</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-04.html">Day 4 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 1 · Math foundations · Week 1</p>
+<h1>Day 3: Linear systems, rank, least squares</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Linear algebra</span><span class="pill">Links to: linear regression, multicollinearity, Auto-Nesting LP</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="3"> Mark Day 3 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: Ax = b, rank, inverse, overdetermined systems, least squares, normal equation, multicollinearity</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards. What's the shape of XᵀX if X is (n, d)?</td></tr>
+<tr><td>40 min</td><td>Read the 7 sections below. Do the 3-point least-squares example by hand.</td></tr>
+<tr><td>45 min</td><td>Practice tasks 1–4</td></tr>
+<tr><td>10 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Why linear regression has a closed-form solution, and derive the normal equation θ = (XᵀX)⁻¹Xᵀy.</li>
+<li>What rank and linear independence mean, and when a matrix has no inverse.</li>
+<li>Why nearly collinear features make coefficients unstable, and what to do about it.</li>
+<li>Why we often use gradient descent (or a QR/SVD solver) instead of inverting XᵀX.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Solving Ax = b: three pictures of the same problem</h3>
+<p>A system of linear equations like</p>
+<div class="formula">2x +  y = 5
+ x −  y = 1</div>
+<p>can be written as one matrix equation <code>A x = b</code>:</p>
+<div class="formula">A = [[2,  1],     x = [x, y],     b = [5, 1]
+     [1, −1]]</div>
+<p>Three ways to see it:</p>
+<ul>
+<li><strong>Row picture:</strong> each equation is a line in the plane. The solution is where the lines cross. Two non-parallel lines meet at exactly one point.</li>
+<li><strong>Column picture:</strong> find the weights x and y so that x·[2, 1] + y·[1, −1] = [5, 1]. "Which mix of the columns of A produces b?"</li>
+<li><strong>Transformation picture:</strong> A moves vectors. Which input vector does A move onto b? If A is invertible, you can "undo" A: x = A⁻¹b.</li>
+</ul>
+<p><strong>Worked solution by elimination.</strong> Add the two equations: 3x = 6, so x = 2. Substitute: y = 5 − 2·2 = 1. Check: 2·2 + 1 = 5 ✓ and 2 − 1 = 1 ✓. In NumPy: <code>np.linalg.solve(A, b)</code> → [2., 1.].</p>
+<p>The column picture is the one ML uses most. In regression, the columns of X are features, and you're asking "which weighted mix of the feature columns best reproduces the target column y?"</p>
+
+<h3>2. Linear independence and rank</h3>
+<p>A set of vectors is <strong>linearly independent</strong> if none of them can be built as a weighted sum of the others. If one can, it's redundant: it adds no new direction.</p>
+<p>The <strong>rank</strong> of a matrix is the number of linearly independent columns (which always equals the number of independent rows). It's the dimension of the space the matrix's outputs can reach.</p>
+<div class="formula">[[1, 2],      column 2 = 2 × column 1   →  rank 1   (outputs lie on one line)
+ [2, 4]]
+
+[[2,  1],     columns point different ways  →  rank 2   (outputs fill the plane)
+ [1, −1]]</div>
+<p>A square n×n matrix with rank n is <strong>full rank</strong>. If rank &lt; n, the matrix squashes some direction to zero. Information is lost, and you can't undo it.</p>
+<p><strong>In data terms:</strong> if your feature matrix has a column <code>total_spend</code> and also <code>grocery_spend + travel_spend + other_spend</code> that add up to it exactly, the columns are dependent and X is rank-deficient. One-hot encoding all categories <em>plus</em> an intercept is the classic version (the "dummy variable trap"): the one-hot columns always sum to the intercept column of 1s.</p>
+
+<h3>3. The inverse, and when it doesn't exist</h3>
+<p>The <strong>inverse</strong> A⁻¹ is the matrix that undoes A: <code>A⁻¹A = AA⁻¹ = I</code>. Only square, full-rank matrices have one. For a 2×2 matrix there's a formula:</p>
+<div class="formula">A = [[a, b],      det(A) = ad − bc      A⁻¹ = (1/det) · [[ d, −b],
+     [c, d]]                                            [−c,  a]]</div>
+<p>For our A = [[2, 1], [1, −1]]: det = 2·(−1) − 1·1 = −3, so A⁻¹ = (−1/3)·[[−1, −1], [−1, 2]] = [[1/3, 1/3], [1/3, −2/3]]. Then A⁻¹b = [5/3 + 1/3, 5/3 − 2/3] = [2, 1]. Same answer.</p>
+<p>The <strong>determinant</strong> measures how much A scales area (volume in higher dimensions). <strong>det = 0 means A flattens space onto a lower dimension</strong>, so it's not invertible. These all say the same thing for a square matrix:</p>
+<div class="table-wrap"><table>
+<tr><th>Invertible (non-singular)</th><th>Not invertible (singular)</th></tr>
+<tr><td>det ≠ 0</td><td>det = 0</td></tr>
+<tr><td>Full rank</td><td>Rank-deficient</td></tr>
+<tr><td>Columns linearly independent</td><td>Some column is a combination of the others</td></tr>
+<tr><td>Ax = b has exactly one solution</td><td>No solution or infinitely many</td></tr>
+<tr><td>No eigenvalue is 0</td><td>At least one eigenvalue is 0</td></tr>
+</table></div>
+<div class="warn"><strong>Practical rule:</strong> almost never compute <code>np.linalg.inv(A) @ b</code>. Use <code>np.linalg.solve(A, b)</code> (faster and more accurate) or <code>np.linalg.lstsq</code>. Explicit inversion amplifies rounding error. Interviewers like candidates who know this.</div>
+<p><strong>Nearly singular is the real-world problem.</strong> Exactly singular matrices are rare in floating point. Much more common is a matrix that's <em>almost</em> singular: det is tiny, and the inverse has huge entries. The <strong>condition number</strong> (<code>np.linalg.cond</code>) measures this: it's roughly how much relative errors in b get magnified in x. A condition number of 10⁴ means you can lose about 4 digits of precision; 10¹⁶ in float64 means the answer is noise.</p>
+
+<h3>4. Overdetermined systems: more equations than unknowns</h3>
+<p>In ML, X has n rows (examples) and d columns (features), with n ≫ d. You have, say, 10,000 equations (one per customer) and 6 unknowns (the weights). There's almost never a w that satisfies every equation exactly, because real data has noise. Geometrically, y is a vector in n-dimensional space, and Xw can only reach the d-dimensional subspace spanned by X's columns. y sticks out of that subspace.</p>
+<p>So we ask for the next best thing: the w whose predictions are <em>closest</em> to y. That's least squares.</p>
+<div class="table-wrap"><table>
+<tr><th>System</th><th>Shape</th><th>Typical situation</th><th>Solutions</th></tr>
+<tr><td>Square, full rank</td><td>n = d</td><td>textbook exercises</td><td>exactly one</td></tr>
+<tr><td>Overdetermined</td><td>n &gt; d</td><td>regression on tabular data</td><td>usually none exact; least squares picks the best</td></tr>
+<tr><td>Underdetermined</td><td>n &lt; d</td><td>genomics, text with huge vocab, wide data</td><td>infinitely many; need regularization or minimum-norm</td></tr>
+</table></div>
+
+<h3>5. Least squares and the normal equation</h3>
+<p><strong>Goal:</strong> choose θ to minimize the sum of squared residuals:</p>
+<div class="formula">L(θ) = ‖y − Xθ‖² = Σᵢ (yᵢ − xᵢ·θ)²</div>
+<p><strong>Derivation (the version to say in an interview).</strong> Expand L(θ) = yᵀy − 2θᵀXᵀy + θᵀXᵀXθ. Take the gradient with respect to θ and set it to zero:</p>
+<div class="formula">∇L = −2Xᵀy + 2XᵀXθ = 0
+⇒  XᵀX θ = Xᵀy                  (the normal equations)
+⇒  θ = (XᵀX)⁻¹ Xᵀy              (if XᵀX is invertible)</div>
+<p>L is a convex bowl in θ (it's quadratic with XᵀX positive semi-definite), so this stationary point is the global minimum.</p>
+<p><strong>Geometric version (often more convincing).</strong> The best prediction ŷ = Xθ is the <em>projection</em> of y onto the column space of X. At the best point, the residual r = y − Xθ is perpendicular to every column of X: <code>Xᵀr = 0</code>. Substituting r gives Xᵀ(y − Xθ) = 0, the same normal equations. "Normal" means perpendicular.</p>
+<p><strong>Fully worked example.</strong> Fit y = a + b·x to three points: (0, 1), (1, 3), (2, 4).</p>
+<div class="formula">X = [[1, 0],     y = [1, 3, 4]       (first column of 1s gives the intercept a)
+     [1, 1],
+     [1, 2]]
+
+XᵀX = [[3, 3],        Xᵀy = [1+3+4, 0·1+1·3+2·4] = [8, 11]
+       [3, 5]]
+
+det(XᵀX) = 3·5 − 3·3 = 6
+(XᵀX)⁻¹ = (1/6) · [[5, −3], [−3, 3]]
+
+θ = (1/6) · [5·8 − 3·11, −3·8 + 3·11] = (1/6) · [7, 9] = [1.167, 1.5]
+
+Fitted line: ŷ = 1.167 + 1.5x  →  predictions [1.167, 2.667, 4.167]
+Residuals: [−0.167, 0.333, −0.167]     sum = 0,  Xᵀr = [0, 0] ✓
+Sum of squared residuals = 0.0278 + 0.1111 + 0.0278 = 0.1667</div>
+<p>Notice the residuals sum to zero. That's not luck: it's the first row of Xᵀr = 0, which comes from the intercept column. Any OLS model with an intercept has residuals that sum to zero on the training data.</p>
+<p><strong>How libraries actually solve it.</strong> sklearn's <code>LinearRegression</code> and <code>np.linalg.lstsq</code> don't invert XᵀX. They use an SVD- or QR-based least-squares solver on X directly (scipy's <code>lstsq</code>). Forming XᵀX <em>squares</em> the condition number, so a mildly ill-conditioned X (cond 10⁶) becomes a badly ill-conditioned XᵀX (cond 10¹²).</p>
+
+<h3>6. Cost: why we sometimes use gradient descent instead</h3>
+<div class="formula">Form XᵀX:      O(n·d²)
+Invert/solve:  O(d³)
+Memory:        d × d matrix</div>
+<p>With d = 100 features, d³ = 10⁶: trivial. With d = 100,000 (sparse text features or one-hot IDs), d³ = 10¹⁵ and the d×d matrix needs 80 GB in float64. Even with modest d, if n is huge (billions of rows) or the data doesn't fit in memory, you can't do a single big solve. <strong>Gradient descent</strong> (Day 6) costs O(n·d) per pass, streams through data in mini-batches, and works for losses with no closed form at all (logistic regression, neural nets). That's why GD is the universal tool, and the closed form is the special case.</p>
+<p>Other reasons to prefer an iterative method: you want early stopping as regularization, you're training online as data arrives, or you need a model other than plain OLS.</p>
+
+<h3>7. Multicollinearity: when XᵀX is nearly singular</h3>
+<p><strong>Multicollinearity</strong> means some features are (nearly) linear combinations of others. Exact collinearity makes XᵀX singular, so θ isn't unique. Near collinearity makes XᵀX nearly singular: a unique answer exists, but it's wildly sensitive to noise.</p>
+<p><strong>Intuition.</strong> Suppose x₃ ≈ x₁ (correlation 0.9999). The true model is y = 3x₁ − 2x₂ + 5. Then 3x₁ + 0x₃, 0x₁ + 3x₃, 10x₁ − 7x₃, and −7x₁ + 10x₃ all predict y almost identically, because only the <em>sum</em> of the two coefficients is pinned down by the data. The solver picks one based on tiny noise. You'll see this in today's practice: with a different noise seed, the coefficients on x₁ and x₃ jump between values like (−7.4, 10.4) and (6.1, −3.1), while their sum stays near 3.</p>
+<p><strong>Symptoms:</strong></p>
+<ul>
+<li>Coefficients with huge magnitudes and opposite signs on correlated features.</li>
+<li>Coefficients that change a lot when you add/remove a few rows or a feature.</li>
+<li>Large standard errors, so individually "insignificant" features in a model that predicts well overall.</li>
+<li>A large condition number of X, or a high <strong>VIF</strong> (variance inflation factor): VIFⱼ = 1 / (1 − R²ⱼ), where R²ⱼ is from regressing feature j on the others. For two features with correlation 0.99, R² = 0.9801 and VIF ≈ 50. Rules of thumb flag VIF &gt; 5–10.</li>
+</ul>
+<p><strong>What it does and doesn't hurt.</strong> Predictions on data like the training data are fine. What breaks is <em>interpretation</em> (you can't say "x₁'s effect is −7.4") and stability (predictions can be poor when the correlation between features shifts in new data).</p>
+<p><strong>Fixes:</strong> drop one of the correlated features; combine them (average, or a domain ratio); use <strong>ridge regression</strong> (adds λI to XᵀX, making it invertible and well-conditioned, Day 17); use PCA (Day 4); or, if you only care about prediction, accept it and monitor.</p>
+<div class="note"><strong>Why banks care.</strong> Credit-risk scorecards are often logistic regressions that a model-risk team and a regulator review. Coefficients must have sensible signs ("more missed payments → higher risk") and be stable over time. Multicollinearity that flips a sign is a model-validation finding. That's why risk teams check VIFs and correlations before fitting.</div>
+<div class="warn"><strong>Interview trap / project connection (Auto-Nesting LP).</strong> The constraints in a linear program are a system of linear inequalities <code>Ax ≤ b</code>. If an interviewer asks "what happens if two constraints are redundant or contradictory?", the language of today applies: redundant constraints are linearly dependent rows (harmless but wasteful); contradictory ones make the problem infeasible. Be ready to name your decision variables, constraints, and objective in matrix form. Days 38–42 go deeper.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week01/day03_least_squares.ipynb</code>.</p>
+
+<div class="card"><h4>Task 1: Solve, check rank and det (5 min)</h4>
+<pre><code>import numpy as np
+A = np.array([[2, 1], [1, -1]], dtype=float); b = np.array([5, 1], dtype=float)
+print(np.linalg.solve(A, b))                       # [2. 1.]
+S = np.array([[1, 2], [2, 4]], dtype=float)
+print(np.linalg.matrix_rank(S), np.linalg.det(S))  # 1, 0.0
+# try np.linalg.solve(S, b) and read the error</code></pre>
+<p>Expected: <code>LinAlgError: Singular matrix</code> for S.</p></div>
+
+<div class="card"><h4>Task 2: Three ways to fit the same regression (15 min)</h4>
+<p>Generate y = 3x₁ − 2x₂ + 5 + noise. Fit it with (a) the normal equation, (b) <code>np.linalg.lstsq</code>, (c) sklearn's <code>LinearRegression</code>. Compare coefficients.</p>
+<pre><code>rng = np.random.default_rng(42)
+n = 200
+x1 = rng.normal(size=n); x2 = rng.normal(size=n)
+y = 3*x1 - 2*x2 + 5 + rng.normal(scale=0.5, size=n)
+
+X = np.column_stack([np.ones(n), x1, x2])     # (200, 3): intercept column first
+theta_ne = ...      # normal equation via np.linalg.solve
+theta_ls = ...      # np.linalg.lstsq
+# sklearn: LinearRegression().fit(np.column_stack([x1, x2]), y)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.linear_model import LinearRegression
+theta_ne = np.linalg.solve(X.T @ X, X.T @ y)
+theta_ls, *_ = np.linalg.lstsq(X, y, rcond=None)
+lr = LinearRegression().fit(np.column_stack([x1, x2]), y)
+print(theta_ne.round(3))                    # [ 4.965  2.974 -1.985]
+print(theta_ls.round(3))                    # same
+print(lr.intercept_.round(3), lr.coef_.round(3))   # 4.965 [ 2.974 -1.985]</code></pre>
+<p>All three agree to many decimals and are close to the true (5, 3, −2). The gap from the truth is due to the noise, not the method. Note sklearn handles the intercept itself (<code>fit_intercept=True</code>), so you don't add the column of 1s.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Break it with a near-duplicate feature (15 min)</h4>
+<p>Add x₃ = x₁ + tiny noise (scale 0.01). Refit with 3 different noise seeds for x₃. Print the coefficients, the sum of the x₁ and x₃ coefficients, and the condition number of XᵀX. Then try <code>Ridge(alpha=1.0)</code>.</p>
+<pre><code>from sklearn.linear_model import Ridge
+for seed in range(3):
+    r = np.random.default_rng(seed)
+    x3 = x1 + r.normal(scale=0.01, size=n)
+    X3 = np.column_stack([x1, x2, x3])
+    ...   # fit LinearRegression, print coef_, coef_[0] + coef_[2], cond, Ridge coef_</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>for seed in range(3):
+    r = np.random.default_rng(seed)
+    x3 = x1 + r.normal(scale=0.01, size=n)
+    X3 = np.column_stack([x1, x2, x3])
+    m = LinearRegression().fit(X3, y)
+    Xi = np.column_stack([np.ones(n), X3])
+    print(seed, m.coef_.round(2), round(m.coef_[0] + m.coef_[2], 3),
+          f"{np.linalg.cond(Xi.T @ Xi):.1e}", Ridge(alpha=1.0).fit(X3, y).coef_.round(2))</code></pre>
+<p>What you should see (exact numbers depend on your seeds):</p>
+<pre><code>0 [-7.42 -1.99 10.4 ] 2.985 3.4e+04 [ 1.4  -1.98  1.56]
+1 [ 6.06 -1.98 -3.08] 2.975 3.7e+04 [ 1.52 -1.98  1.44]
+2 [ 7.92 -1.98 -4.94] 2.977 3.4e+04 [ 1.54 -1.98  1.42]</code></pre>
+<p>The x₁/x₃ coefficients swing wildly with sign flips, but their sum stays ≈ 3, and x₂ stays stable at −2. The condition number jumps from about 1.4 (Task 2) to about 3.5 × 10⁴. Ridge splits the weight about evenly (≈1.5 each) and is stable across seeds. That's the "fix" in action.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Compute VIF (10 min)</h4>
+<p>Write <code>vif(X, j)</code>: regress column j on all other columns, return 1/(1 − R²). Compute it for x₁, x₂, x₃ from Task 3. (Optional: compare with <code>statsmodels.stats.outliers_influence.variance_inflation_factor</code>, which expects a constant column included.)</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def vif(X, j):
+    others = np.delete(X, j, axis=1)
+    r2 = LinearRegression().fit(others, X[:, j]).score(others, X[:, j])
+    return 1.0 / (1.0 - r2)
+
+print([round(vif(X3, j), 1) for j in range(3)])
+# x1 and x3: in the thousands-to-tens-of-thousands range; x2: ~1.0</code></pre>
+<p>With noise scale 0.01 on unit-variance x₁, the correlation is about 0.99995, so R² ≈ 0.9999 and VIF ≈ 10⁴. x₂ is independent of both, so its VIF ≈ 1.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "Normal equation and its derivation in one line?" → ∇‖y−Xθ‖² = −2Xᵀ(y−Xθ) = 0 ⇒ θ = (XᵀX)⁻¹Xᵀy. "What does singular XᵀX mean?" → features are linearly dependent; θ not unique. "VIF formula?" → 1/(1 − R²ⱼ).</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Derive or explain the normal equation.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Ordinary least squares minimizes L(θ) = ‖y − Xθ‖². Expanding gives yᵀy − 2θᵀXᵀy + θᵀXᵀXθ. The gradient is −2Xᵀy + 2XᵀXθ. Setting it to zero gives XᵀXθ = Xᵀy, so θ = (XᵀX)⁻¹Xᵀy when XᵀX is invertible. Since the loss is a convex quadratic, that's the global minimum. Geometrically, Xθ is the orthogonal projection of y onto the column space of X: the residual is perpendicular to every feature column, Xᵀ(y − Xθ) = 0. In practice I wouldn't invert XᵀX; libraries use QR or SVD on X, which is more numerically stable, because forming XᵀX squares the condition number.</p></div></details></div>
+
+<div class="q"><strong>2. What's multicollinearity, and how does it affect a linear model?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>It's when one feature is close to a linear combination of others, so XᵀX is near-singular. The data pins down the combined effect of the correlated features but not how to split it between them. So coefficients get large variances: they can be huge, flip sign, and change a lot with small data changes, and their standard errors blow up. Predictive accuracy on similar data is usually fine; interpretation and stability are what suffer, and predictions can degrade if the correlation structure changes in production. I detect it with a correlation matrix, VIFs (above ~5–10 is a flag), or the condition number. Fixes: drop or combine redundant features, use ridge (which adds λI and stabilizes the solution), or PCA. In regulated settings like credit scorecards, where coefficient signs must make business sense, this is a real validation issue, not just a theory point.</p></div></details></div>
+
+<div class="q"><strong>3. Why use gradient descent if a closed form exists?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Several reasons. Scale: the closed form needs XᵀX (d×d memory, O(nd²) to form) and an O(d³) solve, which is infeasible for hundreds of thousands of features, while GD costs O(nd) per epoch and can stream mini-batches from disk. Generality: most models, such as logistic regression and neural nets, have no closed form, so GD is the universal tool. Flexibility: GD supports online updates as data arrives and early stopping as regularization, and it works for regularizers like L1 that make the closed form disappear. For small, dense problems, the direct solver (QR/SVD) is faster and exact, and that's what sklearn's LinearRegression uses.</p></div></details></div>
+
+<div class="q"><strong>4. You one-hot encode a "region" feature with 4 regions and also keep an intercept. Your OLS fit gives a warning or strange coefficients. Why?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>That's the dummy-variable trap. The 4 one-hot columns always sum to 1, which equals the intercept column, so X is rank-deficient and XᵀX is singular. The coefficients aren't uniquely defined: you could add any constant to all four region coefficients and subtract it from the intercept. Fix: drop one category (<code>OneHotEncoder(drop="first")</code>) so it becomes the baseline, or drop the intercept, or use regularization. Tree models don't care, but linear models and statistical inference do.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> Solve 2x + y = 5, x − y = 1.
+<details><summary>Answer</summary><div class="answer">Add the equations: 3x = 6 ⇒ <strong>x = 2</strong>. Then y = 5 − 2x = <strong>1</strong>. Check: 2(2) + 1 = 5 and 2 − 1 = 1. With matrices: det(A) = −3 ≠ 0, so there's exactly one solution.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does it mean if XᵀX is singular?
+<details><summary>Answer</summary><div class="answer">The columns of X are linearly dependent: some feature is an exact linear combination of others (duplicate column, dummy-variable trap, a total that equals the sum of its parts), or there are fewer independent rows than features (n &lt; d). Then (XᵀX)⁻¹ doesn't exist and there are infinitely many θ with the same minimum loss. Least-squares solvers like <code>lstsq</code> return the minimum-norm one; ridge picks a unique, stable one.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What is the cost of matrix inversion in d, and why does it matter?
+<details><summary>Answer</summary><div class="answer">O(d³) for inverting (or solving with) a d×d matrix, plus O(nd²) to form XᵀX. Doubling d makes the solve 8× slower. At d = 10⁵, d³ = 10¹⁵ operations and the matrix alone is 80 GB in float64. That's why high-dimensional or huge-n problems use iterative methods like (stochastic) gradient descent, which cost O(nd) per pass.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Two features have correlation 0.99. What will you see in the coefficients, and what would you do?
+<details><summary>Answer</summary><div class="answer">VIF ≈ 1/(1 − 0.99²) = 1/0.0199 ≈ <strong>50</strong>. Expect inflated, unstable coefficients for the pair: large magnitudes, possibly opposite signs, high standard errors, and big changes when you resample the data. Their sum is stable, though. Actions: decide whether you need interpretation (then drop one, combine them, or use domain knowledge to pick); use ridge for stability; check whether the correlation will hold in production. If you only need predictions and the relationship is stable, it may be acceptable, but document it.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Fit y = a + bx to (0, 1), (1, 3), (2, 4) with the normal equation.
+<details><summary>Answer</summary><div class="answer">XᵀX = [[3, 3], [3, 5]], Xᵀy = [8, 11], det = 6, (XᵀX)⁻¹ = (1/6)[[5, −3], [−3, 3]]. θ = (1/6)[40 − 33, −24 + 33] = (1/6)[7, 9] ⇒ <strong>a ≈ 1.167, b = 1.5</strong>. Residuals [−0.167, 0.333, −0.167] sum to 0; SSE = 1/6 ≈ 0.167.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Why is <code>np.linalg.solve(X.T @ X, X.T @ y)</code> better than <code>np.linalg.inv(X.T @ X) @ X.T @ y</code>, and what's better still?
+<details><summary>Answer</summary><div class="answer"><code>solve</code> uses an LU factorization without forming the inverse: fewer operations and less rounding error. Better still is <code>np.linalg.lstsq(X, y, rcond=None)</code> (or sklearn), which works on X directly via SVD and never forms XᵀX, so it doesn't square the condition number and also handles rank-deficient X.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://www.3blue1brown.com/topics/linear-algebra">3Blue1Brown: Essence of Linear Algebra</a> <span class="src">(chapters on the determinant, inverse matrices, column space and rank)</span></li>
+<li><a href="https://mml-book.github.io/">Mathematics for Machine Learning (free book)</a> <span class="src">(Ch. 2.3 solving linear systems, 2.6 rank; Ch. 9.2 parameter estimation for linear regression)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Ordinary_least_squares">Wikipedia: Ordinary least squares</a> <span class="src">(the "Matrix/vector formulation" and "Geometric approach" sections)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Multicollinearity">Wikipedia: Multicollinearity</a> <span class="src">(consequences and remedies)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/linear_model.html">scikit-learn user guide: Linear models</a> <span class="src">(§1.1.1 Ordinary Least Squares and §1.1.2 Ridge; note the complexity notes)</span></li>
+<li><a href="https://numpy.org/doc/stable/reference/generated/numpy.linalg.lstsq.html">NumPy <code>linalg.lstsq</code> docs</a></li>
+</ul>
+
+<div class="pager"><a href="day-02.html">← Day 2: Matrices &amp; matrix multiplication</a><a href="day-04.html">Day 4: Eigenvectors, covariance &amp; intro to PCA →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 3 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

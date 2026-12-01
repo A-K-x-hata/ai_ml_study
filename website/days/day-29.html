@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 29 · KNN &amp; Naive Bayes</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-30.html">Day 30 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 5 · More algorithms, features, explainability · Week 5</p>
+<h1>Day 29: KNN &amp; Naive Bayes</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Classical ML</span><span class="pill">Links to: Artemis baselines, vector search (Day 68)</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="29"> Mark Day 29 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: KNN, distance and scaling, the curse of dimensionality, Naive Bayes, smoothing, why NB works for text</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards (imbalance, PR-AUC, Artemis defense sheet)</td></tr>
+<tr><td>40 min</td><td>Read the 7 sections below. Do both worked examples by hand.</td></tr>
+<tr><td>40 min</td><td>Practice tasks 1–5 in <code>week05/day29_knn_nb.ipynb</code></td></tr>
+<tr><td>15 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>How KNN makes a prediction, what k controls, and why it has no real training step.</li>
+<li>Why KNN breaks without feature scaling, and why it degrades in high dimensions.</li>
+<li>Bayes' rule as a classifier, and exactly what is "naive" about Naive Bayes.</li>
+<li>Gaussian vs Multinomial vs Bernoulli NB, and when to use each.</li>
+<li>Why Laplace smoothing is needed, and why NB is a strong, fast baseline for text even though its assumption is false.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+<p>Today covers two "simple" models that interviewers love, because they test whether you understand distance, scale, probability and assumptions. Neither is likely to be your production model for tabular bank data. Both are excellent baselines, and both have descendants you will use later: KNN's idea lives on in vector search and RAG retrieval, and Naive Bayes is the classic text-classification baseline.</p>
+
+<h3>1. K-nearest neighbours: the idea</h3>
+<p><strong>Intuition.</strong> To guess whether a new loan applicant will default, find the k past applicants who look most like them, and let those neighbours vote. If 4 of the 5 most similar past applicants defaulted, predict "default" with a score of 0.8. That's the entire algorithm.</p>
+<div class="formula">Classification:  ŷ(x) = majority class among N_k(x)       score = (1/k) Σ_{i ∈ N_k(x)} 1[yᵢ = 1]
+Regression:      ŷ(x) = (1/k) Σ_{i ∈ N_k(x)} yᵢ
+Distance-weighted: weight each neighbour by 1/d(x, xᵢ), so closer neighbours count more</div>
+<p>Here N_k(x) is the set of the k training points closest to x under some distance d.</p>
+<p><strong>KNN is a "lazy learner".</strong> <code>fit()</code> just stores the training data (perhaps in a tree index). All the work happens at prediction time. Compare that with logistic regression, which does its work during training and then predicts with one dot product.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>KNN (lazy, non-parametric)</th><th>Logistic regression (eager, parametric)</th></tr>
+<tr><td>Training cost</td><td>≈ 0 (store the data)</td><td>Iterative optimization</td></tr>
+<tr><td>Prediction cost per row</td><td>O(n·d) brute force: compare with every training row</td><td>O(d): one dot product</td></tr>
+<tr><td>Memory at serving time</td><td>The whole training set</td><td>d + 1 numbers</td></tr>
+<tr><td>Decision boundary</td><td>Any shape (very flexible)</td><td>A hyperplane</td></tr>
+<tr><td>Adding new labelled data</td><td>Just append it, no retraining</td><td>Retrain</td></tr>
+</table></div>
+<p><strong>Distance metrics.</strong> The metric defines what "similar" means:</p>
+<ul>
+<li><strong>Euclidean (L2)</strong>: the default (<code>metric="minkowski", p=2</code> in sklearn).</li>
+<li><strong>Manhattan (L1)</strong>: <code>p=1</code>. Less dominated by one large coordinate gap.</li>
+<li><strong>Minkowski</strong>: <code>(Σ|aⱼ − bⱼ|^p)^(1/p)</code>, which generalizes both.</li>
+<li><strong>Cosine</strong>: for text embeddings and TF-IDF vectors (Day 1).</li>
+<li><strong>Hamming / Jaccard</strong>: for binary or set-valued features.</li>
+</ul>
+<p><strong>Speeding it up.</strong> sklearn can use a KD-tree or ball tree (<code>algorithm="auto"</code> picks one). These prune most comparisons in low dimensions (say d &lt; 20) but degrade toward brute force as d grows. At large scale you use <em>approximate</em> nearest-neighbour indexes (HNSW, IVF in FAISS), which is exactly what vector databases do (Day 68).</p>
+
+<h3>2. Choosing k, and the bias-variance trade-off</h3>
+<p><strong>Small k</strong> (k = 1): the prediction copies the single nearest point. Training accuracy is 100% (each point is its own neighbour), the boundary is jagged, and one mislabelled or noisy point flips predictions around it. That's <em>low bias, high variance</em>: overfitting.</p>
+<p><strong>Large k</strong> (k = n): every prediction is the majority class of the whole training set. That's <em>high bias, low variance</em>: underfitting.</p>
+<p>Choose k by cross-validation, usually searching odd values (to avoid ties in binary problems) on a rough log scale, e.g. 1, 3, 5, 11, 21, 51. A common starting point is k ≈ √n, but always validate.</p>
+<div class="tip"><strong>Probability scores from KNN</strong> are coarse: with k = 5 the only possible scores are 0, 0.2, 0.4, 0.6, 0.8, 1. That makes ROC curves step-like and threshold tuning crude. Larger k or distance weighting gives smoother scores. If you need calibrated probabilities (credit decisions), KNN is a poor fit.</div>
+
+<h3>3. Why you must scale features for KNN (worked example)</h3>
+<p>Distances add up the differences across features. If one feature is measured in large units, it dominates the sum, and the other features are effectively ignored.</p>
+<p><strong>Worked example.</strong> Features are (age in years, income in ₹). A new applicant is Q = (30, 50,000). Two past applicants:</p>
+<ul>
+<li>A = (60, 50,500): a very different age, almost the same income.</li>
+<li>B = (31, 52,000): almost the same age, slightly different income.</li>
+</ul>
+<div class="formula">Unscaled:  d(Q, A) = √(30² + 500²)  ≈ 500.9
+           d(Q, B) = √(1² + 2000²)   ≈ 2000.0      → A is "nearest"
+
+Standardize (suppose age std = 10 years, income std = ₹10,000):
+           Q→A gap = (3.0, 0.05)  → d ≈ 3.000
+           Q→B gap = (0.1, 0.20)  → d ≈ 0.224      → B is nearest</div>
+<p>Unscaled, a 30-year age gap counts for less than a ₹500 income gap, which is nonsense. After standardizing, each feature's difference is measured in "standard deviations", and B (who really is the more similar applicant) wins.</p>
+<ul>
+<li><strong>StandardScaler</strong> (z-score) is the default. <strong>RobustScaler</strong> (median and IQR) is better when amounts have extreme outliers, which transaction data usually does.</li>
+<li>Fit the scaler on the training fold only, inside a <code>Pipeline</code>, or you leak test-set statistics into training.</li>
+<li>Scaling also decides feature <em>importance</em> for KNN: a feature with std 1 after scaling has the same pull as every other. Irrelevant features add noise to every distance. Feature selection matters more for KNN than for trees.</li>
+</ul>
+<div class="warn"><strong>Interview trap.</strong> "Do tree models need scaling?" No: splits depend only on the order of values. "Does KNN?" Yes, always. Distance-based and gradient-based models (KNN, SVM, K-Means, PCA, regularized linear models, neural nets) need scaling. Trees and tree ensembles don't.</div>
+
+<h3>4. The curse of dimensionality</h3>
+<p><strong>Intuition.</strong> In high dimensions, space is so big that every point is far from every other point, and the nearest neighbour is barely nearer than the farthest. "Nearest" stops meaning "similar".</p>
+<p><strong>Calculation 1: neighbourhoods stop being local.</strong> Spread data uniformly in a unit hypercube [0,1]^d. To capture 10% of the data in a small cube around a point, what edge length e do you need? The cube's volume is e^d, so e = 0.1^(1/d):</p>
+<div class="table-wrap"><table>
+<tr><th>Dimensions d</th><th>Edge needed to cover 10% of the data</th></tr>
+<tr><td>1</td><td>0.10 (a tenth of the range: genuinely local)</td></tr>
+<tr><td>2</td><td>0.32</td></tr>
+<tr><td>10</td><td>0.79 (79% of each feature's range)</td></tr>
+<tr><td>100</td><td>0.98 (the "neighbourhood" is nearly the whole space)</td></tr>
+</table></div>
+<p><strong>Calculation 2: distances concentrate.</strong> Draw 500 uniform random points and one query, and compute the relative contrast (max distance − min distance) / min distance. In a simulation (Task 3 below) it falls from about 40 at d = 2 to about 4.7 at d = 10, 0.36 at d = 100, and 0.11 at d = 1000. At d = 1000 the farthest point is only about 11% farther than the nearest one.</p>
+<p><strong>Why it doesn't make KNN on embeddings useless.</strong> Real data isn't uniform. A 384-dimensional sentence embedding lies near a much lower-dimensional surface (its <em>intrinsic</em> dimension is small), so neighbours are still meaningful. That's why semantic search works. The curse hits hardest when you have many independent, noisy, or irrelevant features, like 300 raw tabular columns.</p>
+<p><strong>Remedies:</strong> feature selection, dimensionality reduction (PCA, Day 32), learned embeddings, or switching to models that pick features themselves (trees, GBMs, L1-regularized models).</p>
+
+<h3>5. Naive Bayes: Bayes' rule as a classifier</h3>
+<p><strong>Intuition.</strong> A spam filter asks: "Given these words, which class most likely produced this email?" Bayes' rule turns that into "how common is each class" times "how likely are these words under each class".</p>
+<div class="formula">P(c | x) = P(x | c) · P(c) / P(x)                          (Bayes' rule, Day 8)
+Predict  ĉ = argmax_c  P(c) · P(x | c)                       (P(x) is the same for every class)</div>
+<p>The hard part is P(x | c). With 10,000 vocabulary words, x is a 10,000-dimensional vector, and you can't estimate a joint distribution over all word combinations from any realistic amount of data.</p>
+<p><strong>The "naive" assumption</strong>: features are <em>conditionally independent given the class</em>:</p>
+<div class="formula">P(x₁, x₂, …, x_d | c) = P(x₁ | c) · P(x₂ | c) · … · P(x_d | c)
+ĉ = argmax_c  [ log P(c) + Σⱼ log P(xⱼ | c) ]               (work in logs to avoid underflow)</div>
+<p>Within the spam class, seeing "free" tells you nothing extra about whether you'll see "money". That's obviously false ("free money" is a phrase). But it turns one impossible estimate into d easy ones, each just a count.</p>
+<div class="note"><strong>Conditional independence is not independence.</strong> "free" and "money" are correlated overall, because both are common in spam. NB only assumes they're independent <em>once you know the class</em>. It's still usually false, but it's a weaker assumption than full independence.</div>
+<p><strong>Worked example (quiz 1).</strong> P(spam) = 0.4, P("free" | spam) = 0.5, P("free" | ham) = 0.05.</p>
+<div class="formula">P("free") = 0.5·0.4 + 0.05·0.6 = 0.20 + 0.03 = 0.23
+P(spam | "free") = 0.20 / 0.23 ≈ 0.870</div>
+
+<h3>6. The three NB variants, and Laplace smoothing</h3>
+<div class="table-wrap"><table>
+<tr><th>Variant</th><th>Models each feature as</th><th>Typical data</th><th>sklearn</th></tr>
+<tr><td>Gaussian NB</td><td>A normal distribution per class: P(xⱼ | c) = N(xⱼ; μⱼc, σ²ⱼc)</td><td>Continuous features</td><td><code>GaussianNB</code></td></tr>
+<tr><td>Multinomial NB</td><td>Word <em>counts</em>: P(word | c) is the share of class-c word occurrences that are this word</td><td>Bag-of-words counts, TF-IDF</td><td><code>MultinomialNB</code></td></tr>
+<tr><td>Bernoulli NB</td><td>Word <em>presence</em> (0/1), and it explicitly penalizes absent words</td><td>Short texts, binary features</td><td><code>BernoulliNB</code></td></tr>
+<tr><td>Complement NB</td><td>Multinomial, but estimated from all <em>other</em> classes; more stable with imbalance</td><td>Imbalanced text classes</td><td><code>ComplementNB</code></td></tr>
+</table></div>
+<p><strong>The zero-probability problem.</strong> If the word "transfer" never appeared in any spam training email, its estimated P("transfer" | spam) = 0. Then any email containing "transfer" gets P(spam | email) = 0, no matter how many other spam words it has. One unseen word vetoes everything.</p>
+<p><strong>Laplace (additive) smoothing</strong> adds a pseudo-count α to every word count:</p>
+<div class="formula">P(w | c) = (count(w, c) + α) / (N_c + α·|V|)
+N_c = total word occurrences in class c,  |V| = vocabulary size,  α = 1 is "Laplace", α &lt; 1 is "Lidstone"</div>
+<p><strong>Fully worked example.</strong> Training data, 2 spam and 2 ham messages:</p>
+<ul>
+<li>Spam: "free money", "free offer now"</li>
+<li>Ham: "meeting now", "money transfer done"</li>
+</ul>
+<p>Vocabulary |V| = 7 (free, money, offer, now, meeting, transfer, done). Spam word counts: free 2, money 1, offer 1, now 1, so N_spam = 5. Ham: meeting 1, now 1, money 1, transfer 1, done 1, so N_ham = 5. Priors are 0.5 each. Classify "free transfer" with α = 1:</p>
+<div class="formula">P(free | spam)     = (2+1)/(5+7) = 3/12 = 0.250     P(free | ham)     = (0+1)/12 = 0.0833
+P(transfer | spam) = (0+1)/12    = 0.0833            P(transfer | ham) = (1+1)/12 = 0.1667
+
+score(spam) = 0.5 × 0.250 × 0.0833  = 0.01042
+score(ham)  = 0.5 × 0.0833 × 0.1667 = 0.00694
+P(spam | "free transfer") = 0.01042 / (0.01042 + 0.00694) = 0.60</div>
+<p>Without smoothing, P(transfer | spam) = 0 <em>and</em> P(free | ham) = 0, so both scores are exactly 0 and the posterior is 0/0: the model has no answer. The more common failure looks like this: classify "money now transfer" unsmoothed. Spam has never seen "transfer", so score(spam) = 0 and P(spam) = 0, even though "money" and "now" appear equally in both classes. With α = 1 the answer is a sensible 1/3 (spam: 0.5·(2/12)·(2/12)·(1/12); ham: 0.5·(2/12)³). With smoothing, every word contributes evidence and no single unseen word can veto a class.</p>
+<p>α is a hyperparameter. Tune it by CV; for short texts like banking77 queries, values around 0.05–0.5 often beat α = 1, because α = 1 adds a lot of fake mass when each class has few words.</p>
+
+<h3>7. Why Naive Bayes works for text despite the false assumption</h3>
+<ul>
+<li><strong>Classification only needs the right argmax.</strong> NB's probabilities are badly wrong (pushed toward 0 and 1, because correlated words are counted as independent evidence). But the <em>ranking</em> of classes is often still right. Domingos &amp; Pazzani (1997) showed NB can be optimal under 0-1 loss even when independence is badly violated.</li>
+<li><strong>Low variance.</strong> NB has very few effective degrees of freedom (one count per word per class), so it's hard to overfit with small data. In high-dimensional sparse text with few examples per class, a high-bias, low-variance model often wins. Ng &amp; Jordan (2001) showed NB reaches its (higher) asymptotic error with far fewer examples than logistic regression; LR overtakes it once data is plentiful.</li>
+<li><strong>It's extremely cheap.</strong> Training is one pass of counting; prediction is a sparse dot product in log space. It trains on millions of documents in seconds, and you can update it incrementally (<code>partial_fit</code>).</li>
+</ul>
+<div class="table-wrap"><table>
+<tr><th>Use NB when…</th><th>Avoid NB when…</th></tr>
+<tr><td>You need a fast text baseline in 5 minutes</td><td>You need calibrated probabilities (credit, risk scoring)</td></tr>
+<tr><td>Little labelled data, many classes</td><td>You have lots of data (LR, linear SVM or fine-tuned models win)</td></tr>
+<tr><td>Streaming or incremental updates</td><td>Strongly interacting features matter (NB can't model interactions)</td></tr>
+</table></div>
+<p><strong>NB is a linear classifier in disguise.</strong> In log space, Multinomial NB's score is <code>log P(c) + Σⱼ xⱼ log P(wⱼ | c)</code>: a weighted sum of counts. So NB and logistic regression have the same <em>form</em>. NB sets weights by counting (generative); LR sets them by directly maximizing conditional likelihood (discriminative). That's the classic "generative vs discriminative" pair.</p>
+<div class="warn"><strong>Artemis connection, and an interview trap.</strong> You classified emails with embeddings + XGBoost. Expect: "What was your baseline? Did you try TF-IDF + Naive Bayes or logistic regression?" A strong answer covers:
+<ul>
+<li>A cheap lexical baseline (TF-IDF + NB/LR) run on the same split, so the gain from embeddings + XGBoost (and from the LLM cleaning step) is measured, not assumed.</li>
+<li>Which metric was compared (macro vs weighted F1, given rare classes), with CV variability.</li>
+<li>If you didn't run one, say so honestly and describe how you would (Day 56's Project 7 does exactly this on banking77).</li>
+</ul>
+A second likely question: "Could you have used KNN over the embeddings (nearest labelled email) instead of XGBoost?" Discuss serving cost, the need to store all labelled vectors, coarse confidence scores, and that KNN adapts instantly when new labelled emails arrive.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week05/day29_knn_nb.ipynb</code>. Install nothing new beyond <code>pip install datasets</code> for Task 4.</p>
+
+<div class="card"><h4>Task 1: Watch KNN break without scaling (10 min)</h4>
+<p>Use the German Credit data from OpenML (the same data as Project 2). Keep only the numeric columns.</p>
+<pre><code>import numpy as np, pandas as pd
+from sklearn.datasets import fetch_openml
+from sklearn.model_selection import cross_val_score, StratifiedKFold
+from sklearn.neighbors import KNeighborsClassifier
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+X, y = fetch_openml("credit-g", version=1, as_frame=True, return_X_y=True)
+Xn = X.select_dtypes("number")
+y = (y == "bad").astype(int)
+print(Xn.describe().T[["mean", "std", "max"]])
+
+cv = StratifiedKFold(5, shuffle=True, random_state=0)
+# TODO: compare KNeighborsClassifier(15) on raw Xn vs a pipeline with StandardScaler
+# score with ROC-AUC, print mean and std</code></pre>
+<p><strong>Observe:</strong> <code>credit_amount</code> has std ≈ 2,823 while <code>installment_commitment</code> has std ≈ 1.1. Raw KNN is basically "nearest loan amount".</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>raw = KNeighborsClassifier(n_neighbors=15)
+scaled = make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=15))
+for name, m in [("raw", raw), ("scaled", scaled)]:
+    s = cross_val_score(m, Xn, y, cv=cv, scoring="roc_auc")
+    print(f"{name:7s} AUC {s.mean():.3f} ± {s.std():.3f}")
+# raw     AUC 0.558 ± 0.031
+# scaled  AUC 0.608 ± 0.013</code></pre>
+<p>Scaling adds about 5 AUC points and cuts the fold-to-fold variance. The absolute level is low because we dropped all 13 categorical columns. That's fine; the point is the gap.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Tune k and see bias-variance (10 min)</h4>
+<p>Using the scaled pipeline, plot train and CV ROC-AUC for k in [1, 3, 5, 11, 21, 51, 101, 201].</p>
+<pre><code>from sklearn.model_selection import validation_curve
+import matplotlib.pyplot as plt
+
+ks = [1, 3, 5, 11, 21, 51, 101, 201]
+# TODO: validation_curve with param_name="kneighborsclassifier__n_neighbors"</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>pipe = make_pipeline(StandardScaler(), KNeighborsClassifier())
+tr, va = validation_curve(pipe, Xn, y, param_name="kneighborsclassifier__n_neighbors",
+                          param_range=ks, cv=cv, scoring="roc_auc")
+plt.semilogx(ks, tr.mean(1), "o-", label="train")
+plt.semilogx(ks, va.mean(1), "o-", label="CV")
+plt.xlabel("k"); plt.ylabel("ROC-AUC"); plt.legend(); plt.show()</code></pre>
+<p>At k = 1, train AUC is 1.0 and CV AUC is poor (overfit). Train AUC falls as k grows; CV AUC rises, plateaus somewhere in the tens to low hundreds, then flattens or drops as k gets very large. Pick the k at the CV peak.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Simulate the curse of dimensionality (5 min)</h4>
+<pre><code>rng = np.random.default_rng(0)
+for d in [2, 10, 100, 1000]:
+    P = rng.random((500, d)); q = rng.random(d)
+    dist = np.linalg.norm(P - q, axis=1)
+    # TODO: print the relative contrast (max - min) / min</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>    print(d, round((dist.max() - dist.min()) / dist.min(), 3))
+# 2 40.73 · 10 4.651 · 100 0.357 · 1000 0.106</code></pre>
+<p>The exact numbers depend on the seed, but the collapse is always there: in 1000 uniform dimensions the nearest and farthest of 500 points are almost the same distance away.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Naive Bayes on banking77 (15 min)</h4>
+<pre><code>from datasets import load_dataset
+from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
+from sklearn.naive_bayes import MultinomialNB, BernoulliNB, ComplementNB
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import accuracy_score, f1_score
+
+ds = load_dataset("PolyAI/banking77")
+tr, te = ds["train"].to_pandas(), ds["test"].to_pandas()   # columns: text, label (77 intents)
+print(tr.shape, te.shape, tr.label.nunique())
+
+# TODO 1: CountVectorizer + MultinomialNB with alpha in [1.0, 0.1, 0.01]; print accuracy and macro-F1
+# TODO 2: try ngram_range=(1, 2), ComplementNB, and BernoulliNB(binary counts)
+# TODO 3: compare with TfidfVectorizer(ngram_range=(1,2), sublinear_tf=True) + LogisticRegression(C=10, max_iter=2000)</code></pre>
+<p>If <code>load_dataset</code> fails (offline or a version issue), download the original CSVs with <code>curl -LO https://raw.githubusercontent.com/PolyAI-LDN/task-specific-datasets/master/banking_data/train.csv</code> (and <code>test.csv</code>); the columns are <code>text</code> and <code>category</code>.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.pipeline import make_pipeline
+models = {
+    "MNB a=1":      make_pipeline(CountVectorizer(), MultinomialNB(alpha=1.0)),
+    "MNB a=0.1":    make_pipeline(CountVectorizer(), MultinomialNB(alpha=0.1)),
+    "MNB a=0.01":   make_pipeline(CountVectorizer(), MultinomialNB(alpha=0.01)),
+    "MNB 1-2gram":  make_pipeline(CountVectorizer(ngram_range=(1, 2)), MultinomialNB(alpha=0.1)),
+    "ComplementNB": make_pipeline(CountVectorizer(), ComplementNB(alpha=0.3)),
+    "BernoulliNB":  make_pipeline(CountVectorizer(binary=True), BernoulliNB(alpha=0.1)),
+    "TF-IDF + LR":  make_pipeline(TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True),
+                                  LogisticRegression(C=10, max_iter=2000)),
+}
+for name, m in models.items():
+    m.fit(tr.text, tr.label); p = m.predict(te.text)
+    print(f"{name:13s} acc {accuracy_score(te.label, p):.3f}  macroF1 {f1_score(te.label, p, average='macro'):.3f}")</code></pre>
+<p>Results on the official test split (3,080 queries):</p>
+<div class="table-wrap"><table>
+<tr><th>Model</th><th>Accuracy</th><th>Macro-F1</th></tr>
+<tr><td>MNB, α = 1</td><td>0.796</td><td>0.788</td></tr>
+<tr><td>MNB, α = 0.1</td><td>0.862</td><td>0.862</td></tr>
+<tr><td>MNB, α = 0.01</td><td>0.861</td><td>0.861</td></tr>
+<tr><td>MNB, 1–2 grams, α = 0.1</td><td>0.864</td><td>0.863</td></tr>
+<tr><td>ComplementNB, α = 0.3</td><td>0.694</td><td>0.680</td></tr>
+<tr><td>BernoulliNB, α = 0.1</td><td>0.864</td><td>0.863</td></tr>
+<tr><td>TF-IDF (1–2 grams) + LR, C = 10</td><td>0.894</td><td>0.894</td></tr>
+</table></div>
+<p>Takeaways: α = 1 over-smooths short queries; smaller α adds about 6–7 points. ComplementNB is <em>worse</em> here: banking77 is fairly balanced, so CNB's advantage on imbalanced classes doesn't apply. Bernoulli matches Multinomial because almost no word repeats inside a 10-word query. NB trains in well under a second. Logistic regression on TF-IDF is better, as the generative-vs-discriminative story predicts when you have ~10,000 training examples.</p></div></details></div>
+
+<div class="card"><h4>Task 5: Verify the hand-worked NB example (5 min)</h4>
+<p>Reproduce the 0.60 from Reading §6 with sklearn.</p>
+<pre><code>docs = ["free money", "free offer now", "meeting now", "money transfer done"]
+labels = ["spam", "spam", "ham", "ham"]
+# TODO: CountVectorizer + MultinomialNB(alpha=1.0); predict_proba(["free transfer"])</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>vec = CountVectorizer(); Xd = vec.fit_transform(docs)
+nb = MultinomialNB(alpha=1.0).fit(Xd, labels)
+print(nb.classes_, nb.predict_proba(vec.transform(["free transfer"])))
+# ['ham' 'spam'] [[0.4 0.6]]
+print(nb.predict_proba(vec.transform(["money now transfer"])))   # [[0.667 0.333]]
+nb0 = MultinomialNB(alpha=1e-10, force_alpha=True).fit(Xd, labels)   # (almost) no smoothing
+print(nb0.predict_proba(vec.transform(["money now transfer"])))  # [[1.0 1e-10]]: one unseen word vetoes spam</code></pre></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards to <code>flashcards.md</code>: "Why does KNN need scaling? (₹ vs years example)", "What exactly is 'naive' in NB? (conditional independence given the class)", "Laplace smoothing formula and why".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Why must you scale features for KNN?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>KNN predicts from distances, and a distance sums the differences across features. A feature measured in big units, like income in rupees, contributes differences in the thousands, while age contributes differences of tens, so the neighbours are chosen almost entirely by income. Standardizing puts every feature on a "number of standard deviations" scale, so each one contributes comparably. I'd use RobustScaler for heavy-tailed amounts, fit it inside a pipeline so it only sees training folds, and also prune irrelevant features, because after scaling every feature has an equal vote, including the noisy ones. Trees don't need this; KNN, SVM, K-Means, PCA and neural nets do.</p></div></details></div>
+
+<div class="q"><strong>2. What's "naive" in Naive Bayes?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>It assumes the features are conditionally independent given the class, so the joint likelihood factorizes into a product of per-feature likelihoods: P(x|c) = Π P(xⱼ|c). That turns an impossible high-dimensional density estimate into simple counts. It's almost always false for text, because words co-occur in phrases. The consequence is that NB double-counts correlated evidence, so its probabilities are overconfident and poorly calibrated. But the class ranking is often still correct, which is all accuracy needs. So it's a great fast baseline, but I wouldn't use its raw probabilities for a risk decision without calibration.</p></div></details></div>
+
+<div class="q"><strong>3. What's the curse of dimensionality?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>As the number of dimensions grows, the volume of the space grows exponentially, so data becomes sparse. Two consequences: to capture even 10% of uniformly spread data in 10 dimensions you need a neighbourhood covering 79% of each feature's range, so "local" methods stop being local; and distances concentrate, meaning the nearest and farthest points become nearly equidistant, so nearest-neighbour rankings get noisy. It hurts distance-based methods most: KNN, K-Means, RBF kernels. You also need far more data to cover the space. Remedies are feature selection, dimensionality reduction, learned embeddings (real data usually has low intrinsic dimension, which is why semantic search still works in 768 dimensions), and models that select features themselves, like GBMs.</p></div></details></div>
+
+<div class="q"><strong>4. You need to score 10M card transactions a day in real time. Would you use KNN?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Not as the main model. KNN's cost is at prediction time: brute force compares each transaction with every stored training row, O(n·d), and you must keep the whole training set in memory. At millions of rows and a latency budget of tens of milliseconds, that's impractical without approximate nearest-neighbour indexes, and ANN adds recall loss and index maintenance. KNN scores are also coarse, it's sensitive to scaling and irrelevant features, and fraud is extremely imbalanced, so most neighbours of anything are legitimate. A GBM scores a row in microseconds with a fixed-size model. KNN-style ideas still have a place: similarity to known fraud cases as a <em>feature</em>, or a case-retrieval tool for investigators ("show me the 10 most similar confirmed frauds").</p></div></details></div>
+
+<div class="q"><strong>5. Naive Bayes vs logistic regression for text classification?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Both are linear in the word counts. NB is generative: it models P(x|c) and sets the weights by counting, with the independence assumption. LR is discriminative: it fits the weights directly to maximize P(c|x), so it can down-weight redundant correlated words. With very little data, NB often wins or ties because it has lower variance and converges faster. With thousands of examples per problem, LR (or a linear SVM) usually wins and gives better-calibrated probabilities. NB is trivially incremental and faster to train. My practice: run both as baselines in the first hour; they set the bar any embedding or transformer model has to beat.</p></div></details></div>
+
+<div class="q"><strong>6. (Your project) In Artemis, did you compare against a simpler baseline before using embeddings + XGBoost?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>Name the baseline (majority class, TF-IDF + NB/LR) and its score on the same split and metric.</li>
+<li>Quantify the lift from each step: raw text vs LLM-cleaned text, TF-IDF vs embeddings, LR vs XGBoost. That's an ablation, and it justifies the LLM cost.</li>
+<li>Report macro and weighted F1 separately, since rare classes behave differently.</li>
+<li>If the baseline wasn't run, say so, and say what you'd expect and how you'd run it now.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> P(spam) = 0.4, P("free" | spam) = 0.5, P("free" | ham) = 0.05. What is P(spam | "free")?
+<details><summary>Answer</summary><div class="answer">P("free") = 0.5×0.4 + 0.05×0.6 = 0.23. P(spam | "free") = 0.20 / 0.23 ≈ <strong>0.870</strong>. One word moves the spam probability from 40% to 87%, because "free" is 10× more likely in spam.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What is the effect of a small vs a large k in KNN?
+<details><summary>Answer</summary><div class="answer">Small k (e.g. 1): very flexible, jagged boundary, sensitive to noise and mislabelled points; low bias, high variance (overfits; training accuracy is 100% at k = 1). Large k: smooth boundary, predictions drift toward the overall majority class; high bias, low variance (underfits). Choose k by cross-validation, using odd k for binary problems to avoid ties.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why do we need Laplace smoothing?
+<details><summary>Answer</summary><div class="answer">Because a word never seen with a class in training gets an estimated probability of 0, and since NB multiplies probabilities, one such word forces P(class | doc) = 0 regardless of all other evidence. Adding α to every count, P(w|c) = (count + α)/(N_c + α|V|), keeps every probability positive. It's also a form of regularization (a prior), so α should be tuned.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> You're asked to score 10M transactions per day in real time with KNN. What's the problem?
+<details><summary>Answer</summary><div class="answer">Prediction cost: each query compares with all stored training rows (O(n·d)), and the whole training set must sit in memory. Latency and cost explode at this scale. Plus: coarse scores, scaling sensitivity, high-dimensional features, and extreme imbalance (neighbours are mostly legitimate). Use ANN indexes if similarity is truly required, but prefer a GBM for scoring and use "similarity to known fraud" as a feature.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Using the 4-message corpus from Reading §6 (|V| = 7, N_spam = N_ham = 5, equal priors, α = 1), compute P(spam | "money now").
+<details><summary>Answer</summary><div class="answer">Spam: money 1, now 1 → each (1+1)/12 = 1/6. Ham: money 1, now 1 → each (1+1)/12 = 1/6. The scores are identical (0.5 × 1/6 × 1/6 for both), so P(spam | "money now") = <strong>0.5</strong>. Both words appear once in each class, so they carry no evidence either way.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Data is uniform in a d-dimensional unit cube. What edge length must a sub-cube have to contain 1% of the data when d = 2 and when d = 50?
+<details><summary>Answer</summary><div class="answer">e = 0.01^(1/d). d = 2: e = 0.1. d = 50: e = 0.01^(0.02) = e^(−0.0921) ≈ <strong>0.912</strong>. Even a "1% neighbourhood" spans 91% of every feature's range in 50 dimensions.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a sklearn pipeline that tunes k (3 to 51, odd) and the weighting scheme for KNN with scaling, using 5-fold stratified CV on ROC-AUC.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from sklearn.model_selection import GridSearchCV, StratifiedKFold
+pipe = make_pipeline(StandardScaler(), KNeighborsClassifier())
+grid = {"kneighborsclassifier__n_neighbors": list(range(3, 52, 2)),
+        "kneighborsclassifier__weights": ["uniform", "distance"]}
+gs = GridSearchCV(pipe, grid, cv=StratifiedKFold(5, shuffle=True, random_state=0),
+                  scoring="roc_auc", n_jobs=-1).fit(Xn, y)
+print(gs.best_params_, gs.best_score_)</code></pre>
+The scaler sits inside the pipeline, so each CV fold scales with its own training statistics.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/modules/neighbors.html">scikit-learn user guide: Nearest Neighbors</a> <span class="src">(§1.6.2 classification and §1.6.4 on brute force vs KD-tree vs ball tree)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/naive_bayes.html">scikit-learn user guide: Naive Bayes</a> <span class="src">(the formulas for Multinomial, Complement and Bernoulli NB, and the note on poor probability estimates)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Curse_of_dimensionality">Wikipedia: Curse of dimensionality</a> <span class="src">(the "distance functions" and "nearest neighbour search" sections)</span></li>
+<li><a href="https://nlp.stanford.edu/IR-book/html/htmledition/naive-bayes-text-classification-1.html">Manning, Raghavan &amp; Schütze, IR book: Naive Bayes text classification</a> <span class="src">(Ch. 13.2, including the worked example and smoothing)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Additive_smoothing">Wikipedia: Additive smoothing</a> <span class="src">(the Laplace/Lidstone formula and its Bayesian prior interpretation)</span></li>
+</ul>
+
+<div class="pager"><a href="day-28.html">← Day 28: Project 3: Fraud detection + Artemis defense sheet</a><a href="day-30.html">Day 30: Support vector machines →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 29 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

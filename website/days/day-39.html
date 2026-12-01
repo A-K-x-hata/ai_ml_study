@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 39 · Formulating Linear Programs</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-40.html">Day 40 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 6 · Real-world ML, time series, OR / LP · Week 6</p>
+<h1>Day 39: Formulating linear programs</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Operations research</span><span class="pill">Links to: Auto-Nesting (forecast + LP), Project 5</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="39"> Mark Day 39 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: what an LP is, the four assumptions, forms, classic formulations, modelling tricks</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<div class="warn"><strong>Why this day matters for you.</strong> Your resume claims an LP project, Auto-Nesting. The most likely interview request is: "Write the model on the whiteboard." Formulation is the skill being tested: decision variables, objective, constraints, in clean notation, with a clear statement of what each constraint means in business terms. Today builds that skill from the basics. Solving comes on Days 40–41.</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 38 (variables, objective, constraints, feasible region) and yesterday's flashcards</td></tr>
+<tr><td>40 min</td><td>Read the 8 sections. Cover each worked formulation, write your own, then compare.</td></tr>
+<tr><td>45 min</td><td>Practice: formulate a transportation problem and the vessel capacity allocation; convert to standard form; check one model in PuLP</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>What makes a model a <em>linear</em> program, and the four LP assumptions with an example of when each is violated.</li>
+<li>How to convert any LP to standard form with slack and surplus variables.</li>
+<li>A repeatable 5-step recipe to formulate a business problem as an LP.</li>
+<li>The classic families: resource allocation / product mix, transportation, assignment, blending, capacity allocation.</li>
+<li>How to model ratios, min-max goals, absolute values, and "must be whole" requirements.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. What a linear program is, from scratch</h3>
+<p>An optimization problem asks: <em>of all the choices I'm allowed to make, which is best?</em> A <strong>linear program (LP)</strong> is the special case where everything is a straight-line (linear) relationship. It has three parts (you met them on Day 38):</p>
+<ul>
+<li><strong>Decision variables:</strong> the quantities you control (how many units of product A to make).</li>
+<li><strong>Objective function:</strong> one number to maximize or minimize (profit, cost).</li>
+<li><strong>Constraints:</strong> limits the variables must respect (hours available, demand, capacity).</li>
+</ul>
+<p>"Linear" means each variable appears only multiplied by a constant and added to others. No x², no x·y, no ratios of variables, no if-then. General form:</p>
+<div class="formula">maximize (or minimize)   c₁x₁ + c₂x₂ + … + cₙxₙ
+subject to               a₁₁x₁ + a₁₂x₂ + … + a₁ₙxₙ  ≤ (or =, ≥)  b₁
+                         …
+                         aₘ₁x₁ + aₘ₂x₂ + … + aₘₙxₙ  ≤ (or =, ≥)  bₘ
+                         xⱼ ≥ 0</div>
+<p>In matrix form: maximize cᵀx subject to Ax ≤ b, x ≥ 0. Here c holds the per-unit profits, A the resource usage per unit, and b the resource limits.</p>
+
+<p><strong>Why do we care that it is linear?</strong> Because LPs have special structure: the best solution is always at a corner of the feasible region (Day 40), they are solvable at huge scale (millions of variables) in seconds, and they are <em>globally</em> optimal, with no local optima. They also come with <em>shadow prices</em> (Day 41) that tell the business what an extra unit of a resource is worth.</p>
+
+<p><strong>A 5-step recipe for formulating.</strong></p>
+<ol>
+<li><strong>Decide what you control.</strong> Define the decision variables precisely, with units ("x<sub>p</sub> = TEU slots allocated to product p this week").</li>
+<li><strong>Write the objective</strong> as a sum of variable × per-unit value. One objective only.</li>
+<li><strong>List every limit</strong> in words (capacity, budget, demand, minimum commitments, policy), then turn each into a linear inequality or equation.</li>
+<li><strong>Add sign and bound restrictions</strong> (x ≥ 0, upper bounds).</li>
+<li><strong>Sanity-check:</strong> are the units consistent in every constraint? Does an obviously good plan satisfy all constraints? Does an obviously bad plan violate one?</li>
+</ol>
+
+<h3>2. The four LP assumptions</h3>
+<p>A real business problem becomes an LP only if these assumptions hold (at least approximately). Interviewers love this question because each assumption tells you when LP is the <em>wrong</em> tool.</p>
+<div class="table-wrap"><table>
+<tr><th>Assumption</th><th>Meaning</th><th>Violated by (example)</th><th>What to do</th></tr>
+<tr><td><strong>Proportionality</strong></td><td>Contribution of a variable is proportional to its level: twice the units, twice the profit and twice the resource use</td><td>Volume discounts ("price drops after 100 units"), fixed setup costs, economies of scale</td><td>Piecewise-linear modelling with extra variables; binary variables for fixed charges (MILP); non-linear programming</td></tr>
+<tr><td><strong>Additivity</strong></td><td>Total effect = sum of the individual effects, with no interaction between variables</td><td>Cannibalisation (selling product A reduces demand for B); synergies; risk that is not additive across a correlated portfolio</td><td>Redefine variables to capture the interaction; add explicit constraints; quadratic programming (e.g., portfolio variance)</td></tr>
+<tr><td><strong>Divisibility</strong></td><td>Variables can take fractional values (2.7 units is fine)</td><td>Number of vessels, aircraft, stores to open; yes/no decisions</td><td>Integer or binary variables (integer programming, MILP). Or solve the LP and round when quantities are large (hundreds of TEU)</td></tr>
+<tr><td><strong>Certainty</strong></td><td>All coefficients (profits, usage, limits) are known constants</td><td>Demand forecasts, prices, and capacity that are really random</td><td>Sensitivity analysis; scenarios (low / base / high); robust or stochastic programming; add safety buffers</td></tr>
+</table></div>
+<div class="warn"><strong>Project connection (interview trap).</strong> In a forecast → optimize pipeline like Auto-Nesting, <strong>certainty</strong> is the assumption you are bending: the forecast demand that sits on the right-hand side of a constraint is an <em>estimate</em>. Expect: "How does forecast uncertainty enter the LP?" Strong answers mention scenarios (e.g., −20% / base / +20%), safety buffers or quantile forecasts, re-solving as new data arrives, and measuring regret. <strong>Divisibility</strong> is the other likely probe: "Is a TEU slot allocation integer?" (At thousands of TEU, rounding an LP solution usually costs almost nothing. For a small count, or yes/no decisions, use MILP.) Use only details that are true of your actual project.</div>
+
+<h3>3. Standard and canonical form; slack and surplus variables</h3>
+<p>Solvers, and the simplex method you will meet on Day 40, work with a uniform shape. Two common shapes:</p>
+<div class="formula">Canonical form:   maximize cᵀx   s.t.  Ax ≤ b,  x ≥ 0
+Standard form:    maximize cᵀx   s.t.  Ax = b,  x ≥ 0,  b ≥ 0     (equalities only)</div>
+<p>Every LP can be converted into standard form with these rules:</p>
+<table>
+<tr><th>You have</th><th>Do this</th></tr>
+<tr><td>minimize f</td><td>maximize −f (then flip the sign of the answer back)</td></tr>
+<tr><td>a·x ≤ b</td><td>add a <strong>slack variable</strong> s ≥ 0:  a·x + s = b</td></tr>
+<tr><td>a·x ≥ b</td><td>subtract a <strong>surplus variable</strong> s ≥ 0:  a·x − s = b</td></tr>
+<tr><td>negative right-hand side</td><td>multiply the whole constraint by −1 (this flips ≤ and ≥)</td></tr>
+<tr><td>variable that may be negative (free)</td><td>write x = x⁺ − x⁻ with x⁺, x⁻ ≥ 0</td></tr>
+</table>
+<p><strong>Meaning of slack.</strong> A slack variable is the <em>unused</em> amount of a resource. In 2A + B ≤ 100 machine-hours, if you use 90, the slack is 10. A surplus variable is the <em>excess over a minimum</em>: in A ≥ 300 contract TEU, planning 350 gives surplus 50. When slack (or surplus) is 0, the constraint is <strong>binding</strong>: it is exactly met, and it is what limits the objective. Binding constraints are the ones with nonzero shadow prices (Day 41).</p>
+<p><strong>Worked example.</strong> Convert 2x + 3y ≥ 6 to equality form: 2x + 3y − s = 6 with s ≥ 0. At (x, y) = (2, 2): 4 + 6 = 10, so s = 4 (4 units above the minimum). At (3, 0): s = 0, which is binding.</p>
+<p><strong>Worked example (full conversion).</strong> Minimize 3x + 2y subject to x + y ≥ 4, x ≤ 6, x, y ≥ 0. Rewrite as: maximize −3x − 2y subject to x + y − s₁ = 4, x + s₂ = 6, x, y, s₁, s₂ ≥ 0.</p>
+
+<h3>4. Worked formulation 1: product mix / resource allocation</h3>
+<p><strong>Story.</strong> A workshop makes products A and B. Profit is ₹40 per unit of A and ₹30 per unit of B. A unit of A uses 2 machine-hours and a unit of B uses 1. 100 machine-hours are available. Labour: each unit of either takes 1 hour, with 80 hours available. Market demand limits A to 40 units. How many of each should be made?</p>
+<div class="formula">Variables:   A, B = units of each product to make (A, B ≥ 0)
+Maximize     Z = 40A + 30B                       (profit, ₹)
+Subject to   2A +  B ≤ 100                       (machine-hours)
+              A +  B ≤  80                       (labour hours)
+              A      ≤  40                       (demand for A)
+              A, B ≥ 0</div>
+<p><strong>Check.</strong> The optimal plan is A = 20, B = 60 with profit 40·20 + 30·60 = ₹2,600. Verify: machine use 2·20 + 60 = 100 (binding), labour 20 + 60 = 80 (binding), demand 20 ≤ 40 (slack 20). Slack form: 2A + B + s₁ = 100, A + B + s₂ = 80, A + s₃ = 40 with (s₁, s₂, s₃) = (0, 0, 20). Two binding resources, so extra machine-hours or labour would raise profit, while extra demand for A would not. That insight comes from the LP, and you will derive it on Day 41.</p>
+<p>This is the template for "resource allocation": scarce resources, products competing for them, maximize contribution.</p>
+
+<h3>5. Worked formulation 2: transportation</h3>
+<p><strong>Story.</strong> Three warehouses ship to four ports. Supplies (units): W1 = 300, W2 = 400, W3 = 500. Port demands: P1 = 200, P2 = 300, P3 = 350, P4 = 350. Unit shipping costs (₹):</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>P1</th><th>P2</th><th>P3</th><th>P4</th></tr>
+<tr><td>W1</td><td>8</td><td>6</td><td>10</td><td>9</td></tr>
+<tr><td>W2</td><td>9</td><td>12</td><td>13</td><td>7</td></tr>
+<tr><td>W3</td><td>14</td><td>9</td><td>16</td><td>5</td></tr>
+</table></div>
+<div class="formula">Variables:   xᵢⱼ = units shipped from warehouse i to port j     (12 variables, xᵢⱼ ≥ 0)
+Minimize     Σᵢ Σⱼ cᵢⱼ xᵢⱼ                                   (total shipping cost)
+Subject to   Σⱼ xᵢⱼ ≤ sᵢ     for each warehouse i             (cannot ship more than supply)
+             Σᵢ xᵢⱼ ≥ dⱼ     for each port j                  (every port's demand is met)
+             xᵢⱼ ≥ 0</div>
+<p>Total supply is 1,200 and total demand is 1,200, so the problem is <strong>balanced</strong>. In a balanced problem both sets of constraints can be written as equalities (=). If supply &gt; demand, keep ≤ on supply. If demand &gt; supply, the problem is infeasible as stated, so add a "dummy" supplier with a penalty cost for unmet demand, or let each port's shortfall be a variable with a penalty. Often the best fix is a penalty variable, since a model that can never be infeasible is easier to debug.</p>
+<p><strong>Notation habit.</strong> The summation form with subscripts (i, j) scales to any size: 3 × 4 or 300 × 400. Interviewers prefer this over writing all 12 terms. A neat fact: transportation LPs have integer optimal solutions automatically when supplies and demands are integers, so divisibility is not a concern.</p>
+
+<h3>6. Worked formulation 3: assignment and blending</h3>
+<p><strong>Assignment.</strong> Assign n analysts to n tasks, one each, minimizing total time. Let xᵢⱼ = 1 if analyst i does task j, else 0.</p>
+<div class="formula">Minimize   Σᵢ Σⱼ tᵢⱼ xᵢⱼ
+s.t.       Σⱼ xᵢⱼ = 1  for every analyst i       (each analyst gets exactly one task)
+           Σᵢ xᵢⱼ = 1  for every task j          (each task done exactly once)
+           xᵢⱼ ≥ 0                               (the LP automatically returns 0 or 1)</div>
+<p>It is a special case of the transportation problem with all supplies and demands equal to 1. Even though the variables "should" be binary, the LP optimum is integral, so we can solve it as a plain LP.</p>
+<p><strong>Blending (diet-type).</strong> Mix feeds to hit nutrition targets at minimum cost. Feed 1 costs ₹3/kg with 8 g protein and 2 g fat per kg; feed 2 costs ₹5/kg with 4 g protein and 6 g fat per kg. The mix must supply at least 20 g protein and 12 g fat.</p>
+<div class="formula">Variables:  x₁, x₂ = kg of each feed (≥ 0)
+Minimize    3x₁ + 5x₂
+s.t.        8x₁ + 4x₂ ≥ 20      (protein)
+            2x₁ + 6x₂ ≥ 12      (fat)</div>
+<p>Notice the pattern: <em>minimize cost, ≥ requirements</em> (the opposite of product mix's maximize profit, ≤ resources). Recognising which pattern you are in saves time.</p>
+
+<h3>7. Worked formulation 4: capacity allocation (vessel slots)</h3>
+<p>This is the structure closest to your Auto-Nesting work, so spend time here. <strong>Story.</strong> One vessel sails this week with 5,000 TEU of capacity and 600 reefer plugs (a refrigerated container needs a plug). We sell four product types: contract-dry (CD), spot-dry (SD), contract-reefer (CR), spot-reefer (SR). Margins per TEU (illustrative): CD ₹120, SD ₹200, CR ₹260, SR ₹380. Forecast demand: CD 2,200, SD 2,600, CR 500, SR 450. Contracts require minimum commitments: at least 1,800 TEU of CD and 300 of CR.</p>
+<div class="formula">Variables:   x_CD, x_SD, x_CR, x_SR ≥ 0     TEU allocated to each product this week
+Maximize     120·x_CD + 200·x_SD + 260·x_CR + 380·x_SR          (total margin)
+Subject to   x_CD + x_SD + x_CR + x_SR ≤ 5000                   (vessel capacity)
+             x_CR + x_SR ≤ 600                                  (reefer plugs)
+             x_CD ≤ 2200,  x_SD ≤ 2600,  x_CR ≤ 500,  x_SR ≤ 450   (do not allocate more than demand)
+             x_CD ≥ 1800,  x_CR ≥ 300                           (contract minimums)</div>
+<p>Read it back in business language: "Fill the ship as profitably as possible, never exceed the ship, the plugs, or what customers will actually book, and honour the contracts." Each line maps to one sentence. Things to notice:</p>
+<ul>
+<li><strong>Reefer demand totals 950 but there are only 600 plugs.</strong> The plug constraint will be binding, so reefer slots are scarce and valuable, a fact the shadow price will quantify on Day 41.</li>
+<li><strong>Contract minimums are ≥ constraints.</strong> They can make the problem infeasible if capacity shrinks (a smaller vessel, a plug failure), and this is the first thing to check when a solver reports "infeasible" (Day 40).</li>
+<li><strong>Min ≤ demand is required</strong> for the model to be feasible (1,800 ≤ 2,200 and 300 ≤ 500).</li>
+<li><strong>Certainty and divisibility assumptions:</strong> demand is a forecast, and TEU counts are whole numbers. At these magnitudes, rounding is harmless.</li>
+<li><strong>Extensions:</strong> multiple ports along a route (variables get a port index), weight limits, and a penalty or opportunity-cost term for rolling contract cargo. Each extension is still linear.</li>
+</ul>
+<p>The ML link: the demand limits D<sub>p</sub> come from the forecast model (Day 37). The forecast sets the right-hand sides, and the LP turns them into a decision. Forecast errors propagate into the constraints, which is why scenario runs matter.</p>
+
+<h3>8. Modelling tricks</h3>
+<ul>
+<li><strong>Bounds.</strong> "At most 40 units of A": A ≤ 40. "At least 300": A ≥ 300. Solvers handle bounds more efficiently than general constraints.</li>
+<li><strong>Ratio constraints.</strong> "Product 1 must be at least 30% of the total." Written as a ratio, x₁/(x₁+x₂+x₃) ≥ 0.3, it is not linear. Multiply out: x₁ ≥ 0.3(x₁+x₂+x₃), which becomes 0.7x₁ − 0.3x₂ − 0.3x₃ ≥ 0. Always clear denominators.</li>
+<li><strong>Budget split.</strong> "No channel gets more than 40% of the budget": xⱼ ≤ 0.4·B, or xⱼ ≤ 0.4 Σxₖ.</li>
+<li><strong>Minimize the maximum (min-max).</strong> To minimize the largest of several quantities, introduce a variable z with z ≥ each quantity, and minimize z. Example: balance load across servers by minimizing z with load_k ≤ z for every k.</li>
+<li><strong>Absolute values.</strong> To minimize |x|, write x = p − n with p, n ≥ 0 and minimize p + n. This works because the solver never uses both p and n.</li>
+<li><strong>Two objectives.</strong> "Maximize revenue and minimize cost" is ill-posed. Combine them (maximize profit = revenue − cost), weight them, or optimize one and constrain the other (maximize revenue subject to cost ≤ budget).</li>
+<li><strong>Whole numbers.</strong> Declare the variable integer (or binary for yes/no). It becomes a MILP, which is harder: solvers use branch-and-bound (Day 41). Before doing that, ask whether the numbers are large enough that rounding the LP solution is fine.</li>
+<li><strong>If-then and fixed charges</strong> (pay ₹X only if you use a route) need a binary variable: y ∈ {0,1} with x ≤ M·y. This is a MILP. Don't try to force it into an LP.</li>
+</ul>
+<div class="note"><strong>Common mistakes.</strong> (1) Mixed units (hours in one constraint, minutes in another). (2) Forgetting x ≥ 0. (3) Using &lt; instead of ≤ (LPs use non-strict inequalities, since the optimum sits on the boundary). (4) Putting a variable on both sides without simplifying. (5) Defining a variable vaguely ("x = production") without units or time period. (6) Forgetting that something quietly multiplies two variables (price × quantity where price is a variable is non-linear).</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Write formulations on paper or in a Markdown file (<code>week06/day39_formulations.md</code>) using the notation above, then check with the solutions. Task 4 uses a tiny PuLP model: <code>pip install pulp</code>.</p>
+
+<div class="card"><h4>Task 1: Transportation problem (15 min)</h4>
+<p>Formulate (do not solve) the 3 warehouses → 4 ports problem from Section 5 using the general notation with sᵢ, dⱼ and cᵢⱼ. Then add this twist: warehouse W2 → port P3 has a maximum lane capacity of 150 units. Finally, state how the model changes if total demand rose to 1,300.</p>
+<details><summary>Show solution</summary><div class="answer">
+<div class="formula">xᵢⱼ ≥ 0 (units from i to j);   minimize Σᵢ Σⱼ cᵢⱼ xᵢⱼ
+Σⱼ xᵢⱼ = sᵢ  (i = 1..3)      supplies 300, 400, 500
+Σᵢ xᵢⱼ = dⱼ  (j = 1..4)      demands 200, 300, 350, 350
+x₂₃ ≤ 150                    (lane capacity, a simple upper bound)</div>
+<p>Equalities are valid because supply = demand = 1,200. If demand rises to 1,300, the supply constraints stay ≤ and demand constraints stay ≥ or =: the problem is infeasible because 1,200 &lt; 1,300. Fix by adding unmet-demand variables uⱼ ≥ 0 with a penalty p per unit in the objective, so Σᵢ xᵢⱼ + uⱼ = dⱼ and the objective gains + Σⱼ p·uⱼ. A big penalty keeps shortages as small as possible without making the model infeasible.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Vessel capacity allocation, richer version (15 min)</h4>
+<p>Extend Section 7. Now there are two ports of discharge, 1 and 2, so each product has a variable per port: x<sub>p,k</sub> for p ∈ {CD, SD, CR, SR} and k ∈ {1, 2}. Margins m<sub>p,k</sub>, demand D<sub>p,k</sub>, and contract minimums M<sub>p,k</sub> (for contract products only) are given. Total capacity is 5,000 TEU and 600 plugs. Add a policy: <em>spot cargo may use at most 40% of total allocated TEU</em>. Write the full model.</p>
+<details><summary>Show solution</summary><div class="answer">
+<div class="formula">Variables:  x_{p,k} ≥ 0   TEU of product p discharged at port k
+Maximize    Σ_p Σ_k m_{p,k} · x_{p,k}
+s.t.        Σ_p Σ_k x_{p,k} ≤ 5000                              capacity
+            Σ_{p∈{CR,SR}} Σ_k x_{p,k} ≤ 600                      reefer plugs
+            x_{p,k} ≤ D_{p,k}                  for all p, k      demand
+            x_{p,k} ≥ M_{p,k}         for p ∈ {CD, CR}, all k    contract minimums
+            Σ_{p∈{SD,SR}} Σ_k x_{p,k} ≤ 0.4 · Σ_p Σ_k x_{p,k}    spot share policy</div>
+<p>The last line has a variable on the right-hand side. Move it left to keep the standard shape: 0.6·(x<sub>SD,1</sub> + x<sub>SD,2</sub> + x<sub>SR,1</sub> + x<sub>SR,2</sub>) − 0.4·(x<sub>CD,1</sub> + x<sub>CD,2</sub> + x<sub>CR,1</sub> + x<sub>CR,2</sub>) ≤ 0. (Check: spot ≤ 0.4(spot + contract) means 0.6·spot ≤ 0.4·contract, so 0.6·spot − 0.4·contract ≤ 0.) It remains linear because it is a ratio constraint with the denominator cleared.</p>
+<p>Questions to ask the business: does a reefer container discharging at port 2 still occupy a plug for the whole voyage (yes if the plug is used from loading, in which case the plug limit covers all ports; if plugs free up at port 1, you need a leg-by-leg capacity constraint)? That is how real nesting gets more complex, and exactly what an interviewer wants to hear you ask.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Convert to standard form (5 min)</h4>
+<p>Convert to standard form (maximization, equalities, non-negative variables), naming slack and surplus variables:<br>
+Minimize 4x + 3y subject to 2x + y ≥ 10, x + 3y ≤ 15, x − y = 1, x ≥ 0, y free.</p>
+<details><summary>Show solution</summary><div class="answer">
+<p>Free variable: y = y⁺ − y⁻, with y⁺, y⁻ ≥ 0. Minimization becomes maximization of the negative.</p>
+<div class="formula">Maximize   −4x − 3y⁺ + 3y⁻
+s.t.       2x + y⁺ − y⁻ − s₁ = 10      (surplus s₁ ≥ 0 for the ≥ constraint)
+            x + 3y⁺ − 3y⁻ + s₂ = 15     (slack s₂ ≥ 0 for the ≤ constraint)
+            x − y⁺ + y⁻ = 1             (equality unchanged)
+            x, y⁺, y⁻, s₁, s₂ ≥ 0</div>
+<p>All right-hand sides are already non-negative. After solving, report the original objective as the negative of the maximized value, and y = y⁺ − y⁻.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Check the product-mix model in PuLP (10 min)</h4>
+<p>Solve the Section 4 model and confirm A = 20, B = 60, Z = 2,600. Print each constraint's slack.</p>
+<pre><code>import pulp
+prob = pulp.LpProblem("product_mix", pulp.LpMaximize)
+# TODO: variables A (0 to 40) and B (≥ 0), objective, two constraints, solve, print status, values, slacks</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import pulp
+prob = pulp.LpProblem("product_mix", pulp.LpMaximize)
+A = pulp.LpVariable("A", lowBound=0, upBound=40)      # demand limit as a bound
+B = pulp.LpVariable("B", lowBound=0)
+prob += 40 * A + 30 * B, "profit"
+prob += 2 * A + B &lt;= 100, "machine_hours"
+prob += A + B &lt;= 80, "labour_hours"
+prob.solve(pulp.PULP_CBC_CMD(msg=0))
+print(pulp.LpStatus[prob.status], A.value(), B.value(), pulp.value(prob.objective))
+for name, c in prob.constraints.items():
+    print(name, "slack =", c.slack)</code></pre>
+<p>Expect "Optimal", A = 20, B = 60, profit 2600, and slack 0 for both constraints (binding). The demand limit is a variable bound here, so the A ≤ 40 slack (20) is not printed. To see it as a slack, add it as a constraint instead (<code>prob += A &lt;= 40</code>). Note that PuLP expects constraint sign conventions <code>&lt;=</code>, <code>&gt;=</code>, <code>==</code>.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards to add:</strong> (1) "The four LP assumptions and a violation of each." (proportionality: volume discount; additivity: cannibalisation; divisibility: whole vehicles; certainty: forecast demand). (2) "Slack vs surplus variable." (unused resource; excess over a minimum.) (3) "How do you linearize a ratio constraint x₁/(x₁+x₂) ≥ 0.3?" (multiply out: 0.7x₁ − 0.3x₂ ≥ 0).</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds before opening the model answer.</p>
+
+<div class="q"><strong>1. What are the assumptions of LP?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Four: proportionality (contribution and resource use scale linearly with the variable, so no volume discounts or setup costs), additivity (effects add up with no interaction, so no cannibalisation), divisibility (variables can be fractional), and certainty (coefficients are known constants). In practice each is an approximation, and I know how to relax it. Piecewise-linear modelling or binaries handle proportionality, integer variables handle divisibility, and scenarios or robust formulations handle uncertainty. For a capacity problem driven by forecasts, certainty is the one I worry about most, so I run low, base and high demand scenarios and look at how the plan and the shadow prices change.</p></div></details></div>
+
+<div class="q"><strong>2. How do you handle "must be a whole number"?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I first ask whether it matters. If quantities are large (thousands of TEU), I solve the LP and round, checking that rounding does not break any constraint, because the loss is tiny. If the numbers are small or the decision is discrete (open a warehouse or not, assign a vessel), I declare the variables integer or binary and solve a MILP with a solver like CBC, HiGHS, or Gurobi, which uses branch-and-bound. MILPs are NP-hard in general, so they can be much slower, and they do not give shadow prices directly. A common trick is to solve the LP relaxation first for a bound and for insight, then the MILP for the implementable plan. Some structures, such as transportation and assignment problems, give integer solutions automatically.</p></div></details></div>
+
+<div class="q"><strong>3. Walk me through formulating a resource-allocation problem.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I start with the decision: what does the business control? Those are the variables, defined with units and a time period. Then the single objective, as a sum of variable times per-unit value (profit, cost). Then I list each limit in words (capacity, budget, demand, contractual minimums, policy) and turn each into a linear constraint, checking units. I add bounds and non-negativity. Then I sanity-check with an obviously good plan and an obviously bad plan, and read each constraint back in business language. For example, with a vessel: variables are TEU per product, the objective is total margin, and the constraints are vessel capacity, reefer plugs, forecast demand as an upper bound, and contract minimums as a lower bound. I would ask which constraints are likely binding, and plan to look at the shadow prices after solving.</p></div></details></div>
+
+<div class="q"><strong>4. (Your project) Write the Auto-Nesting model on the whiteboard.</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<p>Use your real details. A strong answer covers these points:</p>
+<ul>
+<li>Variables defined with units, e.g. capacity units allocated per product (and per lane or leg if relevant). Say whether they are continuous or integer, and why.</li>
+<li>A linear objective (margin per unit times units), and what "margin" includes.</li>
+<li>Each constraint named in plain language: total capacity, special-equipment limits, demand upper bounds taken from the forecast, minimum commitments.</li>
+<li>Where the forecast enters (right-hand sides), how uncertainty is handled (scenarios, buffers, re-solving), and what happens if the model is infeasible (which constraints you would relax, with penalties).</li>
+<li>What the solver is, how long a solve takes, and how impact was measured against a counterfactual baseline.</li>
+</ul>
+<p>Do not invent numbers you cannot defend: only claim what you built.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> Convert 2x + 3y ≥ 6 to standard form with a surplus variable.
+<details><summary>Answer</summary><div class="answer">2x + 3y − s = 6, with s ≥ 0. The surplus s is how far 2x + 3y exceeds 6. At (2, 2) the left side is 10, so s = 4. At (3, 0) it is exactly 6, so s = 0 (binding).</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Which LP assumption does "price drops after 100 units" violate?
+<details><summary>Answer</summary><div class="answer">Proportionality: revenue per unit changes with volume, so revenue is not a straight-line function of units sold. The fix is a piecewise-linear model: separate variables for units in each price tier, each with its own price and an upper bound (tier 1 ≤ 100), which works as long as revenue is concave in volume (a higher-priced tier gets filled first). Otherwise you need binaries.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A bank allocates ₹10 Cr across 3 loan products with different returns and risk weights, and total weighted risk must not exceed a cap. Formulate it.
+<details><summary>Answer</summary><div class="answer">
+<p>Let a, b, c = ₹ Cr lent to products A, B, C. Suppose returns are 9%, 12%, 15%, risk weights 0.2, 0.5, 0.8, the risk-weighted exposure cap is ₹5 Cr, and product C is limited to ₹4 Cr by concentration policy.</p>
+<div class="formula">Maximize   0.09a + 0.12b + 0.15c
+s.t.       a + b + c = 10                   (deploy the whole budget; use ≤ if cash can be left idle)
+           0.2a + 0.5b + 0.8c ≤ 5           (risk cap)
+           c ≤ 4                            (concentration)
+           a, b, c ≥ 0</div>
+<p>A solver gives a = 4, b = 2, c = 4 with return ₹1.20 Cr. Check: 4 + 2 + 4 = 10; risk = 0.8 + 1.0 + 3.2 = 5.0 (binding); return = 0.36 + 0.24 + 0.60 = 1.20. The risk cap and concentration limit are both binding, so relaxing either would raise return. Note the additivity assumption: summing risk weights ignores correlation between products.</p></div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What is a slack variable?
+<details><summary>Answer</summary><div class="answer">A non-negative variable added to a ≤ constraint to turn it into an equality. It measures the unused amount of the resource. Slack = 0 means the constraint is binding (exactly met); slack &gt; 0 means there is spare capacity there, so extra capacity would not improve the objective.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> In the product-mix model (max 40A + 30B; 2A + B ≤ 100; A + B ≤ 80; A ≤ 40), the plan is A = 20, B = 60. Compute the profit and all three slacks. Which constraints are binding?
+<details><summary>Answer</summary><div class="answer">Profit = 40·20 + 30·60 = 800 + 1,800 = ₹2,600. Machine slack = 100 − (40 + 60) = 0. Labour slack = 80 − (20 + 60) = 0. Demand slack = 40 − 20 = 20. Machine-hours and labour are binding; demand is not.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Write "product 1 must be at least 30% of the total of x₁, x₂, x₃" as a linear constraint.
+<details><summary>Answer</summary><div class="answer">x₁ ≥ 0.3(x₁ + x₂ + x₃). Collect terms: 0.7x₁ − 0.3x₂ − 0.3x₃ ≥ 0. Writing the fraction x₁/(x₁+x₂+x₃) would be non-linear, so always clear the denominator (valid when the total is positive).</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> How do you minimize the largest of three server loads with an LP?
+<details><summary>Answer</summary><div class="answer">Add a variable z, constrain load₁ ≤ z, load₂ ≤ z, load₃ ≤ z, and minimize z. At the optimum z equals the largest load, because pushing z lower is blocked by the biggest one. This trick is called min-max (or epigraph) formulation.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> In the transportation problem, total supply is 1,200 and total demand is 1,300. A colleague says "the solver says infeasible, so the data must be wrong". What is going on and how would you make the model robust?
+<details><summary>Answer</summary><div class="answer">With all demand constraints required to be met, 1,300 units cannot be satisfied from 1,200 units of supply, so the model is truly infeasible, and the solver is right. A robust model adds an unmet-demand variable uⱼ ≥ 0 for each port with a large per-unit penalty in the objective, so demand is met whenever possible and the shortage is reported precisely, instead of the model failing. That also tells the business how big the shortfall is and where.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://en.wikipedia.org/wiki/Linear_programming">Wikipedia: Linear programming</a> <span class="src">(the "Standard form" and "Augmented form (slack form)" sections)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Transportation_theory_(mathematics)">Wikipedia: Transportation theory</a> <span class="src">(the classic transportation formulation)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Assignment_problem">Wikipedia: Assignment problem</a> <span class="src">(the LP formulation and why it is integral)</span></li>
+<li><a href="https://coin-or.github.io/pulp/CaseStudies/a_blending_problem.html">PuLP documentation: A blending problem</a> <span class="src">(a full worked formulation and code in PuLP)</span></li>
+<li><a href="https://developers.google.com/optimization/lp/lp_example">Google OR-Tools: A linear programming example</a> <span class="src">(variables, constraints, objective, then solve)</span></li>
+<li><a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.linprog.html"><code>scipy.optimize.linprog</code> documentation</a> <span class="src">(the standard form it expects; you'll use it on Day 41)</span></li>
+</ul>
+
+<div class="pager"><a href="day-38.html">← Day 38: Intro to operations research</a><a href="day-40.html">Day 40: Graphical method &amp; simplex →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 39 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

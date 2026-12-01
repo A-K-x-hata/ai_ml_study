@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 28 · Project 3: Fraud detection + Artemis defense sheet</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-29.html">Day 29 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 4 · Trees &amp; boosting · Week 4</p>
+<h1>Day 28: Project 3: Fraud detection + Artemis defense sheet</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Project 3</span><span class="pill">Defense sheet</span><span class="pill">Links to: Artemis (XGBoost, imbalance, thresholds)</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="28"> Mark Day 28 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#brief">Project 3 brief: fraud detection with GBMs</a></li>
+<li><a href="#build">Build it, step by step (with solutions)</a></li>
+<li><a href="#deliver">Deliverable checklist and README template</a></li>
+<li><a href="#talk">How to talk about this project</a></li>
+<li><a href="#defense">Artemis defense sheet: template and the 8 questions</a></li>
+<li><a href="#quiz">Weekly review quiz (Days 22–27)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>75 min</td><td>Project 3: time-aware split, logistic baseline, three GBMs, imbalance strategies, PR curves, alert-capacity analysis, SHAP</td></tr>
+<tr><td>30 min</td><td>Write the Artemis defense sheet (all 8 questions, your real details)</td></tr>
+<tr><td>15 min</td><td>Weekly quiz: 12 mixed questions on Days 22–27</td></tr>
+</table></div>
+<p>If the project runs long, do steps 1–5 and 8 today (the rest are marked optional), and keep the 30 minutes for the defense sheet. The defense sheet matters more for interviews than polishing the project.</p>
+
+<div class="card"><strong>By the end of today you have:</strong>
+<ul>
+<li>A fraud-detection notebook with a time-aware split, a logistic-regression baseline, and XGBoost, LightGBM and CatBoost compared fairly.</li>
+<li>A comparison table, PR curves, and an "alerts per day vs fraud caught" chart with a threshold chosen for an alert capacity.</li>
+<li>A one-page Artemis defense sheet answering all 8 likely questions in your own words.</li>
+</ul></div>
+
+<h2 id="brief">Project 3 brief: fraud detection with GBMs</h2>
+<p>Spec: <a href="../pages/projects.html#p3">Project 3 on the Projects page</a>. This page has everything you need.</p>
+<div class="card"><strong>The task.</strong> You are the data scientist for a card issuer. Build a model that scores each transaction for fraud. The fraud operations team can review only a limited number of alerts per day. Your job is to (1) show which model and imbalance strategy works best <em>under realistic evaluation</em>, and (2) tell the business how much fraud gets caught at their alert capacity.</div>
+
+<p><strong>Dataset.</strong> The ULB Credit Card Fraud data: 284,807 transactions over two days from European cardholders, 492 frauds (0.17%). Features: <code>Time</code> (seconds since the first transaction), <code>V1…V28</code> (anonymized PCA components), <code>Amount</code>, and the label <code>Class</code>.</p>
+<ul>
+<li>Kaggle page: <a href="https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud">kaggle.com/datasets/mlg-ulb/creditcardfraud</a> (login needed to download).</li>
+<li>No-login option via OpenML (same data), and a synthetic fallback if you have no internet:</li>
+</ul>
+<pre><code>import numpy as np, pandas as pd
+from sklearn.datasets import fetch_openml, make_classification
+
+def load_real():
+    d = fetch_openml(data_id=1597, as_frame=True)          # "creditcard"
+    df = d.frame.copy()
+    df["Class"] = df["Class"].astype(int)
+    return df.sort_values("Time").reset_index(drop=True)
+
+def make_synthetic(n=200_000, seed=0):
+    rng = np.random.default_rng(seed)
+    X, y = make_classification(n_samples=n, n_features=28, n_informative=10, n_redundant=4,
+                               weights=[0.998], flip_y=0, class_sep=1.2, random_state=seed)
+    df = pd.DataFrame(X, columns=[f"V{i}" for i in range(1, 29)])
+    df["Time"] = rng.uniform(0, 172_800, n)
+    df["Amount"] = np.round(rng.lognormal(3.5, 1.2, n), 2)
+    df["Class"] = y
+    return df.sort_values("Time").reset_index(drop=True)
+
+try:
+    df = load_real()
+except Exception as e:
+    print("OpenML failed, using synthetic data:", e)
+    df = make_synthetic()
+print(df.shape, df.Class.mean())</code></pre>
+<div class="note"><strong>Why a time-aware split?</strong> In production you train on the past and score the future. A random split lets the model see transactions from the same hour (and same fraud burst) it is tested on, and overstates performance. Fraud also drifts: attackers change tactics. So we sort by <code>Time</code>, train on the first 60%, validate on the next 20%, and test on the last 20%. Because Kaggle's data covers only two days, the numbers are a demonstration, not a production estimate. The point is the discipline.</div>
+
+<h2 id="build">Build it, step by step</h2>
+<p>Notebook: <code>week04/project3_fraud.ipynb</code>. Install: <code>pip install xgboost lightgbm catboost imbalanced-learn shap matplotlib</code>.</p>
+
+<div class="card"><h4>Step 1: Time-aware split and metric helpers (10 min)</h4>
+<p>Split by position after sorting by time (60/20/20). Drop <code>Time</code> from the features (it is a clock, and a model that learns "fraud happened at hour 30" can't use that tomorrow). Write helpers for PR-AUC, recall at precision ≥ 0.9, and recall in the top-K alerts, where K is a fraction of the transactions scored.</p>
+<pre><code>from sklearn.metrics import average_precision_score, precision_recall_curve
+
+feats = [c for c in df.columns if c not in ("Class", "Time")]
+n = len(df); i1, i2 = int(0.6 * n), int(0.8 * n)
+...   # X_tr, y_tr, X_va, y_va, X_te, y_te
+
+def recall_at_precision(y, s, target=0.9): ...
+def evaluate(y, s, k_frac=0.001): ...    # dict with PR-AUC, recall@P0.9, recall in top k_frac</code></pre>
+<p><strong>What to observe:</strong> print the number of frauds in each split (on the Kaggle data, roughly 300 / 100 / 90, but it varies: frauds are not spread evenly in time). Test-set metrics from ~90 positives are noisy, so keep that in mind when you compare models in step 4.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>X, y = df[feats], df["Class"].to_numpy()
+X_tr, y_tr = X.iloc[:i1], y[:i1]
+X_va, y_va = X.iloc[i1:i2], y[i1:i2]
+X_te, y_te = X.iloc[i2:], y[i2:]
+print("frauds  train/val/test:", y_tr.sum(), y_va.sum(), y_te.sum())
+print("fraud rate:", y_tr.mean(), y_va.mean(), y_te.mean())
+
+def recall_at_precision(y, s, target=0.9):
+    p, r, _ = precision_recall_curve(y, s)
+    ok = p &gt;= target
+    return float(r[ok].max()) if ok.any() else 0.0
+
+def evaluate(y, s, k_frac=0.001):
+    y = np.asarray(y); K = max(1, int(k_frac * len(y)))
+    top = np.argsort(-s)[:K]
+    return {"PR-AUC": round(average_precision_score(y, s), 4),
+            "R@P0.9": round(recall_at_precision(y, s), 3),
+            f"R@top{k_frac:.1%}": round(y[top].sum() / y.sum(), 3)}</code></pre></div></details></div>
+
+<div class="card"><h4>Step 2: Logistic regression baseline (5 min)</h4>
+<p>Build a <code>Pipeline(StandardScaler, LogisticRegression)</code> with <code>class_weight="balanced"</code> and <code>max_iter=1000</code>. Fit on train, score validation and test. A baseline is not optional: without it, you can't say how much the GBMs add.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+
+lr = make_pipeline(StandardScaler(), LogisticRegression(class_weight="balanced", max_iter=1000))
+lr.fit(X_tr, y_tr)
+results = {}
+s_va = lr.predict_proba(X_va)[:, 1]; s_te = lr.predict_proba(X_te)[:, 1]
+results["LR (balanced)"] = {"val": evaluate(y_va, s_va), "test": evaluate(y_te, s_te)}
+print(results["LR (balanced)"])</code></pre>
+<p>On the real data, LR gets decent recall but low precision with <code>balanced</code> weights (many false alarms); the PCA features make this a fairly linear problem, so the gap to GBMs may be modest. That's a finding worth reporting.</p></div></details></div>
+
+<div class="card"><h4>Step 3: XGBoost, LightGBM, CatBoost with early stopping (20 min)</h4>
+<p>Train each with learning rate 0.05, up to 2,000 rounds, and early stopping after 50 rounds on the <strong>validation</strong> set using a PR-AUC metric. Record the best iteration, fit time, and validation and test metrics. Use the same features. For now use no imbalance handling.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import time, lightgbm as lgb
+from xgboost import XGBClassifier
+from catboost import CatBoostClassifier
+
+def run(name, model, fit_fn):
+    t0 = time.perf_counter(); fit_fn(model); secs = time.perf_counter() - t0
+    s_va = model.predict_proba(X_va)[:, 1]; s_te = model.predict_proba(X_te)[:, 1]
+    results[name] = {"val": evaluate(y_va, s_va), "test": evaluate(y_te, s_te), "fit_s": round(secs, 1)}
+    return s_te
+
+xgbm = XGBClassifier(n_estimators=2000, learning_rate=0.05, max_depth=4, subsample=0.8,
+                     colsample_bytree=0.8, tree_method="hist", eval_metric="aucpr",
+                     early_stopping_rounds=50, random_state=0)
+s_xgb = run("XGBoost", xgbm, lambda m: m.fit(X_tr, y_tr, eval_set=[(X_va, y_va)], verbose=False))
+print("XGB best iteration:", xgbm.best_iteration)
+
+lgbm = lgb.LGBMClassifier(n_estimators=2000, learning_rate=0.05, num_leaves=31, min_child_samples=20,
+                          subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
+                          metric="average_precision", random_state=0, verbose=-1)
+s_lgb = run("LightGBM", lgbm, lambda m: m.fit(X_tr, y_tr, eval_set=[(X_va, y_va)],
+                                              callbacks=[lgb.early_stopping(50, verbose=False)]))
+
+cat = CatBoostClassifier(iterations=2000, learning_rate=0.05, depth=6, eval_metric="PRAUC",
+                         early_stopping_rounds=50, verbose=0, random_seed=0)
+s_cat = run("CatBoost", cat, lambda m: m.fit(X_tr, y_tr, eval_set=(X_va, y_va)))</code></pre>
+<p>Early stopping uses the validation set to pick the number of trees, which means the validation score is slightly optimistic. That's why the <em>test</em> score is the one to report, and why you shouldn't keep re-tuning against the test set.</p></div></details></div>
+
+<div class="card"><h4>Step 4: Imbalance strategies compared (15 min)</h4>
+<p>Take XGBoost with a fixed 300 trees (no early stopping, so strategies are comparable) and compare three strategies: (a) none, (b) <code>scale_pos_weight = neg/pos</code>, (c) SMOTE inside an <code>imblearn</code> pipeline (<code>sampling_strategy=0.1</code>). For (c), evaluate by <strong>time-series cross-validation on the training portion</strong> (<code>TimeSeriesSplit(4)</code>, scoring <code>average_precision</code>), and also on the validation set. Why time-series CV? Plain shuffled k-fold would again mix future and past.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from imblearn.pipeline import Pipeline
+from imblearn.over_sampling import SMOTE
+from sklearn.model_selection import TimeSeriesSplit, cross_val_score
+
+neg, pos = (y_tr == 0).sum(), (y_tr == 1).sum()
+def xgb_fixed(**kw):
+    return XGBClassifier(n_estimators=300, learning_rate=0.05, max_depth=4, subsample=0.8,
+                         colsample_bytree=0.8, tree_method="hist", random_state=0, **kw)
+
+strategies = {
+    "none":   xgb_fixed(),
+    "weight": xgb_fixed(scale_pos_weight=neg / pos),
+    "smote":  Pipeline([("smote", SMOTE(sampling_strategy=0.1, random_state=0)), ("m", xgb_fixed())]),
+}
+tscv = TimeSeriesSplit(n_splits=4)
+rows = []
+for name, mdl in strategies.items():
+    cv_ap = cross_val_score(mdl, X_tr, y_tr, cv=tscv, scoring="average_precision").mean()
+    mdl.fit(X_tr, y_tr)
+    s = mdl.predict_proba(X_va)[:, 1]
+    rows.append({"strategy": name, "CV PR-AUC": round(cv_ap, 4), **{"val " + k: v for k, v in evaluate(y_va, s).items()}})
+print(pd.DataFrame(rows))</code></pre>
+<p>Typical finding: all three are within noise of each other on PR-AUC; weights and SMOTE raise recall at the default 0.5 threshold, but that's mostly a shift along the same PR curve. The honest conclusion is often "imbalance handling mattered less than choosing the threshold." If SMOTE looks better, check whether the difference exceeds the fold-to-fold spread (print the CV scores' standard deviation too). The early TimeSeriesSplit folds have few frauds, so they are noisy.</p></div></details></div>
+
+<div class="card"><h4>Step 5: PR curves and the model comparison table (10 min)</h4>
+<p>Plot the PR curves of LR, XGBoost, LightGBM and CatBoost on the test set, with the no-skill line at the prevalence. Then print one table: model, fit time, validation and test PR-AUC, recall@P0.9, recall at top 0.1%.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import matplotlib.pyplot as plt
+scores = {"LR": lr.predict_proba(X_te)[:, 1], "XGBoost": s_xgb, "LightGBM": s_lgb, "CatBoost": s_cat}
+fig, ax = plt.subplots(figsize=(6, 4.5))
+for name, s in scores.items():
+    p, r, _ = precision_recall_curve(y_te, s)
+    ax.plot(r, p, label=f"{name} (AP={average_precision_score(y_te, s):.3f})")
+ax.axhline(y_te.mean(), ls="--", c="grey", label="no skill")
+ax.set_xlabel("recall"); ax.set_ylabel("precision"); ax.legend(); ax.set_title("Test-set PR curves")
+plt.show()
+
+table = pd.DataFrame({k: {**{"fit_s": v.get("fit_s")},
+                          **{"val " + a: b for a, b in v["val"].items()},
+                          **{"test " + a: b for a, b in v["test"].items()}}
+                      for k, v in results.items()}).T
+print(table)</code></pre></div></details></div>
+
+<div class="card"><h4>Step 6: Alerts per day vs fraud caught, and the threshold at capacity (10 min)</h4>
+<p>The ops team can review 0.05% of transactions (500 alerts per 1M; 50 per 100,000). Plot the <strong>capture curve</strong>: x = alerts per 100,000 transactions (0 to 1,000), y = percent of frauds caught, for the best GBM. Mark the capacity point. Report: the score threshold that yields exactly that many alerts, precision, and recall at that point. Then say what recall you would get if capacity doubled.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>best = s_xgb                                       # or whichever model won on VALIDATION
+order = np.argsort(-best)
+cum_fraud = np.cumsum(y_te[order])
+alerts_per_100k = np.arange(1, len(y_te) + 1) / len(y_te) * 100_000
+recall_curve = cum_fraud / y_te.sum()
+
+plt.plot(alerts_per_100k[:1000], recall_curve[:1000])
+plt.axvline(50, ls="--", c="red"); plt.xlabel("alerts per 100,000 transactions"); plt.ylabel("fraud caught")
+plt.show()
+
+def at_capacity(rate_per_100k):
+    K = max(1, int(round(rate_per_100k / 100_000 * len(y_te))))
+    thr = np.sort(best)[::-1][K - 1]
+    tp = cum_fraud[K - 1]
+    return {"K alerts": K, "score threshold": round(float(thr), 4),
+            "precision": round(tp / K, 3), "recall": round(tp / y_te.sum(), 3)}
+print("capacity 50/100k :", at_capacity(50))
+print("capacity 100/100k:", at_capacity(100))</code></pre>
+<p>Remember the ceiling: if the test slice has, say, 90 frauds in about 57,000 transactions, a budget of 50 per 100,000 is only about 28 alerts, so recall can't exceed 28/90 ≈ 31% even with a perfect model. State that ceiling next to your number. On the real data, the top few alerts are usually very precise, so the curve rises steeply and then flattens. The business question is where the next analyst's marginal catch becomes too small.</p></div></details></div>
+
+<div class="card"><h4>Step 7 (optional): Tuning log (5 min)</h4>
+<p>Interviewers ask "how did you tune?" Keep a table, not a memory: for XGBoost, try <code>max_depth ∈ {3, 5}</code> × <code>min_child_weight ∈ {1, 5}</code> with early stopping on validation. Log each run's parameters, best iteration, and validation PR-AUC to a DataFrame, and save it as <code>tuning_log.csv</code>. Pick on validation, report on test once.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import itertools
+log = []
+for depth, mcw in itertools.product([3, 5], [1, 5]):
+    m = XGBClassifier(n_estimators=2000, learning_rate=0.05, max_depth=depth, min_child_weight=mcw,
+                      subsample=0.8, colsample_bytree=0.8, tree_method="hist", eval_metric="aucpr",
+                      early_stopping_rounds=50, random_state=0)
+    m.fit(X_tr, y_tr, eval_set=[(X_va, y_va)], verbose=False)
+    s = m.predict_proba(X_va)[:, 1]
+    log.append({"max_depth": depth, "min_child_weight": mcw, "best_iter": m.best_iteration,
+                "val PR-AUC": round(average_precision_score(y_va, s), 4)})
+log = pd.DataFrame(log).sort_values("val PR-AUC", ascending=False)
+log.to_csv("tuning_log.csv", index=False); print(log)</code></pre></div></details></div>
+
+<div class="card"><h4>Step 8: SHAP top features (5 min)</h4>
+<p>Compute SHAP values for the XGBoost model on a sample of test rows, list the top 5 features by mean |SHAP|, and write one sentence about what you can and can't conclude. (On the Kaggle data, <code>V</code> features are anonymized PCA components, so you can say which matter but not what they mean. In a real bank, you'd map them to reason codes.)</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import shap
+rng = np.random.default_rng(0)
+idx = np.concatenate([np.where(y_te == 1)[0], rng.choice(np.where(y_te == 0)[0], 3000, replace=False)])
+Xs = X_te.iloc[idx]
+sv = shap.TreeExplainer(xgbm).shap_values(Xs)          # (n, d) log-odds contributions
+imp = pd.Series(np.abs(sv).mean(0), index=Xs.columns).sort_values(ascending=False)
+print(imp.head(5))
+shap.summary_plot(sv, Xs, max_display=10)</code></pre>
+<p>Note: because the sample over-represents frauds, mean |SHAP| is a bit inflated for fraud-relevant features. Fine for ranking, wrong for absolute magnitudes. SHAP explains the <em>model</em>, not causes in the world. It's evidence of what the model uses, not proof of what drives fraud.</p></div></details></div>
+
+<h2 id="deliver">Deliverable checklist and README template</h2>
+<ul>
+<li>Notebook runs top to bottom, with <code>random_state</code> set everywhere.</li>
+<li>Time-aware split, explained in one sentence.</li>
+<li>Comparison table (LR, XGBoost, LightGBM, CatBoost) with validation and test metrics and fit time.</li>
+<li>Imbalance-strategy table (none, weight, SMOTE-in-CV).</li>
+<li>PR-curve plot and the "alerts per 100k vs fraud caught" chart.</li>
+<li>A threshold-at-capacity statement: threshold, precision, recall, and the recall ceiling.</li>
+<li>Tuning log and SHAP top features.</li>
+</ul>
+<pre><code># Project 3: Fraud detection with gradient-boosted trees
+
+## Goal
+Rank card transactions by fraud risk so a team that reviews N alerts/day catches as much fraud as possible.
+
+## Data
+ULB Credit Card Fraud (284,807 tx, 492 fraud = 0.17%). Features: V1-V28 (PCA), Amount. Time used only for splitting.
+
+## Evaluation design
+- Time-ordered split 60/20/20 (train/val/test). No random shuffling.
+- Metrics: PR-AUC (baseline = prevalence), recall at precision 0.9, recall at 50 alerts / 100k tx.
+- Early stopping on validation PR-AUC; test used once.
+
+## Results (test set)
+| Model | PR-AUC | R@P0.9 | R@50/100k | Fit time |
+|-------|--------|--------|-----------|----------|
+| LR (balanced) | | | | |
+| XGBoost | | | | |
+| LightGBM | | | | |
+| CatBoost | | | | |
+
+Imbalance strategies (XGBoost): none / scale_pos_weight / SMOTE (inside TimeSeriesSplit CV): [one-sentence finding].
+
+## Operating point
+At 50 alerts per 100k tx: threshold = __, precision = __, recall = __. Recall ceiling at this capacity: __.
+
+## Top SHAP features
+1. __ 2. __ 3. __
+
+## Limitations / next steps
+- Two days of data: results are noisy (about N frauds in test). Re-run with rolling-window backtests.
+- Anonymized features: no business reason codes.
+- No cost model: next step is to choose the threshold from fraud-loss vs review-cost.
+- Monitoring: track top-slice precision and score drift; retrain on a schedule.
+</code></pre>
+
+<div class="tip"><strong>Flashcards for tonight:</strong> (1) "Why a time-aware split for fraud?" (2) "Recall ceiling at fixed alert capacity" (3) "Why report test metrics only once?"</div>
+
+<h2 id="talk">How to talk about this project</h2>
+<div class="q"><strong>1. Present Project 3 in 3 minutes.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>"The goal was to rank card transactions by fraud risk for a team with limited review capacity. I used the public ULB dataset: about 285,000 transactions, 0.17% fraud. Three design choices mattered. First, a time-ordered 60/20/20 split, because fraud drifts and random splits leak the future. Second, metrics that fit the problem: PR-AUC, recall at 90% precision, and recall at a fixed alert budget, not accuracy or ROC-AUC. Third, a logistic-regression baseline, so I could tell what the boosted trees add.</p>
+<p>I compared XGBoost, LightGBM and CatBoost with early stopping on validation PR-AUC. [Your result: e.g. all three within X points of each other, so I picked based on training time and simplicity.] I tested no handling, class weights, and SMOTE inside a time-series CV pipeline; [your finding: e.g. none beat the weighted baseline beyond noise], which matches the literature that resampling rarely helps strong tree models.</p>
+<p>The deliverable the business cares about is the capture curve: at 50 alerts per 100,000 transactions, the model catches [X]% of fraud at [Y]% precision. I also pointed out that capacity caps recall, so it's a staffing question as well as a modelling one. SHAP showed [top features], though they're anonymized PCA components. Limitations: two days of data, so about [N] test frauds and wide uncertainty; no cost model; and no drift testing. Next I'd backtest on rolling windows, pick the threshold from loss vs review cost, and monitor top-slice precision."</p></div></details></div>
+
+<div class="q"><strong>2. Why PR-AUC and not ROC-AUC or accuracy?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>At 0.17% prevalence, accuracy is 99.8% for a model that catches nothing. ROC-AUC uses the false-positive rate, which is diluted by 284,000 negatives, so a ranking that buries analysts in false alarms still scores 0.97+. PR-AUC and precision at a given recall respond directly to every false positive, which is what analysts feel. Its baseline is the prevalence (0.0017), so I compare against that rather than 0.5.</p></div></details></div>
+
+<div class="q"><strong>3. How would this change in production?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Real-time latency and feature availability (only features available at authorization time, no leakage from later chargebacks); label delay (fraud labels arrive weeks later, so recent data is under-labeled and you need a maturity window); adversarial drift (retrain often, monitor score and feature distributions); customer-level features (velocity, merchant history, device) which matter more than raw transaction fields; a cost-based threshold and tiered responses (block, review, step-up authentication); and a champion-challenger rollout with shadow scoring before switching.</p></div></details></div>
+
+<h2 id="defense">Artemis defense sheet</h2>
+<p>This is a one-page document you'll reuse on Day 89 for the full rehearsal. Everything below is a <em>structure</em>: you fill in your real numbers and decisions from the project. <strong>Don't invent details.</strong> If you don't know something (for example, the exact class distribution), write "TO CHECK" and look it up in the repo or ask a teammate. An honest "I'd have to check, but here's how I'd reason about it" is far better than a made-up figure.</p>
+<p>Context from your resume: an email-classification system that uses LLM cleaning and translation, text embeddings, and XGBoost, reaching about 80% precision and 80% recall. See <a href="../pages/gap-analysis.html">the gap analysis</a> for how interviewers read this.</p>
+
+<h3>The 7-part template</h3>
+<pre><code>ARTEMIS: EMAIL CLASSIFICATION (LLM cleaning + embeddings + XGBoost)
+
+1. PROBLEM AND WHY IT MATTERED   (one sentence + one number)
+   Emails arrive from ___ and had to be routed to ___ categories. Before: ___ (manual / rules).
+   After: ___ . Impact: ___ .
+
+2. DATA
+   Source: ___   Volume: ___ emails   Languages: ___   Labels: from ___ (who labelled, how reliable?)
+   Classes: ___  (largest ___%, smallest ___%, # of classes under 50 examples: ___)
+   Quality issues: ___ (noise, signatures, threads, duplicates, translation)
+
+3. APPROACH / ARCHITECTURE (4-6 boxes)
+   raw email -> LLM cleaning/translation -> embedding model (___ , ___ dims)
+   -> (optional dim reduction) -> XGBoost -> confidence check -> label / human review
+
+4. MODEL CHOICES AND ALTERNATIVES REJECTED
+   XGBoost over ___ because ___ (measured? Y/N).  Embedding model ___ over ___ because ___.
+   LLM cleaning over raw text because ___ (accuracy gain: ___ points, cost: ___/email).
+
+5. EVALUATION
+   Metric: precision ___ / recall ___, averaged as ___ (micro/macro/weighted), on ___ (split type, size).
+   Baseline: ___ .  Per-class weak spots: ___ .  Validation of label merges: ___ .
+
+6. LIMITATIONS AND NEXT STEPS
+   ___ ,  ___ ,  ___
+
+7. IMPACT AND HOW IT WAS MEASURED
+   ___ (time saved / accuracy / cost) measured by ___ vs baseline ___ .
+</code></pre>
+
+<h3>The 8 likely questions, and what a strong answer contains</h3>
+<p>For each: first answer out loud for 60 seconds with <em>your</em> real details, write the facts you need into the sheet, then open the guide. The guide tells you what a strong answer must cover. It does not contain facts about your project.</p>
+
+<div class="q"><strong>Q1. How many classes? What was the class distribution? Is the 80% micro, macro, or weighted?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>The number of classes, the largest and smallest class share, and how many classes are rare. Have a rough histogram in your head.</li>
+<li>Exactly which averaging your 80%/80% used, and the implication. Micro-averaged precision/recall in single-label classification equals accuracy and is dominated by big classes. Macro averages per-class scores equally, so it exposes rare-class failure. Weighted averages by support, so it is close to micro.</li>
+<li>A worked intuition: three classes with 900, 90 and 10 examples and recalls 0.90, 0.70, 0.20. Micro recall = (810 + 63 + 2) / 1000 = <strong>0.875</strong>; macro recall = (0.9 + 0.7 + 0.2) / 3 = <strong>0.60</strong>. Same model, very different headline.</li>
+<li>If your 80% was micro or weighted, say so plainly, then give per-class numbers for the important or rare classes. If it was macro, you can say it's the harder number.</li>
+</ul>
+<p><strong>Weak answer:</strong> "About 80% accuracy overall" with no averaging or class breakdown. <strong>Your facts:</strong> # classes ___ ; largest ___% ; smallest ___% ; averaging ___ ; macro vs micro gap ___.</p></div></details></div>
+
+<div class="q"><strong>Q2. Why XGBoost on embeddings instead of logistic regression, fine-tuned BERT, or zero-shot LLM classification?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>Say what you <em>measured</em>. The best answer is "I compared X and Y on the same split: LR got ___, XGBoost got ___". If you didn't, say so honestly and describe how you'd test it. A linear model on good sentence embeddings is a strong baseline and is often within a point or two of a GBM. Your interviewer knows this.</li>
+<li>Reasons XGBoost could be justified: you also had other tabular features (sender, metadata, length, attachment flags) that a GBM combines naturally with the embedding; non-linear interactions; fast CPU inference; native handling of missing values; easy probability outputs and feature importance.</li>
+<li>Alternatives and honest trade-offs. <strong>Fine-tuned BERT:</strong> often higher accuracy with enough labelled data, but needs GPU training, a retraining pipeline and more MLOps. <strong>Zero-shot / few-shot LLM:</strong> no training data needed and flexible for new categories, but per-email cost and latency, non-determinism, and no calibrated confidence; it is hard to guarantee consistency across thousands of emails. <strong>Logistic regression:</strong> simplest, most interpretable, strong baseline.</li>
+<li>Name when you'd switch: e.g. if the label set changes often (LLM), if accuracy must go up and you have thousands of examples per class (fine-tune), if a bank's model risk team wants maximum simplicity (LR).</li>
+</ul>
+<p><strong>Weak answer:</strong> "XGBoost is the best algorithm." <strong>Your facts:</strong> comparison run? Y/N; results ___ ; extra features used ___ ; reason ___.</p>
+<p><strong>Tip:</strong> After Day 21's linear-model material and today's work, you can quickly run this check yourself on your own data in 20 minutes if you still have access: fit <code>LogisticRegression</code> on the same embeddings and compare macro-F1. It would make this answer much stronger.</p></div></details></div>
+
+<div class="q"><strong>Q3. How did you choose the cosine-similarity threshold for merging labels, and how did you validate the merges?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>The method: embedding of label names (and/or example emails per label), pairwise cosine similarity, a threshold such as 0.85–0.9. <em>How</em> the number was picked: inspect pairs just above and below the cut-off; plot the sorted similarities and look for a gap; choose the threshold that matches human judgement on a sample.</li>
+<li>Validation: SME or manual review of the proposed merges, and a downstream test: did the merged label set improve per-class precision/recall, and did the confusion matrix show fewer confusions between the merged classes?</li>
+<li>Known risks (Day 1): high cosine does not mean same meaning ("refund approved" vs "refund rejected"); merging is not transitive, so A≈B and B≈C does not give A≈C; embeddings of short label strings are noisy. Mitigations: merge into a canonical label, check the actions the labels trigger, use an LLM or human check to approve.</li>
+<li>What you'd do differently: cluster the <em>emails</em> (not only the names) and compare the clusters with the labels; validate with a confusion matrix.</li>
+</ul>
+<p><strong>Weak answer:</strong> "We tried 0.9 and it seemed fine." <strong>Your facts:</strong> threshold ___ ; chosen by ___ ; # labels before/after ___ ; validated by ___ ; any bad merge you found ___.</p></div></details></div>
+
+<div class="q"><strong>Q4. Which embedding model? What dimensionality? Did you reduce dimensions?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>The model name, the dimension (e.g. 384, 768, 1536), and why it was chosen: multilingual support (you translated, so was it needed?), cost, latency, API vs local, max input length (emails longer than the token limit get truncated, so how did you handle that: first N tokens, chunk-and-average?).</li>
+<li>Whether you compared embedding models. If not, say what you'd compare (a small open-source model vs an API model) and on what metric (the downstream macro-F1, not an abstract benchmark).</li>
+<li>Dimension reduction: either "no, XGBoost handles 768 dense features fine, though training is slower and column subsampling helps" or "PCA to ___ dims retained ___% variance, and accuracy changed by ___". Be aware that trees on dense embeddings split on individual coordinates that have no individual meaning, which is a reason linear models often do as well.</li>
+<li>Normalization: were the embeddings L2-normalized (Day 1)?</li>
+</ul>
+<p><strong>Your facts:</strong> model ___ ; dims ___ ; truncation ___ ; reduction Y/N ___ ; comparison ___.</p></div></details></div>
+
+<div class="q"><strong>Q5. How did you handle class imbalance and rare classes?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<p>This is today's Day 27 material applied to your project. A strong answer has: (1) the metric choice (macro-F1 or per-class recall, not accuracy); (2) what you actually did, in the order of preference: class or sample weights, threshold or confidence rules, merging/collecting data for rare classes, and only then resampling; (3) honesty about what you didn't do; (4) a before/after number on rare-class recall; (5) awareness of the multi-class twist: weights per class (<code>sample_weight</code> via <code>compute_sample_weight("balanced", y)</code>), extremely rare classes with 5 examples that no method can fix, and routing those to humans; (6) if you used SMOTE, that it was inside CV and what interpolation in embedding space means.</p>
+<p><strong>Your facts:</strong> distribution ___ ; method used ___ ; rare-class recall before/after ___ ; classes you gave up on ___.</p></div></details></div>
+
+<div class="q"><strong>Q6. What happens to low-confidence predictions? (threshold, abstain, human routing)</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>The mechanism: the maximum class probability (or margin between the top two) below a threshold sends the email to a human queue instead of auto-labelling. Say what the threshold was and how you set it: coverage vs precision trade-off curve ("auto-handle 70% of emails at 92% precision").</li>
+<li>Calibration: XGBoost's <code>multi:softprob</code> outputs are not guaranteed to be calibrated, and class weights/resampling distort them (Day 27). A threshold on uncalibrated confidence can behave differently per class. Mention a reliability curve, per-class thresholds, or temperature/isotonic calibration.</li>
+<li>The human loop: who reviews, how corrections feed back into the training data (active learning), and how you'd measure the human workload.</li>
+<li>A number: "X% of emails were auto-routed; those had precision Y%". If the 80%/80% includes or excludes abstained emails, say which, because it changes the meaning of recall.</li>
+</ul>
+<p><strong>Your facts:</strong> threshold ___ ; % auto-handled ___ ; precision of auto-handled ___ ; human queue process ___.</p></div></details></div>
+
+<div class="q"><strong>Q7. LLM cleaning and translation add cost and latency. How did you justify it? Did you measure the accuracy gain?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>An <strong>ablation</strong>: same pipeline with raw text versus cleaned/translated text, same split and metric. "Cleaning raised macro-F1 from ___ to ___." If you never ran it, say so and describe how you'd do it. This is the single most likely follow-up.</li>
+<li>What the cleaning does (strip signatures, quoted replies and disclaimers; normalize; translate to one language so a single embedding model covers it) and why that helps embeddings: removing repeated boilerplate that dominates the vector.</li>
+<li>Cost and latency in numbers: tokens per email, price per 1,000 emails, seconds per email; whether the step runs in batch or real time; caching of repeated content (many emails share signatures); using a smaller or cheaper model for cleaning.</li>
+<li>Risks: LLM rewrites can drop or alter content (hallucination during "cleaning"), so how did you check fidelity? Is there a cheaper, rule-based alternative for part of it (regex for signatures), and a multilingual embedding model that removes the need to translate?</li>
+</ul>
+<p><strong>Your facts:</strong> ablation result ___ ; cost per email ___ ; latency ___ ; fidelity check ___ ; cheaper alternative tried ___.</p></div></details></div>
+
+<div class="q"><strong>Q8. How would you monitor drift once it's deployed?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li><strong>Input drift:</strong> compare the distribution of embeddings (distance of the weekly centroid from the training centroid; a classifier two-sample test), email length, language mix, and sender mix, against the training window.</li>
+<li><strong>Prediction drift:</strong> the distribution of predicted classes (PSI or chi-square against training or last month), the distribution of confidence scores, and the abstain rate. A rising abstain rate is an early warning.</li>
+<li><strong>Performance:</strong> labels arrive from the human-review queue and from downstream corrections; sample a slice for rolling precision/recall per class, with confidence intervals (Day 12/13 material).</li>
+<li><strong>New categories:</strong> a cluster of low-confidence emails that look alike signals a new topic. Review clusters monthly.</li>
+<li><strong>Action:</strong> alert thresholds, a retraining trigger and schedule, a rollback path, and versioning of the embedding model and the LLM prompt (changing either one silently changes the features).</li>
+</ul>
+<p><strong>Your facts:</strong> what's monitored today ___ ; what you'd add ___ ; retraining cadence ___.</p></div></details></div>
+
+<div class="card"><strong>Do now (30 minutes).</strong>
+<ol>
+<li>Copy the 7-part template into a document called <code>defense/artemis.md</code> (one page).</li>
+<li>Fill in every blank you can from memory. Mark the rest "TO CHECK" and collect them in a list at the bottom.</li>
+<li>Write a one-line answer to each of Q1–Q8 in your own words (use the "Your facts" lines).</li>
+<li>Say the 3-minute version out loud once, with a timer.</li>
+<li>Pick the two weakest answers (probably Q2 and Q7, the "did you measure it?" questions). Decide what quick experiment you could run on your own data to turn each into a measured answer.</li>
+</ol></div>
+
+<div class="warn"><strong>Interview trap, the unmeasured claim.</strong> Interviewers at banks are trained to find the soft spot in a headline number. The pattern is: "You said 80%: on what? Compared to what? Measured how?" Every claim on your sheet should have a baseline next to it, and every design choice should say whether you measured the alternative. "I didn't compare, but here's how I'd test it" is acceptable. A made-up comparison is not.</div>
+
+<h2 id="quiz">Weekly review quiz (Days 22–27)</h2>
+<p>Answer on paper first. Then open each answer.</p>
+
+<div class="q"><span class="tag">Numerical</span> <strong>1 (Day 22).</strong> A tree node holds 30 positives and 10 negatives. Compute its Gini impurity and its entropy (base 2).
+<details><summary>Answer</summary><div class="answer">p = 0.75 and 0.25. Gini = 1 − (0.75² + 0.25²) = 1 − 0.625 = <strong>0.375</strong>. Entropy = −0.75 log₂ 0.75 − 0.25 log₂ 0.25 = 0.311 + 0.5 = <strong>0.811</strong> bits. A pure node would score 0 for both; a 50/50 node would score 0.5 (Gini) and 1.0 (entropy).</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>2 (Day 22).</strong> Why does a fully grown decision tree overfit, and which three parameters would you use to control it?
+<details><summary>Answer</summary><div class="answer">It keeps splitting until leaves are pure, so it memorizes noise (low bias, very high variance). Control it with <code>max_depth</code>, <code>min_samples_leaf</code> (or <code>min_samples_split</code>), and cost-complexity pruning (<code>ccp_alpha</code>) or <code>max_leaf_nodes</code>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>3 (Day 23).</strong> For large n, what fraction of the unique training rows appears in a bootstrap sample? What does this give you for free in a random forest?
+<details><summary>Answer</summary><div class="answer">Each row is missed with probability (1 − 1/n)ⁿ → e⁻¹ ≈ 0.368, so about <strong>63.2%</strong> of unique rows are in each bootstrap sample (for n = 100 it is 63.4%). The ≈ 36.8% left out for each tree are its <strong>out-of-bag</strong> rows, which provide a validation estimate (OOB error) without a separate holdout.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>4 (Day 23).</strong> Does increasing <code>n_estimators</code> in a random forest cause overfitting? What does <code>max_features</code> control?
+<details><summary>Answer</summary><div class="answer">No. More trees reduce variance and the test error plateaus; the cost is time and memory. <code>max_features</code> is the number of features considered at each split: smaller values decorrelate the trees (more variance reduction when averaged) at the price of weaker individual trees.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>5 (Day 24).</strong> y = 10, initial prediction F₀ = 7, learning rate 0.1, and the tree predicts the residual exactly. What is the prediction after round 1? After round 2?
+<details><summary>Answer</summary><div class="answer">Residual₁ = 10 − 7 = 3, so F₁ = 7 + 0.1 × 3 = <strong>7.3</strong>. Residual₂ = 10 − 7.3 = 2.7, so F₂ = 7.3 + 0.1 × 2.7 = <strong>7.57</strong>. Each round closes 10% of the remaining gap, so a low learning rate needs many trees.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>6 (Day 25).</strong> A leaf has gradients −2, −4, −3 (squared loss, h = 1 each) and λ = 1. What is the optimal leaf weight?
+<details><summary>Answer</summary><div class="answer">G = −9, H = 3. w* = −G / (H + λ) = 9 / 4 = <strong>2.25</strong>. (Without regularization it would be 9/3 = 3, so λ shrinks the leaf toward zero.)</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>7 (Day 25).</strong> A split gives the left child G_L = −6, H_L = 2 and the right child G_R = 4, H_R = 3 (parent G = −2, H = 5). With λ = 1 and γ = 0.5, compute the XGBoost split gain. Is the split kept?
+<details><summary>Answer</summary><div class="answer">Gain = ½ [ G_L²/(H_L + λ) + G_R²/(H_R + λ) − (G_L + G_R)²/(H_L + H_R + λ) ] − γ = ½ [ 36/3 + 16/4 − 4/6 ] − 0.5 = ½ [12 + 4 − 0.667] − 0.5 = 7.667 − 0.5 = <strong>7.167</strong>. It's positive, so the split is kept (a negative gain would be pruned).</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>8 (Day 26).</strong> Why can LightGBM's leaf-wise growth overfit small data, and which parameter limits it? What goes wrong with naive target encoding?
+<details><summary>Answer</summary><div class="answer">Leaf-wise growth always splits the leaf with the biggest loss reduction, producing deep, unbalanced trees that can isolate a few noisy points. Limit it with <code>num_leaves</code> (the main control), <code>max_depth</code> and <code>min_child_samples</code>. Naive target encoding replaces a category by the mean target computed using the row's own label, so the feature contains the answer for that row (leakage), and rare categories get extreme values. Fixes: out-of-fold encoding, smoothing, or CatBoost's ordered target statistics.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>9 (Day 27).</strong> 998 negatives and 2 positives: the accuracy of always predicting 0, and <code>scale_pos_weight</code>?
+<details><summary>Answer</summary><div class="answer">Accuracy = 998/1000 = <strong>0.998</strong>; <code>scale_pos_weight</code> = 998/2 = <strong>499</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>10 (Day 27).</strong> You trained after keeping 10% of the negatives (β = 0.1), and the model outputs 0.5. What is the true probability? What if the output is 0.8?
+<details><summary>Answer</summary><div class="answer">p = βpₛ / (βpₛ − pₛ + 1). For 0.5: 0.05 / 0.55 = <strong>0.0909</strong>. For 0.8: 0.08 / 0.28 = <strong>0.2857</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> <strong>11 (Day 25/27).</strong> Train XGBoost with <code>early_stopping_rounds = 50</code> on a validation set, report the best iteration, and put SMOTE in front of it for cross-validation.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from xgboost import XGBClassifier
+m = XGBClassifier(n_estimators=2000, learning_rate=0.05, eval_metric="aucpr",
+                  early_stopping_rounds=50, tree_method="hist")
+m.fit(X_tr, y_tr, eval_set=[(X_va, y_va)], verbose=False)
+print(m.best_iteration)
+
+# SMOTE only inside the CV folds (use a fixed n_estimators; no eval_set inside CV):
+from imblearn.pipeline import Pipeline
+from imblearn.over_sampling import SMOTE
+from sklearn.model_selection import cross_val_score
+best = m.best_iteration + 1
+pipe = Pipeline([("s", SMOTE(random_state=0)), ("m", XGBClassifier(n_estimators=best))])
+cross_val_score(pipe, X_tr, y_tr, cv=5, scoring="average_precision")</code></pre>
+In XGBoost ≥ 2 the early-stopping setting goes in the constructor. Don't use early stopping inside CV without an eval set; reuse the best iteration count instead.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> <strong>12 (Days 24, 26, 27).</strong> You have a fraud model with train PR-AUC 0.95 but time-ordered validation PR-AUC 0.55. Name four things you would check or change.
+<details><summary>Answer</summary><div class="answer">(1) Leakage: features not available at scoring time, SMOTE or target encoding done before the split, or a random split inflating the training-side score. (2) Overfitting: lower <code>max_depth</code> / <code>num_leaves</code>, raise <code>min_child_weight</code> / <code>min_child_samples</code>, more regularization (λ, γ), subsampling, and early stopping on the validation set. (3) Drift: compare the feature distributions of train and validation; fraud patterns changed. (4) Noise: fewer than ~100 validation frauds makes PR-AUC unstable, so use bootstrap CIs. Also consider a simpler model as a baseline.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud">Kaggle: Credit Card Fraud Detection dataset page</a> <span class="src">(the description section, for how the PCA anonymization works and the class balance)</span></li>
+<li><a href="https://shap.readthedocs.io/en/latest/">SHAP documentation</a> <span class="src">(the "Tabular examples" and TreeExplainer pages)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html">scikit-learn <code>TimeSeriesSplit</code></a> <span class="src">(the diagram of expanding training windows)</span></li>
+<li><a href="https://imbalanced-learn.org/stable/common_pitfalls.html">imbalanced-learn: common pitfalls</a> <span class="src">(data leakage when resampling before cross-validation)</span></li>
+<li><a href="https://xgboost.readthedocs.io/en/stable/python/python_intro.html">XGBoost Python intro</a> <span class="src">(early stopping and the scikit-learn interface)</span></li>
+<li><a href="https://catboost.ai/docs/en/concepts/python-reference_catboostclassifier">CatBoostClassifier reference</a> <span class="src">(the eval_metric, early_stopping_rounds and use_best_model parameters)</span></li>
+</ul>
+
+<div class="pager"><a href="day-27.html">← Day 27: Class imbalance &amp; cost-sensitive learning</a><a href="day-29.html">Day 29: KNN &amp; Naive Bayes →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 28 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 54 · Language models, seq2seq &amp; attention</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-55.html">Day 55 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 8 · Sequence models &amp; NLP · Week 8</p>
+<h1>Day 54: Language models, seq2seq &amp; attention</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">NLP</span><span class="pill">Bigram LM + Helsinki-NLP attention</span><span class="pill">Links to: Artemis translation step, LLM internals</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="54"> Mark Day 54 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: language models, n-grams, perplexity, seq2seq, attention</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: use your flashcards from Days 51–53 (tokenization, TF-IDF, Word2Vec)</td></tr>
+<tr><td>50 min</td><td>Read the 7 sections below. Redo the bigram and attention numbers by hand.</td></tr>
+<tr><td>30 min</td><td>Practice tasks 1–2</td></tr>
+<tr><td>15 min</td><td>Interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>What a language model is, as P(next token | history), and how n-gram and neural LMs estimate it.</li>
+<li>Perplexity: its formula, its intuition as an "effective branching factor", and its limits.</li>
+<li>How encoder–decoder (seq2seq) models work, and what teacher forcing is.</li>
+<li>Why a single context vector is a bottleneck and how attention fixes it, with a numeric example.</li>
+<li>Where GPT, BERT and T5 sit on the encoder/decoder map.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. What a language model is</h3>
+<p>A <strong>language model (LM)</strong> assigns a probability to a sequence of tokens. Think of it as a very well-read autocomplete: given "The payment was declined because of insufficient", it puts high probability on "funds" and almost none on "elephants".</p>
+<p>The key move is the <strong>chain rule of probability</strong>. The probability of a whole sentence is the product of "next token given everything before it":</p>
+<div class="formula">P(w₁, w₂, …, wₙ) = P(w₁) · P(w₂ | w₁) · P(w₃ | w₁, w₂) · … · P(wₙ | w₁ … wₙ₋₁)</div>
+<p>This is exact, not an approximation. All the difficulty hides in the conditional terms: the "history" grows with every word, and you will never see the same long history twice in any corpus. Every kind of LM, from a 1990s bigram table to GPT, is a different way of <em>approximating</em> <code>P(next | history)</code>.</p>
+<p>Why this matters today: GPT-style LLMs are trained with exactly this objective (next-token prediction). Everything you will see in Days 57–61 (transformers, decoding, hallucination) is built on it. Language modelling is also where "self-supervised" learning comes from: the label is just the next word in the text, so you need no human annotation.</p>
+
+<h3>2. n-gram language models and smoothing</h3>
+<p>An <strong>n-gram model</strong> makes the <em>Markov assumption</em>: only the last n−1 tokens matter. A <strong>bigram</strong> model keeps one token of history:</p>
+<div class="formula">P(wₖ | w₁ … wₖ₋₁) ≈ P(wₖ | wₖ₋₁) = count(wₖ₋₁, wₖ) / count(wₖ₋₁)        (maximum likelihood)</div>
+<p>You estimate it by counting. <strong>Worked example.</strong> A four-sentence corpus, with <code>&lt;s&gt;</code> and <code>&lt;/s&gt;</code> marking sentence start and end:</p>
+<div class="formula">1. &lt;s&gt; i like cats &lt;/s&gt;
+2. &lt;s&gt; i like dogs &lt;/s&gt;
+3. &lt;s&gt; i eat cats &lt;/s&gt;
+4. &lt;s&gt; we like cats &lt;/s&gt;
+
+count(&lt;s&gt;) = 4,  count(i) = 3,  count(like) = 3,  count(cats) = 3,  count(dogs) = 1
+P(i | &lt;s&gt;) = 3/4 = 0.75       P(like | i) = 2/3        P(cats | like) = 2/3
+P(dogs | like) = 1/3          P(&lt;/s&gt; | dogs) = 1/1 = 1</div>
+<p>Probability of sentence 2: 0.75 × 2/3 × 1/3 × 1 = <strong>0.1667</strong>.</p>
+<p><strong>The zero-probability problem.</strong> Now score "we eat dogs". The bigram "we eat" never appears, so its probability is 0/1 = 0, and the whole sentence gets probability 0 even though it is perfectly sensible English. Unseen n-grams are the rule, not the exception, because the number of possible bigrams explodes (50,000² = 2.5 billion for a 50k vocabulary).</p>
+<p><strong>Smoothing</strong> moves a little probability mass from seen n-grams to unseen ones:</p>
+<ul>
+<li><strong>Add-one (Laplace):</strong> <code>P(b | a) = (count(a,b) + 1) / (count(a) + V)</code>, where V is the vocabulary size. In our corpus V = 8 types (<code>&lt;s&gt;, &lt;/s&gt;, i, we, like, eat, cats, dogs</code>). Then P(eat | we) = (0+1)/(1+8) = 0.111. Simple but over-generous: with a big vocabulary it steals too much mass from real events.</li>
+<li><strong>Backoff / interpolation:</strong> if the trigram is unseen, fall back to the bigram, then the unigram. Mix them with weights: <code>P = λ₃·P(trigram) + λ₂·P(bigram) + λ₁·P(unigram)</code>.</li>
+<li><strong>Kneser–Ney:</strong> the best classical method. It asks not "how often does this word appear?" but "in how many different contexts does it appear?". "Francisco" is frequent but almost only follows "San", so it should get low unigram probability when we back off. You only need the idea for interviews.</li>
+</ul>
+<p>With add-one smoothing, "we eat dogs" gets: P(we|&lt;s&gt;) = 2/12 = 0.167, P(eat|we) = 1/9, P(dogs|eat) = 1/9, P(&lt;/s&gt;|dogs) = 2/9, so a small but non-zero probability.</p>
+<p><strong>Limits of n-grams:</strong> they cannot see beyond n−1 tokens ("The <em>keys</em> to the cabinet near the window <em>are</em>" needs 7 tokens of history to get the agreement right), tables grow exponentially with n, and they treat "cat" and "kitten" as unrelated symbols. Neural LMs fix all three.</p>
+
+<h3>3. Perplexity: how surprised is the model?</h3>
+<p>You evaluate an LM on <em>held-out</em> text by asking how much probability it assigned to the real words. <strong>Perplexity</strong> is the inverse probability of the test set, normalized per token:</p>
+<div class="formula">PP(W) = P(w₁ … wₙ)^(−1/n) = exp( −(1/n) Σ log P(wᵢ | history) )
+      = exp( cross-entropy in nats )   =   2^( cross-entropy in bits )</div>
+<p><strong>Intuition: effective branching factor.</strong> If a model is torn between k equally likely next tokens at every step, its perplexity is k. A perplexity of 20 means "the model is as uncertain as if it were choosing uniformly among 20 words each time". Lower is better.</p>
+<p><strong>Worked example 1 (bigram test).</strong> Test sentence 2 above has 4 predicted tokens (i, like, dogs, &lt;/s&gt;) with probabilities 0.75, 2/3, 1/3, 1. Product = 0.1667. PP = 0.1667^(−1/4) = 6^(0.25) ≈ <strong>1.57</strong>. (This is on a training sentence, so it is low. On unseen text it would be far higher.)</p>
+<p><strong>Worked example 2 (sanity anchors).</strong></p>
+<ul>
+<li>A model that gives every token probability 0.25: PP = (0.25)^(−1) = <strong>4</strong>. It is "choosing among 4 options".</li>
+<li>A model that is uniform over a 50,000-token vocabulary: PP = <strong>50,000</strong>. That is the <em>worst sensible baseline</em>: a model that knows nothing. Real LMs get single or double digits on in-domain text.</li>
+<li>Average negative log-likelihood of 2.0 nats per token: PP = e² ≈ 7.39.</li>
+</ul>
+<div class="warn"><strong>Pitfalls.</strong>
+<ul>
+<li><strong>Perplexities are only comparable with the same tokenizer and test set.</strong> A model with a bigger vocabulary or a character-level model has a different "per token" meaning. To compare across tokenizers, use bits-per-character or bits-per-byte.</li>
+<li><strong>Low perplexity ≠ useful.</strong> It measures fluency/fit to a distribution, not truthfulness, helpfulness or safety. A model can have excellent perplexity and still hallucinate. Never use it to compare an instruction-tuned chatbot to another.</li>
+<li><strong>Never compute it on training data</strong> and report it as quality. That only shows memorization.</li>
+</ul></div>
+
+<h3>4. Neural language models</h3>
+<p>Instead of counting, a neural LM <em>learns a function</em> from history to a probability distribution over the vocabulary:</p>
+<div class="table-wrap"><table>
+<tr><th>Generation</th><th>How it sees history</th><th>Strengths / weaknesses</th></tr>
+<tr><td>Feed-forward (Bengio 2003)</td><td>Concatenates embeddings of the last n words</td><td>Generalizes across similar words via embeddings, but fixed window</td></tr>
+<tr><td>RNN / LSTM / GRU</td><td>Hidden state <code>hₜ = f(hₜ₋₁, xₜ)</code> summarizes all of the past</td><td>Unbounded history in theory; hard to train over long spans (vanishing gradients, Day 50); sequential, so slow</td></tr>
+<tr><td>Transformer (Days 57–58)</td><td>Attention over all previous tokens directly</td><td>Parallel training, long-range links; cost grows with n²</td></tr>
+</table></div>
+<p>All of them output the same thing: a vector of logits, one per vocabulary item, which a softmax turns into <code>P(next token)</code>. They are trained by minimizing cross-entropy (the average −log P of the true next token), which is exactly log-perplexity. That is why "training loss 2.0" and "perplexity 7.4" are the same statement.</p>
+<p>Because the embedding of "cat" and "kitten" are close, a neural LM that saw "the cat sat on the mat" also raises the probability of "the kitten sat on the mat". That generalization is what n-gram counts cannot do.</p>
+
+<h3>5. Seq2seq: encoder–decoder for translation</h3>
+<p>Many tasks map one sequence to a different-length sequence: translation, summarization, question → answer. The <strong>encoder–decoder (seq2seq)</strong> architecture (Sutskever et al., 2014) handles this in two parts:</p>
+<ol>
+<li><strong>Encoder</strong> reads the source sentence token by token (an RNN) and compresses it into a vector <code>c</code> (the final hidden state).</li>
+<li><strong>Decoder</strong> is a language model conditioned on <code>c</code>: it generates the target one token at a time, <code>P(yₜ | y₁…yₜ₋₁, c)</code>, feeding each generated token back in, until it produces <code>&lt;/s&gt;</code>.</li>
+</ol>
+<p><strong>Analogy:</strong> a human interpreter listens to a full sentence, forms a mental summary, and then speaks the translation from memory alone.</p>
+<p><strong>Teacher forcing.</strong> During <em>training</em>, the decoder at step t is fed the <em>true</em> previous target token <code>yₜ₋₁</code>, not its own (possibly wrong) previous prediction. Benefits: fast, stable, parallelizable learning, because an early mistake does not derail all later steps. The cost is <strong>exposure bias</strong>: at inference there is no ground truth, so the model consumes its own outputs, a situation it never practised. Errors can compound. Mitigations include scheduled sampling and (for LLMs) sequence-level fine-tuning/RLHF. Transformers use teacher forcing too, with a causal mask so position t cannot peek at positions after it.</p>
+
+<h3>6. The bottleneck problem</h3>
+<p>The encoder squeezes the <em>entire</em> source sentence into one fixed-size vector (say 512 numbers), whatever its length. A 5-word sentence and a 60-word sentence get the same capacity. Empirically, translation quality fell sharply as sentences got longer. Two reasons:</p>
+<ul>
+<li><strong>Information bottleneck:</strong> 512 numbers cannot hold every name, number and clause of a long paragraph.</li>
+<li><strong>Long-distance gradient path:</strong> the final hidden state is dominated by the last few words (recency), and gradients from the decoder must travel back through the whole encoder RNN.</li>
+</ul>
+<p>Also, the decoder needs <em>different</em> pieces of the source at different times (when emitting the 3rd target word it needs the 3rd or 4th source word), but it only ever receives the same summary.</p>
+
+<h3>7. Attention: let the decoder look back</h3>
+<p><strong>Bahdanau attention (2014)</strong> removes the bottleneck. Keep <em>all</em> the encoder hidden states <code>h₁ … h_S</code>, not just the last. At each decoder step t, the decoder state <code>sₜ</code> asks "which source positions are relevant right now?" and builds a custom context vector:</p>
+<div class="formula">scoreₜᵢ = a(sₜ, hᵢ)                       (a small learned scoring function)
+αₜᵢ = exp(scoreₜᵢ) / Σⱼ exp(scoreₜⱼ)       (softmax: weights ≥ 0, sum to 1)
+cₜ  = Σᵢ αₜᵢ · hᵢ                          (weighted average of encoder states)</div>
+<p>Then the decoder predicts yₜ from <code>[sₜ ; cₜ]</code>. Bahdanau used an additive scorer, <code>vᵀ tanh(W₁sₜ + W₂hᵢ)</code>. Luong (2015) used a simple dot product <code>sₜ · hᵢ</code>, the same idea behind transformer attention (Day 57).</p>
+<p><strong>Worked example.</strong> Three encoder states in 2-D: h₁ = [1, 0], h₂ = [0, 1], h₃ = [1, 1]. The decoder state is s = [1, 0]. Dot-product scores:</p>
+<div class="formula">scores = [s·h₁, s·h₂, s·h₃] = [1, 0, 1]
+exp     = [2.718, 1.000, 2.718]      sum = 6.437
+α       = [0.422, 0.155, 0.422]      (sums to 1)
+c       = 0.422·[1,0] + 0.155·[0,1] + 0.422·[1,1] = [0.845, 0.578]</div>
+<p>The decoder "attended" mostly to positions 1 and 3 (which align with its query) and little to position 2. At the next step, s changes, so the weights change. This is a <em>soft, differentiable lookup</em>: no hard choice is made, so gradients flow through the weights, and the network learns where to look purely from translation loss.</p>
+<p><strong>Alignment visualization.</strong> Plot α as a matrix (target tokens on rows, source tokens on columns). For English→French you see a mostly diagonal pattern, with off-diagonal blocks where word order differs ("European Economic Area" ↔ "zone économique européenne" shows a reversed pattern). This was a striking result: alignment emerged without anyone labelling it, and it makes the model more <em>interpretable</em>. Caveat: attention weights are suggestive, not a guaranteed explanation of why the model made a decision.</p>
+<p><strong>Why it solved the bottleneck:</strong> the decoder now has direct access to every source position, so no single vector must carry everything, and there is a short gradient path from each output to each input. Quality stopped degrading on long sentences.</p>
+
+<h3>8. The bridge to transformers, and who is what</h3>
+<p>Attention helped RNN seq2seq, but the RNNs were still sequential and slow. In 2017, "Attention Is All You Need" asked: what if we keep <em>only</em> attention and drop the recurrence? Result: the transformer. Two new ideas versus today's reading: <strong>self-attention</strong> (tokens in the same sequence attend to each other, Day 57) and <strong>multi-head</strong> attention (Day 58).</p>
+<div class="table-wrap"><table>
+<tr><th>Family</th><th>Structure</th><th>Pretraining objective</th><th>Typical use</th></tr>
+<tr><td>BERT, RoBERTa, DistilBERT</td><td>Encoder only (bidirectional)</td><td>Masked-token prediction</td><td>Classification, NER, embeddings</td></tr>
+<tr><td>GPT, Llama, Qwen, Claude-style chat models</td><td>Decoder only (causal)</td><td>Next-token prediction</td><td>Generation, chat, in-context learning</td></tr>
+<tr><td>T5, BART, MarianMT (Helsinki-NLP)</td><td>Encoder–decoder (cross-attention)</td><td>Span corruption / denoising / translation</td><td>Translation, summarization, text-to-text</td></tr>
+</table></div>
+<p>So the answer to "is GPT an encoder–decoder?" is <strong>no, it is decoder-only</strong>: there is no separate encoder and no cross-attention, and the prompt is simply the prefix of the sequence. T5 <strong>is</strong> encoder–decoder: the decoder's cross-attention is the descendant of Bahdanau's attention over encoder states.</p>
+
+<div class="warn"><strong>Interview trap / project connection (Artemis).</strong> Artemis used an LLM to clean and translate emails before embedding them. Expect: "Why an LLM for translation instead of a seq2seq MT model like MarianMT?" (a strong answer covers cost, latency, quality on noisy text with signatures and quoted threads, language coverage, and that you measured downstream classification gain). Also: "Does translating before classifying lose information?" (names, codes, and tone can be altered; multilingual embeddings are the alternative). Be ready to say what the cheaper baseline would have been.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Use a new notebook <code>week08/day54_lm_attention.ipynb</code>. Install: <code>pip install transformers sentencepiece sacremoses torch matplotlib datasets</code>.</p>
+
+<div class="card"><h4>Task 1: A bigram LM with smoothing, generation and perplexity (20 min)</h4>
+<p>Load the banking77 training text, build a bigram model, generate sentences, and compute perplexity on held-out messages with and without add-one smoothing.</p>
+<pre><code>from datasets import load_dataset
+from collections import Counter
+import math, random, re
+
+ds = load_dataset("PolyAI/banking77")
+tok = lambda s: ["&lt;s&gt;"] + re.findall(r"[a-z']+", s.lower()) + ["&lt;/s&gt;"]
+train = [tok(t) for t in ds["train"]["text"]]
+test  = [tok(t) for t in ds["test"]["text"][:500]]
+
+uni, bi = Counter(), Counter()
+for t in train:
+    uni.update(t[:-1]); bi.update(zip(t, t[1:]))
+vocab = {w for t in train for w in t}
+
+def prob(a, b, k=0.0):
+    return (bi[(a, b)] + k) / (uni[a] + k * len(vocab)) if uni[a] + k * len(vocab) &gt; 0 else 0.0
+
+def perplexity(sents, k):
+    ...   # TODO: sum of log-probs over all predicted tokens / number of tokens, then exp
+          # tokens that are not in vocab: map to "&lt;unk&gt;" first? (think about what happens)
+
+def generate(max_len=20):
+    ...   # TODO: start at "&lt;s&gt;", sample next token from bi counts until "&lt;/s&gt;"</code></pre>
+<p>Observe: with <code>k=0</code>, perplexity on test is infinite (some bigram is unseen). With <code>k=1</code> (add-one) it is finite but large. Try k=0.1. Generated text should look locally plausible ("i want to ...") but drift off-topic after 3–5 words.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def perplexity(sents, k):
+    logp, n = 0.0, 0
+    for t in sents:
+        t = [w if w in vocab else "&lt;unk&gt;" for w in t]
+        for a, b in zip(t, t[1:]):
+            p = prob(a, b, k)
+            if p == 0:
+                return float("inf")
+            logp += math.log(p); n += 1
+    return math.exp(-logp / n)
+
+# make "&lt;unk&gt;" a real vocab item so add-k gives unseen words some mass
+vocab.add("&lt;unk&gt;")
+for k in [0, 0.01, 0.1, 1.0]:
+    print(k, perplexity(test, k))
+
+nxt = {}
+for (a, b), c in bi.items():
+    nxt.setdefault(a, []).append((b, c))
+
+def generate(max_len=20):
+    w, out = "&lt;s&gt;", []
+    for _ in range(max_len):
+        words, counts = zip(*nxt[w])
+        w = random.choices(words, weights=counts)[0]
+        if w == "&lt;/s&gt;": break
+        out.append(w)
+    return " ".join(out)
+
+for _ in range(5): print(generate())</code></pre>
+<p>Note that Laplace smoothing with k=1 over a ~6k-word vocabulary heavily over-smooths, so the best k is usually small (0.01–0.1). Because the test set contains words unseen in training, mapping them to <code>&lt;unk&gt;</code> is needed; otherwise <code>uni[a]</code> is 0 and the probability breaks. The exact perplexity depends on tokenization, so judge by the trend across k, not the absolute number.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Visualize cross-attention in a translation model (30 min)</h4>
+<p>Load <code>Helsinki-NLP/opus-mt-en-de</code> (about 300 MB), translate a sentence, then run the model once more with teacher forcing on its own output to extract the cross-attention weights. Plot a heat map.</p>
+<pre><code>import torch, matplotlib.pyplot as plt
+from transformers import AutoTokenizer, AutoModelForSeq2SeqLM
+
+name = "Helsinki-NLP/opus-mt-en-de"
+tok = AutoTokenizer.from_pretrained(name)
+model = AutoModelForSeq2SeqLM.from_pretrained(name).eval()
+
+text = "The bank approved my loan application yesterday."
+enc = tok(text, return_tensors="pt")
+with torch.no_grad():
+    gen = model.generate(**enc, max_new_tokens=30)
+print(tok.decode(gen[0], skip_special_tokens=True))
+
+# TODO 1: forward pass with decoder_input_ids=gen and output_attentions=True
+# TODO 2: take the LAST decoder layer's cross_attentions, average over heads -&gt; shape (tgt_len, src_len)
+# TODO 3: plot with tick labels from tok.convert_ids_to_tokens(...)</code></pre>
+<p>Observe: roughly diagonal alignment; "Bank" ↔ "Bank", "approved" ↔ "genehmigt" (German verb placement differs, so look for off-diagonal weight). Which layer looks cleanest, the first or the last? Try a longer sentence with a reordered clause.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>with torch.no_grad():
+    out = model(**enc, decoder_input_ids=gen, output_attentions=True)
+
+# out.cross_attentions: tuple (one per decoder layer) of (batch, heads, tgt_len, src_len)
+A = out.cross_attentions[-1][0].mean(0)          # (tgt_len, src_len)
+src = tok.convert_ids_to_tokens(enc.input_ids[0])
+tgt = tok.convert_ids_to_tokens(gen[0])
+
+plt.figure(figsize=(6, 5))
+plt.imshow(A.numpy(), cmap="viridis")
+plt.xticks(range(len(src)), src, rotation=90)
+plt.yticks(range(len(tgt)), tgt)
+plt.xlabel("source (encoder)"); plt.ylabel("target (decoder)")
+plt.colorbar(); plt.tight_layout(); plt.show()
+print(A.sum(-1))   # every row sums to ~1 (softmax over source positions)</code></pre>
+<p>The generated sequence <code>gen</code> starts with the decoder start token (pad id for Marian), and it is shifted correctly because that is what <code>generate</code> returns. Rows sum to 1 because each target token distributes its attention over the source tokens. Many rows put heavy weight on the final <code>&lt;/s&gt;</code> source token: models often use it as a "no-op" sink, so averaging over heads can look blurry. Looking at single heads is usually crisper.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: "Perplexity formula and intuition (effective branching factor)", "Why does teacher forcing cause exposure bias?", "Bahdanau attention: scores, softmax, weighted sum of encoder states, and what bottleneck it fixes".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. What is a language model?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A language model is a probability distribution over sequences of tokens. By the chain rule it factorizes into next-token conditionals, <code>P(w₁…wₙ) = ∏ P(wₜ | w&lt;ₜ)</code>, so the model's job is to predict the next token from the history. n-gram models estimate it by counting with a Markov assumption and smoothing; neural models (RNNs, transformers) learn it with a softmax over the vocabulary trained on cross-entropy. The same model can score text or generate it by sampling token by token. Modern LLMs are huge neural LMs pretrained on next-token prediction and then instruction-tuned, which is why next-token statistics also explain behaviours like hallucination.</p></div></details></div>
+
+<div class="q"><strong>2. Define perplexity intuitively.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Perplexity is the exponentiated average negative log-likelihood per token on held-out text, equivalently exp(cross-entropy). Intuitively it is the effective number of equally likely choices the model is hesitating between at each step: perplexity 4 means it behaves as if choosing uniformly among 4 tokens. A uniform model over a 50k vocabulary has perplexity 50,000, so lower is better. Caveats: it is only comparable across models with the same tokenizer and test set, and it measures fit to text rather than factuality or usefulness, so I would not use it to compare chat models. I use it to compare base LMs, monitor pretraining, and sanity-check domain adaptation.</p></div></details></div>
+
+<div class="q"><strong>3. What problem did attention solve in seq2seq?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>In an RNN encoder–decoder the whole source is compressed into one fixed-size vector, so long inputs overwhelm it and quality drops with sentence length; the decoder also gets the same summary at every step even though different output words need different source words. Attention keeps all encoder states and, at every decoder step, computes softmax weights from a score between the decoder state and each encoder state, then feeds in the weighted sum as a per-step context vector. That gives direct access to every source position, shortens gradient paths, produces interpretable alignments, and is the idea transformers generalize to self-attention.</p></div></details></div>
+
+<div class="q"><strong>4. What is exposure bias, and how does it relate to teacher forcing?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>With teacher forcing the decoder is trained on ground-truth previous tokens, but at inference it must consume its own predictions. The training and test input distributions differ, so one early mistake can push the model into states it has not seen and errors compound. In practice, large pretrained models handle this well because they have seen so much data, and remedies include scheduled sampling, minimum-risk training, and RL-based fine-tuning on whole sequences. It does not mean teacher forcing is bad: it is why training is parallel and stable.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) Artemis used an LLM to clean and translate emails. Why not a dedicated translation model, and how did you decide?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>The messy input (signatures, quoted replies, mixed languages) where a general LLM was more robust than an MT model trained on clean parallel text.</li>
+<li>A measured comparison: downstream classifier precision/recall with and without cleaning/translation, and with a cheaper alternative (e.g., multilingual embeddings directly).</li>
+<li>Cost and latency per email, batching, caching, and failure handling.</li>
+<li>Risks: hallucinated or altered content, dropped identifiers or amounts, and how you checked a sample by hand.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> A model assigns probability 0.25 to every test token. What is its perplexity? What about a model that is uniform over a 50,000-token vocabulary?
+<details><summary>Answer</summary><div class="answer">PP = P^(−1/n) with every token at 0.25: the product is 0.25ⁿ, so PP = (0.25ⁿ)^(−1/n) = 1/0.25 = <strong>4</strong>. Uniform over 50,000 tokens: each has probability 1/50,000, so PP = <strong>50,000</strong>. Perplexity of a uniform model always equals the number of choices.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What is teacher forcing?
+<details><summary>Answer</summary><div class="answer">During training, the decoder's input at step t is the true previous target token rather than the model's own previous prediction. It makes training stable and parallel, but creates exposure bias at inference (the model sees its own, possibly wrong, outputs). Transformer decoders use it with a causal mask.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why is a single context vector a bottleneck?
+<details><summary>Answer</summary><div class="answer">It forces the encoder to compress an arbitrarily long source into a fixed number of values, so information is lost as length grows, recent tokens dominate, and the decoder cannot re-read different parts of the source at different steps. Attention keeps all encoder states and lets the decoder weight them per step.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Is GPT an encoder–decoder? What about T5?
+<details><summary>Answer</summary><div class="answer">GPT is decoder-only: causal self-attention over one sequence where the prompt is just the prefix; there is no encoder or cross-attention. T5 is encoder–decoder: a bidirectional encoder reads the input and the decoder attends to it through cross-attention (the descendant of Bahdanau attention). BERT is encoder-only.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Corpus: "&lt;s&gt; i like cats &lt;/s&gt;", "&lt;s&gt; i like dogs &lt;/s&gt;", "&lt;s&gt; i eat cats &lt;/s&gt;", "&lt;s&gt; we like cats &lt;/s&gt;". With an unsmoothed bigram model, what is P(&lt;s&gt; i like dogs &lt;/s&gt;) and its perplexity (4 predicted tokens)?
+<details><summary>Answer</summary><div class="answer">P(i|&lt;s&gt;) = 3/4; P(like|i) = 2/3; P(dogs|like) = 1/3; P(&lt;/s&gt;|dogs) = 1. Product = 0.75 × 0.6667 × 0.3333 × 1 = 0.1667. PP = 0.1667^(−1/4) = 6^0.25 ≈ <strong>1.565</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Same corpus, add-one smoothing with V = 8. What is P(eat | we)? And what does the unsmoothed model give?
+<details><summary>Answer</summary><div class="answer">count(we, eat) = 0 and count(we) = 1, so smoothed P = (0+1)/(1+8) = 1/9 ≈ <strong>0.111</strong>. Unsmoothed it is 0/1 = 0, which would make any sentence containing "we eat" impossible and its perplexity infinite.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Attention with decoder state s = [1, 0] and encoder states h₁ = [1,0], h₂ = [0,1], h₃ = [1,1] using dot-product scores. Give the weights and the context vector.
+<details><summary>Answer</summary><div class="answer">Scores [1, 0, 1]; exp = [2.718, 1, 2.718], sum 6.437; weights α = [0.422, 0.155, 0.422]; context = 0.422·[1,0] + 0.155·[0,1] + 0.422·[1,1] = <strong>[0.845, 0.578]</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A LM has an average cross-entropy of 3 bits per token on a test set. What is its perplexity? What if the loss is 2.0 nats?
+<details><summary>Answer</summary><div class="answer">3 bits: PP = 2³ = <strong>8</strong>. 2.0 nats: PP = e² ≈ <strong>7.39</strong>. Use base 2 with bits and base e with nats, matching the log you used.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> In HF, which argument makes a model return attention weights, and what is the shape of <code>cross_attentions[layer]</code> for an encoder–decoder?
+<details><summary>Answer</summary><div class="answer"><code>output_attentions=True</code>. For encoder–decoder models <code>cross_attentions</code> is a tuple with one tensor per decoder layer, each of shape (batch, num_heads, target_len, source_len). <code>attentions</code> (encoder) and <code>decoder_attentions</code> hold self-attention.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://web.stanford.edu/~jurafsky/slp3/3.pdf">Jurafsky &amp; Martin, Speech and Language Processing, Ch. 3: N-gram Language Models</a> <span class="src">(sections on smoothing and perplexity)</span></li>
+<li><a href="https://jalammar.github.io/visualizing-neural-machine-translation-mechanics-of-seq2seq-models-with-attention/">Jay Alammar: Visualizing seq2seq models with attention</a> <span class="src">(animated; read the whole post)</span></li>
+<li><a href="https://arxiv.org/abs/1409.0473">Bahdanau et al. 2014: Neural Machine Translation by Jointly Learning to Align and Translate</a> <span class="src">(Sec. 3 for the attention equations, Fig. 3 for alignments)</span></li>
+<li><a href="https://lilianweng.github.io/posts/2018-06-24-attention/">Lilian Weng: Attention? Attention!</a> <span class="src">(the table of score functions and the history up to transformers)</span></li>
+<li><a href="https://d2l.ai/chapter_attention-mechanisms-and-transformers/bahdanau-attention.html">d2l.ai: Bahdanau attention</a> <span class="src">(runnable PyTorch implementation)</span></li>
+<li><a href="https://huggingface.co/docs/transformers/perplexity">Hugging Face: Perplexity of fixed-length models</a> <span class="src">(the sliding-window method for computing LM perplexity correctly)</span></li>
+</ul>
+
+<div class="pager"><a href="day-53.html">← Day 53: Word embeddings: Word2Vec, GloVe, FastText</a><a href="day-55.html">Day 55: NLP evaluation &amp; how NLP evolved →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 54 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

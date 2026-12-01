@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 33 · Feature Engineering &amp; Selection</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-34.html">Day 34 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 5 · More algorithms, features, explainability · Week 5</p>
+<h1>Day 33: Feature engineering &amp; selection</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Tabular ML</span><span class="pill">Links to: Artemis (XGBoost on embeddings), Invoice Quality, fraud and credit features</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="33"> Mark Day 33 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: missing values, outliers, encoding, scaling, time features, aggregates, selection</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's PCA flashcards (variance explained, t-SNE caveats)</td></tr>
+<tr><td>35 min</td><td>Read the 8 sections below. Work each numeric example by hand.</td></tr>
+<tr><td>55 min</td><td>Practice tasks 1–4 in a notebook</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud, then model answers</td></tr>
+<tr><td>10 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Which encoding fits which model, and why one-hot explodes on high-cardinality columns.</li>
+<li>How target encoding leaks the label, and how K-fold plus smoothing prevents it.</li>
+<li>How to turn a raw transactions table into behaviour features (velocity, ratios, recency) at a fixed snapshot date.</li>
+<li>When missingness is itself a signal, and how to impute without leaking test information.</li>
+<li>The three families of feature selection: filter, wrapper, embedded.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+<p>On tabular data, features usually matter more than the choice between XGBoost and LightGBM. A good feature encodes domain knowledge the model cannot easily discover alone. One rule governs everything below: <strong>any statistic you compute from data (a mean, a category mapping, a scaler) must be learned on the training fold only</strong>, then applied to validation and test. Break that rule and you get leakage (Day 36 goes deeper).</p>
+
+<h3>1. Missing values</h3>
+<p><strong>Why it matters.</strong> Real data is full of blanks, and the reason a value is blank changes what you should do. Statisticians describe three mechanisms:</p>
+<div class="table-wrap"><table>
+<tr><th>Type</th><th>Meaning</th><th>Banking example</th><th>Consequence</th></tr>
+<tr><td><strong>MCAR</strong> (missing completely at random)</td><td>Blank is unrelated to anything</td><td>A branch system outage drops a random 2% of income fields</td><td>Safe to drop or impute; no bias</td></tr>
+<tr><td><strong>MAR</strong> (missing at random)</td><td>Blank depends on <em>other observed</em> columns</td><td>Younger applicants skip the "years at employer" field</td><td>Impute using the related columns (age)</td></tr>
+<tr><td><strong>MNAR</strong> (missing not at random)</td><td>Blank depends on the <em>missing value itself</em></td><td>Applicants with very low income leave income blank</td><td>Imputation alone hides the signal. Add a missing indicator</td></tr>
+</table></div>
+<p><strong>Imputation options.</strong></p>
+<ul>
+<li><strong>Simple:</strong> median for numeric (robust to outliers), most frequent or a new "Missing" level for categorical.</li>
+<li><strong>Group-wise:</strong> median income within the same job type. Cheap and often better than a global median.</li>
+<li><strong>Iterative / model-based:</strong> <code>IterativeImputer</code> regresses each column on the others in rounds; <code>KNNImputer</code> averages nearest rows. Better for MAR, slower, and harder to explain.</li>
+<li><strong>Missing indicator:</strong> a 0/1 column "was this value missing". This lets the model learn from the blank itself. <code>SimpleImputer(add_indicator=True)</code> does it.</li>
+<li><strong>Tree models</strong> such as XGBoost, LightGBM and sklearn's <code>HistGradientBoosting</code> handle NaN natively: at each split they learn which side the missing rows should go. Often you should leave NaN alone for them.</li>
+</ul>
+<p><strong>Worked example.</strong> Income (₹ thousands) for 5 customers: [40, 50, NaN, 60, 1000]. The mean of the observed values is 287.5, which is nowhere near a typical customer, because of one outlier. The median is (50+60)/2 = 55. Imputing 55 is far more sensible. If the NaN customers also default more often, the indicator column captures that. A median of 55 alone would hide it.</p>
+<div class="warn"><strong>Pitfall.</strong> Fit the imputer on training data only. <code>SimpleImputer().fit(X_all)</code> before splitting leaks test-set medians into training. Put the imputer in a <code>Pipeline</code>/<code>ColumnTransformer</code> so cross-validation refits it on each fold.</div>
+
+<h3>2. Outliers</h3>
+<p>An outlier is a value far from the bulk. First ask: is it an <em>error</em> (an amount of ₹10⁹ from a unit mix-up), a <em>legitimate extreme</em> (a genuinely wealthy customer), or the <em>signal itself</em> (fraud is often an outlier)? Never delete the third kind.</p>
+<div class="formula">z-score:  z = (x − μ) / σ          flag if |z| &gt; 3
+IQR rule: IQR = Q3 − Q1            flag if x &lt; Q1 − 1.5·IQR  or  x &gt; Q3 + 1.5·IQR</div>
+<p><strong>Worked example.</strong> Values [2,3,4,5,6,7,8,9,10,100]. Q1 = 4.25, Q3 = 8.75, IQR = 4.5, so the fences are 4.25 − 6.75 = −2.5 and 8.75 + 6.75 = 15.5. Only 100 is flagged. The z-score is weaker here: the outlier inflates σ itself (masking), so 100 has a z of only about 2.8 to 3.0 (sample or population σ), at or below the usual 3σ cutoff. The IQR rule is based on quartiles and is robust to this.</p>
+<p><strong>Treatments.</strong></p>
+<ul>
+<li><strong>Winsorizing / clipping:</strong> cap values at the 1st and 99th percentile. Keeps the row, limits influence.</li>
+<li><strong>Domain caps:</strong> cap a "number of cards" at 10 because the business knows more is data error.</li>
+<li><strong>Log transform:</strong> <code>log1p(amount)</code> compresses a long right tail. Transaction amounts are usually log-normal-ish.</li>
+<li><strong>Do nothing</strong> for trees: splits depend on ordering only, so a huge value does no more damage than a moderately large one. Linear models, K-Means, and neural nets <em>are</em> hurt.</li>
+</ul>
+<div class="note">Learn the percentile caps on the training set. For fraud detection, treat extreme amounts as a feature (e.g., <code>amount / customer_avg_amount</code>) instead of clipping them away.</div>
+
+<h3>3. Encoding categorical variables</h3>
+<p>Models need numbers. The right encoding depends on cardinality (number of distinct values), order, and model type.</p>
+<div class="table-wrap"><table>
+<tr><th>Encoding</th><th>How</th><th>Good for</th><th>Watch out</th></tr>
+<tr><td><strong>One-hot</strong></td><td>One 0/1 column per level</td><td>Low cardinality (&lt;~20), linear models, NNs</td><td>1,000 merchants means 1,000 sparse columns. Unseen levels at inference</td></tr>
+<tr><td><strong>Ordinal</strong></td><td>Integers by true order (Low=0, Med=1, High=2)</td><td>Truly ordered levels (rating grades); trees on anything</td><td>Fake order on unordered data misleads linear models</td></tr>
+<tr><td><strong>Frequency</strong></td><td>Replace level by its count/share</td><td>High cardinality, quick and leak-free</td><td>Two levels with the same count collide</td></tr>
+<tr><td><strong>Target (mean)</strong></td><td>Replace level by mean of target in that level</td><td>High cardinality (merchant, ZIP, MCC)</td><td><strong>Leakage</strong> unless done out-of-fold</td></tr>
+<tr><td><strong>Hashing</strong></td><td>Hash level into one of m buckets</td><td>Huge or streaming vocabularies, no lookup table</td><td>Collisions; opaque features</td></tr>
+</table></div>
+
+<p><strong>Target encoding in depth.</strong> Suppose the merchant "M42" appears in 3 training rows, all fraudulent. Its target mean is 1.0. A model learns "M42 means fraud with certainty", and memorises it. Worse, the encoding for each row <em>included that row's own label</em>. Row i's feature was computed using y<sub>i</sub>, so the feature secretly contains the answer. On training data the feature looks wonderful. On new data it fails. That is leakage.</p>
+<p>Two fixes work together:</p>
+<ol>
+<li><strong>K-fold (out-of-fold) encoding.</strong> Split the training set into K folds. For rows in fold j, compute category means using only the other K−1 folds. A row's own label never touches its own encoding. For validation and test rows, use means from the full training set.</li>
+<li><strong>Smoothing (shrinkage).</strong> Blend the category mean with the global mean, weighting by how many rows back it:</li>
+</ol>
+<div class="formula">enc(c) = ( n_c · mean_c + m · global_mean ) / ( n_c + m )        m = smoothing strength</div>
+<p><strong>Worked example.</strong> Global default rate 0.10. Category "Self-employed" has n = 20 rows with mean 0.30. With m = 10: enc = (20·0.30 + 10·0.10)/(20+10) = 7/30 = 0.2333. A rare category with n = 2 and mean 1.0 gets (2·1 + 10·0.1)/12 = 0.25, pulled strongly toward the prior because two rows are weak evidence.</p>
+<p>sklearn ≥ 1.3 has <code>sklearn.preprocessing.TargetEncoder</code>, which smooths and uses internal cross-fitting inside <code>fit_transform</code>. Note that <code>fit(X).transform(X)</code> on the same data does <em>not</em> cross-fit, so use <code>fit_transform</code> on train. CatBoost uses an ordered variant of the same idea internally, which is why it handles categoricals well.</p>
+
+<h3>4. Scaling</h3>
+<div class="formula">Standard:  x' = (x − μ) / σ                 mean 0, std 1
+Min-max:   x' = (x − min) / (max − min)     range [0, 1]
+Robust:    x' = (x − median) / IQR          ignores outliers
+Log:       x' = log(1 + x)                  tames right skew</div>
+<p>Example: ages [20, 30, 50], min-max gives [0, 0.33, 1]. If one age were a data-entry error of 300, min-max would squash everyone else near 0.07. Robust scaling would not.</p>
+<div class="table-wrap"><table>
+<tr><th>Model</th><th>Needs scaling?</th><th>Why</th></tr>
+<tr><td>Logistic / linear regression</td><td>Yes (esp. with regularization)</td><td>The penalty treats all weights equally, so feature units change which weights get shrunk. Also speeds convergence</td></tr>
+<tr><td>KNN, SVM, K-Means</td><td>Yes</td><td>Distance-based: a feature in ₹ lakhs drowns one in years</td></tr>
+<tr><td>Neural nets</td><td>Yes</td><td>Gradient-based, sensitive to input scale</td></tr>
+<tr><td>Random forest, XGBoost, LightGBM</td><td>No</td><td>Splits depend only on ordering</td></tr>
+</table></div>
+<div class="warn"><strong>Pitfall.</strong> Fit the scaler on train only. Scaling is monotone, so it never changes a tree's result. Skipping it for XGBoost is correct, not lazy.</div>
+
+<h3>5. Date and time features</h3>
+<p>A raw timestamp is almost useless to a model. Extract what has meaning:</p>
+<ul>
+<li><strong>Calendar parts:</strong> hour, day of week, day of month, month, is_weekend, is_month_end, is_salary_day (fintech: spend spikes after pay day).</li>
+<li><strong>Cyclical encoding:</strong> hour 23 and hour 0 are neighbours, but 23 and 0 look far apart as integers. Use sin and cos: <code>sin(2π·hour/24)</code>, <code>cos(2π·hour/24)</code>. Matters for linear/NN models. Trees can cope with plain integers.</li>
+<li><strong>Elapsed time:</strong> days since account opening, days since last transaction (recency), time between consecutive transactions.</li>
+<li><strong>Holiday / event flags</strong> from a calendar.</li>
+</ul>
+<p>Always compute elapsed-time features relative to the <strong>snapshot date</strong> (the moment the prediction is made), never relative to "today" or the dataset's last row.</p>
+
+<h3>6. Aggregates, ratios and behaviour features (fintech)</h3>
+<p>Models predict per customer, but raw data is per transaction. Aggregate it. Standard recipe: choose a snapshot date, then summarise each customer's history <em>before</em> that date over windows.</p>
+<div class="formula">spend_7d, spend_30d        = sum of amount in the last 7 / 30 days
+txn_count_30d              = number of transactions in 30 days
+max_amount_30d             = largest transaction
+spend_velocity             = spend_7d / (spend_30d / 30 × 7)   (recent vs usual pace; &gt;1 means accelerating)
+amount_ratio               = last_amount / avg_amount_90d
+days_since_last_txn        = snapshot − last transaction time
+merchant_diversity         = number of distinct merchants (or entropy of the category mix)
+utilization                = balance / credit_limit
+debt_to_income             = monthly debt payments / monthly income</div>
+<p><strong>Worked example.</strong> A customer spent ₹3,000 in the last 7 days and ₹9,000 in the last 30. Usual weekly pace = 9,000/30 × 7 = ₹2,100. Velocity = 3,000/2,100 = 1.43: spending is 43% above their own norm. Ratios against a customer's <em>own</em> baseline are powerful because a ₹50,000 transfer is normal for one customer and alarming for another.</p>
+<p><strong>The leakage trap.</strong> Every feature must use only information available <em>before</em> the label is determined. "Total chargebacks in the account's lifetime" includes the chargeback you are trying to predict. Use "chargebacks in the 90 days before the snapshot" instead. Also split by time, not randomly, when features are time-based.</p>
+
+<h3>7. Feature selection: filter, wrapper, embedded</h3>
+<p>More features means more noise, more overfitting, slower training, and harder explanations. Three families:</p>
+<div class="table-wrap"><table>
+<tr><th>Family</th><th>Idea</th><th>Examples</th><th>Pros / cons</th></tr>
+<tr><td><strong>Filter</strong></td><td>Score each feature alone against the target, keep the best</td><td>Correlation, mutual information (<code>mutual_info_classif</code>), chi² (non-negative features, categorical target), ANOVA F, variance threshold</td><td>Fast, model-agnostic. Ignores interactions and redundancy</td></tr>
+<tr><td><strong>Wrapper</strong></td><td>Train a model on feature subsets, keep the subset that scores best</td><td>RFE (recursive feature elimination): fit, drop the weakest feature(s), repeat</td><td>Accounts for the model. Expensive</td></tr>
+<tr><td><strong>Embedded</strong></td><td>Selection happens during training</td><td>L1 (Lasso) shrinks weights to exactly zero; tree importances; <code>SelectFromModel</code></td><td>Cheap and model-aware. Tied to one model's biases</td></tr>
+</table></div>
+<p><strong>Mutual information (MI)</strong> measures how much knowing the feature reduces uncertainty about the target. Unlike correlation, it catches non-linear relationships, e.g. fraud only at night hours. <strong>Chi²</strong> tests independence between a categorical feature and the target.</p>
+<div class="warn"><strong>Pitfall: selecting on all the data.</strong> If you pick the top 20 features using the whole dataset and then cross-validate, the selection has seen the validation labels. Scores are inflated. Put the selector inside the <code>Pipeline</code>. Also: impurity-based tree importance favours high-cardinality and continuous features. Prefer permutation importance (Day 34).</div>
+<p><strong>Selection vs extraction.</strong> Selection keeps a subset of the original columns (still interpretable). Extraction (PCA, Day 32) builds new combined columns. For a credit model that must give reason codes, prefer selection.</p>
+
+<h3>8. Putting it together: a leak-free pipeline</h3>
+<pre><code>from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler, OneHotEncoder, TargetEncoder
+from sklearn.linear_model import LogisticRegression
+
+pre = ColumnTransformer([
+    ("num", Pipeline([("imp", SimpleImputer(strategy="median", add_indicator=True)),
+                      ("sc", StandardScaler())]), num_cols),
+    ("low", OneHotEncoder(handle_unknown="ignore"), low_card_cols),
+    ("high", TargetEncoder(smooth="auto", cv=5), high_card_cols),
+])
+model = Pipeline([("pre", pre), ("clf", LogisticRegression(max_iter=1000))])
+# cross_val_score(model, X, y) refits every step inside each fold: no leakage</code></pre>
+<div class="warn"><strong>Project connection (interview trap).</strong> Artemis fed embeddings plus other signals into XGBoost. Expect: "Which features besides the embedding did you use? How did you handle missing fields and categorical columns? Did you check for leakage, e.g. a feature that only exists after the label is assigned?" For Invoice Quality (PySpark): "How did you build aggregate features at scale, and how did you avoid look-ahead?" A strong answer names the snapshot date, the training-only fitting, and one example of a feature you dropped for leaking. Use only details that are true for your work.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Use <code>week05/day33_features.ipynb</code>. Install if needed: <code>pip install pandas numpy scikit-learn</code>.</p>
+
+<div class="card"><h4>Task 1: Customer-level behaviour features from transactions (20 min)</h4>
+<p>Generate a synthetic table, then build one row per customer as of a snapshot date: 7-day and 30-day spend, 30-day count, max amount, ratio of last amount to the customer's average, days since last transaction, merchant diversity.</p>
+<pre><code>import numpy as np, pandas as pd
+rng = np.random.default_rng(0)
+n = 20000
+tx = pd.DataFrame({
+    "cust": rng.integers(0, 500, n),
+    "ts": pd.Timestamp("2025-01-01") + pd.to_timedelta(rng.integers(0, 90*24*3600, n), unit="s"),
+    "amount": np.round(rng.lognormal(mean=6, sigma=1, size=n), 2),
+    "merchant": rng.integers(0, 80, n),
+})
+snapshot = pd.Timestamp("2025-04-01")
+# TODO: keep only rows with ts &lt; snapshot, then build the features table (index = cust)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>tx = tx[tx["ts"] &lt; snapshot].sort_values("ts")
+def window(days):
+    return tx[tx["ts"] &gt;= snapshot - pd.Timedelta(days=days)]
+
+w7, w30 = window(7), window(30)
+feats = pd.DataFrame(index=tx["cust"].unique()).sort_index()
+feats["spend_7d"]  = w7.groupby("cust")["amount"].sum()
+feats["spend_30d"] = w30.groupby("cust")["amount"].sum()
+feats["cnt_30d"]   = w30.groupby("cust")["amount"].size()
+feats["max_30d"]   = w30.groupby("cust")["amount"].max()
+g = tx.groupby("cust")
+feats["amt_ratio"]    = g["amount"].last() / g["amount"].mean()
+feats["days_since"]   = (snapshot - g["ts"].max()).dt.total_seconds() / 86400
+feats["merch_div"]    = g["merchant"].nunique()
+feats[["spend_7d", "spend_30d", "cnt_30d", "max_30d"]] = feats[["spend_7d", "spend_30d", "cnt_30d", "max_30d"]].fillna(0)
+feats["velocity"] = feats["spend_7d"] / (feats["spend_30d"] / 30 * 7).replace(0, np.nan)
+print(feats.head())</code></pre>
+<p>Observe: customers with no transaction in a window get NaN from groupby, so we fill sums and counts with 0 (no activity is a real zero), but leave velocity NaN when the 30-day spend is zero (undefined, not zero). Note the filter <code>ts &lt; snapshot</code> first: that is what prevents look-ahead.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Leak-free K-fold target encoding (15 min)</h4>
+<p>Write <code>kfold_target_encode(df_train, col, target, k=5, m=10)</code> returning an out-of-fold encoded Series for train and the full-train mapping for test. Then compare the train-vs-test AUC of a model using a naive (leaky) encoding against yours. Use this data:</p>
+<pre><code>from sklearn.model_selection import train_test_split, KFold
+rng = np.random.default_rng(1)
+N = 6000
+df = pd.DataFrame({"merchant": rng.integers(0, 1500, N)})   # high cardinality, mostly noise
+df["y"] = (rng.random(N) &lt; 0.10).astype(int)                # target unrelated to merchant
+tr, te = train_test_split(df, test_size=0.3, random_state=0)
+# TODO</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.metrics import roc_auc_score
+from sklearn.linear_model import LogisticRegression
+
+def kfold_target_encode(train, col, target, k=5, m=10, seed=0):
+    prior = train[target].mean()
+    oof = pd.Series(np.nan, index=train.index)
+    for fit_idx, val_idx in KFold(k, shuffle=True, random_state=seed).split(train):
+        part = train.iloc[fit_idx]
+        stats = part.groupby(col)[target].agg(["sum", "count"])
+        enc = (stats["sum"] + m * prior) / (stats["count"] + m)
+        oof.iloc[val_idx] = train.iloc[val_idx][col].map(enc).fillna(prior).to_numpy()
+    full = train.groupby(col)[target].agg(["sum", "count"])
+    full_enc = (full["sum"] + m * prior) / (full["count"] + m)
+    return oof, full_enc, prior
+
+# naive: mean computed on all training rows, applied back to those same rows
+naive_map = tr.groupby("merchant")["y"].mean()
+tr_naive = tr["merchant"].map(naive_map)
+te_naive = te["merchant"].map(naive_map).fillna(tr["y"].mean())
+
+oof, full_enc, prior = kfold_target_encode(tr, "merchant", "y")
+te_good = te["merchant"].map(full_enc).fillna(prior)
+
+for name, a, b in [("naive", tr_naive, te_naive), ("kfold", oof, te_good)]:
+    clf = LogisticRegression().fit(a.to_frame(), tr["y"])
+    print(name, "train AUC", round(roc_auc_score(tr["y"], clf.predict_proba(a.to_frame())[:, 1]), 3),
+                "test AUC",  round(roc_auc_score(te["y"], clf.predict_proba(b.to_frame())[:, 1]), 3))</code></pre>
+<p>What to observe: the target is pure noise, so the honest test AUC should hover around 0.5. The naive encoding shows a train AUC well above 0.5 (it memorised labels) and a test AUC near 0.5. The K-fold version's train AUC also stays near 0.5, so train and test agree and you are not fooled.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Imputation with missing indicators (10 min)</h4>
+<p>Create income values where low incomes are more likely to be missing (MNAR), and compare logistic regression AUC with median imputation only vs median plus indicator.</p>
+<pre><code>from sklearn.impute import SimpleImputer
+rng = np.random.default_rng(2)
+M = 8000
+income = rng.lognormal(10, 0.6, M)
+y = (rng.random(M) &lt; 1 / (1 + np.exp((income - 20000) / 8000))).astype(int)   # low income -&gt; more default
+p_missing = np.where(income &lt; np.median(income), 0.5, 0.05)
+income_obs = np.where(rng.random(M) &lt; p_missing, np.nan, income)
+X = pd.DataFrame({"income": income_obs})
+# TODO: cross_val_score with a Pipeline for (a) imputer only, (b) imputer(add_indicator=True)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import cross_val_score
+for ind in (False, True):
+    pipe = make_pipeline(SimpleImputer(strategy="median", add_indicator=ind), StandardScaler(), LogisticRegression())
+    print("indicator" if ind else "median only",
+          cross_val_score(pipe, X, y, cv=5, scoring="roc_auc").mean().round(3))</code></pre>
+<p>Expect the indicator version to score higher, because "income missing" is informative (missing is concentrated among low earners). The imputer sits inside the pipeline, so each fold fits its own median.</p></div></details></div>
+
+<div class="card"><h4>Task 4: RFE vs L1 selection (10 min)</h4>
+<pre><code>from sklearn.datasets import make_classification
+from sklearn.feature_selection import RFE, SelectFromModel, mutual_info_classif
+Xs, ys = make_classification(n_samples=3000, n_features=30, n_informative=6, n_redundant=6, random_state=0)
+# TODO: (1) top 6 by mutual information, (2) RFE(LogisticRegression) to 6 features,
+# (3) L1 logistic (C=0.05) via SelectFromModel. Compare the selected index sets.</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>Xs = StandardScaler().fit_transform(Xs)   # fine for a demo; in real work put it in a Pipeline
+mi = mutual_info_classif(Xs, ys, random_state=0)
+top_mi = set(np.argsort(-mi)[:6])
+rfe = RFE(LogisticRegression(max_iter=2000), n_features_to_select=6).fit(Xs, ys)
+top_rfe = set(np.where(rfe.support_)[0])
+l1 = SelectFromModel(LogisticRegression(penalty="l1", solver="liblinear", C=0.05)).fit(Xs, ys)
+top_l1 = set(np.where(l1.get_support())[0])
+print(top_mi, top_rfe, top_l1, top_mi &amp; top_rfe &amp; top_l1)</code></pre>
+<p>Observe: the three sets overlap strongly but differ. Filters (MI) can pick redundant copies of the same signal, while RFE and L1 tend to keep one from a correlated group. Selection should ultimately be judged by cross-validated model performance, with the selector inside the pipeline.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards to add:</strong> (1) "How does target encoding leak, and what are the two fixes?" (K-fold out-of-fold means + smoothing). (2) "MCAR vs MAR vs MNAR, and which one needs a missing indicator?" (3) "Which models need scaling?" (LR, KNN, SVM, K-Means, NN yes; trees and boosting no).</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds before opening the model answer.</p>
+
+<div class="q"><strong>1. How do you handle missing values, and when is missingness itself a signal?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>First I find out why the data is missing: MCAR, MAR or MNAR. Then I choose. For numeric features I default to median imputation inside a pipeline (fit on train only), sometimes group-wise. For MAR I might use iterative or KNN imputation. For tree-based models like XGBoost I often leave NaN as is, since they learn a default direction per split. Whenever missingness could be informative, I add a missing-indicator column. In lending, a blank income or a thin credit file is often correlated with risk, so the "missing" flag can be one of the strongest features. I verify with cross-validation that the indicator helps, and I never fit the imputer on validation or test data.</p></div></details></div>
+
+<div class="q"><strong>2. One-hot vs target encoding?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>One-hot is exact and leak-free, and works well for low-cardinality categoricals and linear or neural models. It breaks down for high-cardinality columns like merchant or ZIP, giving huge sparse matrices and unseen-level problems. Target encoding gives one dense column, but it uses the label, so it leaks unless I compute it out-of-fold (K-fold) and smooth rare categories toward the global mean. For trees on high-cardinality data I might also use frequency encoding or CatBoost's built-in ordered target statistics. I would validate the encoding inside cross-validation, and compare train versus validation scores to catch any leakage.</p></div></details></div>
+
+<div class="q"><strong>3. How do you detect and treat outliers in transaction amounts?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I look at the distribution on a log scale, since amounts are heavy-tailed. I flag with the IQR rule (or robust z-score using median and MAD) rather than plain z-scores, which are distorted by the outliers themselves. Then I separate errors (unit mix-ups, duplicates), which I fix or cap, from legitimate extremes, which I keep and transform with log or winsorizing, from fraud-like behaviour, which is the signal and must not be removed. A better feature than a raw amount is often the amount relative to the customer's own history. For tree models I usually leave the values alone. For linear models, K-Means, or neural nets I log-transform or clip using caps learned on the training set.</p></div></details></div>
+
+<div class="q"><strong>4. Why is "total chargebacks in the account's lifetime" a bad feature for predicting chargebacks?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>It is label leakage by time. The lifetime total includes the very chargeback event we are trying to predict, and anything after the prediction time. The model would look brilliant offline and be useless in production, where that count at prediction time does not include the future. I would define features as of a snapshot date and compute chargebacks in a window strictly before it (e.g. last 90 days), and validate with a time-based split.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> x = 70, μ = 50, σ = 10. What is the z-score? Would 3σ rule flag it?
+<details><summary>Answer</summary><div class="answer">z = (70 − 50) / 10 = 2.0. The 3σ rule flags |z| &gt; 3, so no, it is not flagged.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Which of these need feature scaling: logistic regression, random forest, XGBoost, KNN, SVM, neural network?
+<details><summary>Answer</summary><div class="answer">Logistic regression (especially regularized), KNN, SVM and neural networks need scaling: they depend on distances, dot products, or gradient behaviour. Random forest and XGBoost do not: their splits only use the ordering of values, and scaling is monotone.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a leak-free K-fold target encoder (sketch is fine).
+<details><summary>Answer</summary><div class="answer">
+<pre><code>def kfold_te(train, col, target, k=5, m=10):
+    prior = train[target].mean()
+    oof = pd.Series(np.nan, index=train.index)
+    for fit_idx, val_idx in KFold(k, shuffle=True, random_state=0).split(train):
+        s = train.iloc[fit_idx].groupby(col)[target].agg(["sum", "count"])
+        enc = (s["sum"] + m * prior) / (s["count"] + m)
+        oof.iloc[val_idx] = train.iloc[val_idx][col].map(enc).fillna(prior).to_numpy()
+    return oof   # for test rows, use stats from the whole train set</code></pre>
+Key points: each row is encoded using folds that exclude it, unseen categories fall back to the prior, and smoothing (m) shrinks rare categories.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A feature uses "total chargebacks in the account's lifetime". What is wrong for a model predicting chargebacks?
+<details><summary>Answer</summary><div class="answer">Leakage. The lifetime count includes the event being predicted (and later ones), so at real prediction time it would not hold the same information. Replace it with a windowed count strictly before the snapshot date, such as chargebacks in the previous 90 days, and use a time-based validation split.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Values [2,3,4,5,6,7,8,9,10,100] (NumPy default percentiles). Which values does the 1.5×IQR rule flag?
+<details><summary>Answer</summary><div class="answer">Q1 = 4.25, Q3 = 8.75, IQR = 4.5. Lower fence = 4.25 − 6.75 = −2.5. Upper fence = 8.75 + 6.75 = 15.5. Only 100 is flagged.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Global default rate 0.10. A category has 20 rows with mean 0.30. With smoothing m = 10, what is its encoding?
+<details><summary>Answer</summary><div class="answer">(20 × 0.30 + 10 × 0.10) / (20 + 10) = 7 / 30 ≈ 0.233. It is pulled from 0.30 toward the global 0.10 in proportion to how little data supports it.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Applicants with very low income often leave the income field blank. You median-impute and the AUC barely moves. What would you try?
+<details><summary>Answer</summary><div class="answer">This looks MNAR: the blank is related to the missing value. Median imputation erases the signal. Add a missing-indicator column (<code>SimpleImputer(add_indicator=True)</code>), or let a tree model treat NaN natively. Check with cross-validation. Also consider asking the business how the field is collected.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why choose <code>log1p</code> rather than <code>log</code> for amounts, and why use it at all?
+<details><summary>Answer</summary><div class="answer">Amounts are right-skewed, and log compresses the tail so linear and distance-based models are not dominated by a few huge values. <code>log1p(x) = log(1+x)</code> is defined at x = 0 (log(0) is −∞), e.g. for customers with zero spend. Example: log1p(99) ≈ 4.60.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/modules/preprocessing.html">scikit-learn user guide: Preprocessing data</a> <span class="src">(scaling, encoding, and the TargetEncoder section on cross-fitting)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/impute.html">scikit-learn user guide: Imputation of missing values</a> <span class="src">(SimpleImputer, IterativeImputer, and marking imputed values)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/feature_selection.html">scikit-learn user guide: Feature selection</a> <span class="src">(filter, RFE and SelectFromModel, plus the pipeline example)</span></li>
+<li><a href="https://scikit-learn.org/stable/auto_examples/preprocessing/plot_target_encoder.html">sklearn example: Comparing target encoder with other encoders</a> <span class="src">(shows why internal cross-fitting matters)</span></li>
+<li><a href="https://developers.google.com/machine-learning/crash-course/numerical-data">Google ML Crash Course: Numerical data</a> <span class="src">(normalization, binning, outliers)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Missing_data">Wikipedia: Missing data</a> <span class="src">(MCAR / MAR / MNAR definitions)</span></li>
+</ul>
+
+<div class="pager"><a href="day-32.html">← Day 32: PCA &amp; dimensionality reduction</a><a href="day-34.html">Day 34: Interpretability &amp; SHAP →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 33 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

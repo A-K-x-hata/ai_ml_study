@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 24 · Boosting &amp; gradient boosting</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-25.html">Day 25 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 4 · Trees &amp; boosting · Week 4</p>
+<h1>Day 24: Boosting &amp; gradient boosting</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Ensembles</span><span class="pill">Links to: the engine inside XGBoost (Artemis)</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="24"> Mark Day 24 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: boosting, AdaBoost, functional gradient descent, pseudo-residuals, shrinkage, bagging vs boosting</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 23 flashcards (bootstrap, ρσ², importance)</td></tr>
+<tr><td>45 min</td><td>Read the 6 sections. Redo the 5-point gradient boosting example by hand: it's the single most useful exercise this week.</td></tr>
+<tr><td>35 min</td><td>Practice tasks 1–4: manual boosting, match sklearn, staged predictions, noisy labels</td></tr>
+<tr><td>15 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>The core idea of boosting: add weak learners one at a time, each fixing what the current ensemble gets wrong.</li>
+<li>How AdaBoost re-weights examples, with the formulas.</li>
+<li>Gradient boosting step by step with MSE loss, and why it is "gradient descent in function space".</li>
+<li>What pseudo-residuals are for MSE, MAE and log-loss.</li>
+<li>Why a lower learning rate needs more trees (and usually generalizes better).</li>
+<li>Bagging vs boosting in terms of bias and variance, and why boosting is sensitive to noisy labels.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The boosting idea: a team that learns from its mistakes</h3>
+<p>Bagging trains many models <em>in parallel</em> and averages them. Boosting trains them <em>in sequence</em>. Think of a study group preparing for an exam. The first student answers every question. The second student studies only the questions the first got wrong. The third studies what the first two together still get wrong. The group's combined answer is a weighted sum of everyone's.</p>
+<p>Each model is a <strong>weak learner</strong>: something only slightly better than random, typically a shallow tree (a "stump" of depth 1, or depth 3–8). Weak learners have high bias and low variance. Adding many of them, each correcting the current errors, steadily <strong>reduces bias</strong>.</p>
+<div class="formula">F_M(x) = F₀(x) + η·h₁(x) + η·h₂(x) + … + η·h_M(x)
+         (F₀ = starting guess, hₘ = the m-th tree, η = learning rate)</div>
+<p>This is an <em>additive model</em>. The whole question is how to choose each new hₘ. AdaBoost and gradient boosting give two answers.</p>
+
+<h3>2. AdaBoost: re-weight the hard examples</h3>
+<p>AdaBoost (Freund &amp; Schapire, 1997) is the original practical boosting algorithm, for binary labels y ∈ {−1, +1}. It keeps a weight on every training example and increases the weights of the ones it gets wrong.</p>
+<div class="formula">Start: wᵢ = 1/n for all i
+For m = 1 … M:
+  fit weak learner hₘ to the data using weights wᵢ
+  εₘ = Σ wᵢ · 1[hₘ(xᵢ) ≠ yᵢ]               (weighted error)
+  αₘ = ½ · ln( (1 − εₘ) / εₘ )              (this learner's vote weight)
+  wᵢ ← wᵢ · exp( −αₘ · yᵢ · hₘ(xᵢ) )         (×e^α if wrong, ×e^−α if right)
+  normalize w to sum to 1
+Final: sign( Σ αₘ hₘ(x) )</div>
+<p><strong>Worked example.</strong> 5 transactions, each starting with weight 0.2. A stump misclassifies one of them, so ε = 0.2.</p>
+<div class="formula">α = ½ · ln(0.8 / 0.2) = ½ · ln 4 = 0.693
+wrong row:    0.2 × e^0.693  = 0.2 × 2   = 0.4
+right rows:   0.2 × e^−0.693 = 0.2 × 0.5 = 0.1  (each, four of them)
+total = 0.4 + 4×0.1 = 0.8  →  normalized: wrong = 0.5, each right = 0.125</div>
+<p>After one round, the single misclassified example carries <em>half</em> of all the weight. The next stump is forced to focus on it. (This is a general fact: after the update, the misclassified examples always hold exactly 50% of the weight.) Note that α &gt; 0 only if ε &lt; 0.5; a learner worse than chance would get negative weight.</p>
+<p>AdaBoost turns out to be gradient boosting with the <strong>exponential loss</strong> L = exp(−y·F(x)). That loss grows exponentially for confidently wrong examples, which explains AdaBoost's main weakness: mislabeled examples get huge weights and the model bends itself around them.</p>
+
+<h3>3. Gradient boosting: gradient descent in function space</h3>
+<p>Recall gradient descent (Day 6): to minimize a loss, take a small step in the direction of the negative gradient. In linear models you step in <em>parameter</em> space: w ← w − η·∂L/∂w.</p>
+<p>Gradient boosting (Friedman, 2001) applies the same idea to the <em>predictions themselves</em>. Treat the vector of current predictions (F(x₁), …, F(xₙ)) as the thing you're optimizing. The gradient of the total loss with respect to each prediction tells you which direction each prediction should move:</p>
+<div class="formula">rᵢₘ = − ∂L(yᵢ, F(xᵢ)) / ∂F(xᵢ)     evaluated at F = F_{m−1}     ← pseudo-residuals</div>
+<p>You can't just move the predictions directly (that would only work on training rows). So you fit a regression tree hₘ to the pseudo-residuals. The tree <em>generalizes</em> the "which way to move" signal to new x. Then you take a small step:</p>
+<div class="formula">Gradient boosting (generic loss L)
+1. F₀(x) = argmin_c Σ L(yᵢ, c)              (a constant: mean for MSE, log-odds for log-loss)
+2. For m = 1 … M:
+     rᵢ = −∂L/∂F at F_{m−1}(xᵢ)            (pseudo-residuals)
+     fit regression tree hₘ to (xᵢ, rᵢ)
+     (optional) re-set each leaf's value to the loss-optimal constant for rows in that leaf
+     Fₘ(x) = F_{m−1}(x) + η · hₘ(x)</div>
+<p>This is why the same algorithm handles regression, classification, ranking, quantiles and Poisson counts: you only swap the loss and its gradient. The trees are <strong>always regression trees</strong>, even for classification, because they fit real-valued gradients.</p>
+
+<h3>4. Pseudo-residuals for common losses, and a full worked example</h3>
+<div class="table-wrap"><table>
+<tr><th>Loss</th><th>L(y, F)</th><th>Pseudo-residual −∂L/∂F</th><th>F₀</th></tr>
+<tr><td>Squared error</td><td>½(y − F)²</td><td>y − F (the ordinary residual)</td><td>mean(y)</td></tr>
+<tr><td>Absolute error</td><td>|y − F|</td><td>sign(y − F)</td><td>median(y)</td></tr>
+<tr><td>Log-loss (y ∈ {0,1}, F = log-odds, p = σ(F))</td><td>−[y ln p + (1−y) ln(1−p)]</td><td>y − p</td><td>ln(ȳ / (1 − ȳ))</td></tr>
+<tr><td>Huber</td><td>squared near 0, absolute in tails</td><td>clipped residual</td><td>median-ish</td></tr>
+</table></div>
+<p>For squared error, the pseudo-residual is literally "what you still got wrong", which is where the name comes from. For log-loss, it's "label minus predicted probability": a fraud case predicted at p = 0.1 has residual 0.9, a pushy signal to raise its score; a legit transaction predicted at p = 0.1 has residual −0.1, a gentle nudge down.</p>
+<p><strong>Worked example (MSE, stumps, η = 0.5).</strong> Five loans with feature x = 1…5 and target y = loss in ₹k: [10, 12, 14, 30, 34].</p>
+<div class="formula">F₀ = mean(y) = 20                                       MSE = 99.2
+
+Round 1: residuals r = y − F₀ = [−10, −8, −6, 10, 14]
+  best stump: x ≤ 3.5 → mean(−10,−8,−6) = −8 ;  x &gt; 3.5 → mean(10,14) = 12
+  F₁ = 20 + 0.5·[−8,−8,−8,12,12] = [16, 16, 16, 26, 26]           MSE = 27.2
+
+Round 2: r = [−6, −4, −2, 4, 8]
+  stump x ≤ 3.5 → −4 ; else 6
+  F₂ = [14, 14, 14, 29, 29]                                        MSE = 9.2
+
+Round 3: r = [−4, −2, 0, 1, 5]
+  stump x ≤ 4.5 → mean(−4,−2,0,1) = −1.25 ; else 5
+  F₃ = [13.375, 13.375, 13.375, 28.375, 31.5]                       MSE = 4.51</div>
+<p>sklearn's <code>GradientBoostingRegressor(n_estimators=3, learning_rate=0.5, max_depth=1)</code> gives exactly these predictions (you'll check in Task 1). Watch what happened: rounds 1–2 learned the big "small loans vs big loans" step, then round 3 switched to a new split to fix loan 5. Each tree attacks whatever pattern is left in the residuals.</p>
+<div class="note"><strong>Multi-class.</strong> With K classes and softmax, each boosting round fits K trees, one per class, on residuals yᵢₖ − pᵢₖ. A 20-class problem with 500 rounds therefore has 10,000 trees. This matters for Artemis-style email classification: training and model size scale with the number of classes.</div>
+
+<h3>5. Learning rate (shrinkage), number of trees, and other regularizers</h3>
+<p>The learning rate η scales each tree's contribution. With η = 1, each tree fully "corrects" the residuals on training data, which overfits fast. With η = 0.1, each tree moves only 10% of the way, and the next trees get to refine. Small steps + many trees = a smoother path that averages over many slightly different trees, which generalizes better. Friedman found empirically that η ≤ 0.1 nearly always helps.</p>
+<p><strong>The trade-off:</strong> η and the number of trees M are coupled. Halving η roughly doubles the trees needed for the same training fit. In the practice run on California housing (depth-3 trees), the best validation MSE was reached at ~770 trees with η = 0.3, and was still improving at 1,000 trees with η = 0.1 and η = 0.03. The standard recipe:</p>
+<ol>
+<li>Fix a moderately small η (0.05–0.1).</li>
+<li>Set M large and use <strong>early stopping</strong> on a validation set: stop when validation loss hasn't improved for, say, 50 rounds.</li>
+<li>Tune tree structure. At the very end, lower η (and raise M) for a final small gain.</li>
+</ol>
+<p><strong>Other knobs:</strong></p>
+<ul>
+<li><strong>Tree depth</strong> controls the order of interactions: depth 1 (stumps) gives an additive model with no interactions; depth d allows up to d-way interactions. Typical: 3–8.</li>
+<li><strong>Row subsampling</strong> (<code>subsample</code> &lt; 1): each tree sees a random fraction of rows. This is "stochastic gradient boosting"; it adds a bagging-like variance reduction and speeds training.</li>
+<li><strong>Min samples / min hessian per leaf</strong>: prevents leaves fitted to a handful of rows.</li>
+<li>XGBoost adds explicit L1/L2 penalties on leaf values and a per-leaf cost (tomorrow).</li>
+</ul>
+<div class="warn"><strong>Boosting can overfit with more trees.</strong> Unlike a random forest, every extra tree fits the <em>training</em> residuals more closely. Eventually it's fitting noise and validation loss rises. Always monitor a validation curve (<code>staged_predict</code> in sklearn, eval sets in XGBoost/LightGBM).</div>
+
+<h3>6. Bagging vs boosting, and why boosting hates noisy labels</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>Bagging / random forest</th><th>Boosting / GBM</th></tr>
+<tr><td>Training</td><td>Parallel, independent</td><td>Sequential, each depends on the previous</td></tr>
+<tr><td>Base learner</td><td>Deep trees (low bias, high variance)</td><td>Shallow trees (high bias, low variance)</td></tr>
+<tr><td>Main effect</td><td>Reduces <strong>variance</strong></td><td>Reduces <strong>bias</strong> (and some variance via shrinkage/subsampling)</td></tr>
+<tr><td>More trees</td><td>Never hurts (plateaus)</td><td>Can overfit; needs early stopping</td></tr>
+<tr><td>Tuning effort</td><td>Low</td><td>Medium–high</td></tr>
+<tr><td>Noisy labels</td><td>Robust</td><td>Sensitive</td></tr>
+<tr><td>Typical tabular accuracy</td><td>Very good</td><td>Usually best</td></tr>
+</table></div>
+<p><strong>Why noise hurts boosting:</strong> a mislabeled example keeps producing a large residual, round after round, because the model can't legitimately fit it. Boosting is <em>designed</em> to chase large residuals, so later trees carve out tiny regions just to fit those wrong labels. AdaBoost's exponential loss makes this extreme; log-loss is milder; Huber or MAE losses (for regression) cap the influence. In a random forest, a mislabeled row is just one vote among many in a deep leaf and gets averaged out.</p>
+<p>In the practice run (synthetic classification, 10% of training labels flipped), GBM test AUC dropped from 0.991 to 0.980 while RF stayed at 0.991. Defences for GBMs: stronger regularization (lower η, larger min leaf size, subsample), early stopping, robust losses, and, best of all, cleaning the labels.</p>
+<div class="warn"><strong>Interview trap / project connection (Artemis).</strong> Your Artemis pipeline used an LLM to clean emails and consolidated labels with embeddings before training XGBoost. Interviewers will connect this: "Your labels came from historical routing, probably noisy. Boosting is sensitive to label noise. What did you do about it?" A strong answer covers: how noisy you believe the labels were (did you hand-audit a sample?), the label-merging step as noise reduction, regularization and early stopping on a clean validation set, and per-class error analysis to find classes that are really label-confusion problems. Note your honest answer for the Day 28 sheet.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Notebook: <code>week04/day24_boosting.ipynb</code>.</p>
+
+<div class="card"><h4>Task 1: The 5-point example in code (5 min)</h4>
+<pre><code>import numpy as np
+from sklearn.tree import DecisionTreeRegressor
+from sklearn.ensemble import GradientBoostingRegressor
+
+X = np.array([[1], [2], [3], [4], [5]]); y = np.array([10., 12, 14, 30, 34])
+F = np.full(5, y.mean())
+for m in range(3):
+    r = y - F
+    stump = DecisionTreeRegressor(max_depth=1).fit(X, r)
+    F = F + 0.5 * stump.predict(X)
+    print(m + 1, F, ((y - F) ** 2).mean())
+
+gbr = GradientBoostingRegressor(n_estimators=3, learning_rate=0.5, max_depth=1).fit(X, y)
+print(gbr.predict(X))       # expect [13.375 13.375 13.375 28.375 31.5]</code></pre></div>
+
+<div class="card"><h4>Task 2: Manual boosting on California housing, matched to sklearn (15 min)</h4>
+<p>Implement 3 rounds of gradient boosting with depth-3 trees and η = 0.1 on California housing (20,640 rows; downloads once). Track train and validation MSE each round. Then fit <code>GradientBoostingRegressor(n_estimators=3, learning_rate=0.1, max_depth=3)</code> and confirm predictions match yours.</p>
+<pre><code>from sklearn.datasets import fetch_california_housing
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import mean_squared_error
+X, y = fetch_california_housing(return_X_y=True, as_frame=True)
+X_tr, X_va, y_tr, y_va = train_test_split(X, y, test_size=0.25, random_state=0)
+lr, depth = 0.1, 3
+F_tr = np.full(len(y_tr), y_tr.mean())
+F_va = np.full(len(y_va), y_tr.mean())     # F0 comes from TRAIN mean
+# TODO: 3 rounds; then compare with GradientBoostingRegressor</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>for m in range(3):
+    r = y_tr - F_tr
+    t = DecisionTreeRegressor(max_depth=depth, random_state=0).fit(X_tr, r)
+    F_tr += lr * t.predict(X_tr); F_va += lr * t.predict(X_va)
+    print(m + 1, mean_squared_error(y_tr, F_tr), mean_squared_error(y_va, F_va))
+gbr = GradientBoostingRegressor(n_estimators=3, learning_rate=lr, max_depth=depth,
+                                random_state=0).fit(X_tr, y_tr)
+print(np.allclose(gbr.predict(X_va), F_va))   # True</code></pre>
+<p>Validation MSE goes about 1.19 → 1.08 → 0.99. They match because for squared error sklearn's leaf values are just residual means. (sklearn's default split criterion is <code>friedman_mse</code>, which picks the same splits here.)</p></div></details></div>
+
+<div class="card"><h4>Task 3: Staged predictions: validation loss vs number of trees (10 min)</h4>
+<p>For η in {0.3, 0.1, 0.03}, fit 1,000 depth-3 trees and use <code>staged_predict</code> to plot validation MSE after each tree. Report the best iteration and best MSE for each η.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import matplotlib.pyplot as plt
+for lr in [0.3, 0.1, 0.03]:
+    g = GradientBoostingRegressor(n_estimators=1000, learning_rate=lr, max_depth=3,
+                                  random_state=0).fit(X_tr, y_tr)
+    va = [mean_squared_error(y_va, p) for p in g.staged_predict(X_va)]
+    plt.plot(va, label=f"lr={lr}")
+    print(lr, "best iter", int(np.argmin(va)) + 1, "best MSE", round(min(va), 4))
+plt.ylim(0.2, 0.5); plt.xlabel("trees"); plt.ylabel("val MSE"); plt.legend(); plt.show()</code></pre>
+<p>Reference: η=0.3 bottoms out at ~770 trees (0.220); η=0.1 reaches 0.219 and is still improving at 1,000; η=0.03 is only at 0.245 after 1,000 trees. Lower η needs more trees. In practice you'd add <code>n_iter_no_change=50, validation_fraction=0.1</code> to stop automatically.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Noisy labels: boosting vs random forest (10 min)</h4>
+<pre><code>from sklearn.datasets import make_classification
+from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
+from sklearn.metrics import roc_auc_score
+Xc, yc = make_classification(n_samples=5000, n_features=20, n_informative=8, flip_y=0, random_state=0)
+Xa, Xb, ya, yb = train_test_split(Xc, yc, test_size=0.3, random_state=0)
+rng = np.random.default_rng(0)
+yn = ya.copy(); flip = rng.random(len(ya)) &lt; 0.10; yn[flip] = 1 - yn[flip]   # 10% noise, train only
+# TODO: train GB (300 trees, lr 0.1, depth 3) and RF (500 trees) on clean and noisy labels;
+#       evaluate test AUC against the CLEAN test labels yb</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>for name, m in [("GB", GradientBoostingClassifier(n_estimators=300, learning_rate=0.1, max_depth=3, random_state=0)),
+                ("RF", RandomForestClassifier(500, n_jobs=-1, random_state=0))]:
+    for lab, yy in [("clean", ya), ("noisy", yn)]:
+        m.fit(Xa, yy)
+        print(name, lab, round(roc_auc_score(yb, m.predict_proba(Xb)[:, 1]), 4))</code></pre>
+<p>Reference: GB 0.991 → 0.980; RF 0.991 → 0.991. Bonus: retry GB with <code>learning_rate=0.05, subsample=0.7, min_samples_leaf=20</code> and see how much of the gap closes.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "Gradient boosting update: Fₘ = F_{m−1} + η·hₘ, hₘ fit to −∂L/∂F", "Pseudo-residual for log-loss = y − p", "Bagging reduces variance (deep trees, parallel); boosting reduces bias (shallow trees, sequential)".</div>
+
+<h2 id="interview">Interview questions</h2>
+
+<div class="q"><strong>1. Bagging vs boosting?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Both combine many trees, but differently. Bagging (and random forests) trains deep, low-bias trees independently on bootstrap samples and averages them, so it mainly reduces variance; it parallelizes, needs little tuning, and adding trees never hurts. Boosting trains shallow, high-bias trees sequentially, each fitted to the errors (gradients) of the current ensemble, so it mainly reduces bias; it usually reaches higher accuracy on tabular data but needs tuning of learning rate, depth and number of trees, can overfit with too many trees (so we use early stopping), and is more sensitive to label noise and outliers. My default on tabular data is a GBM with early stopping, with RF as a quick robust benchmark.</p></div></details></div>
+
+<div class="q"><strong>2. What are "pseudo-residuals"?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>They are the negative gradient of the loss with respect to the current model's prediction for each training example: rᵢ = −∂L(yᵢ, F(xᵢ))/∂F(xᵢ). They tell each prediction which direction and how strongly to move to reduce the loss. Gradient boosting fits the next regression tree to them, which is gradient descent in function space. For squared error they equal the ordinary residuals y − F, hence the name; for log-loss they're y − p; for absolute error, sign(y − F). Using gradients is what lets one algorithm work for any differentiable loss.</p></div></details></div>
+
+<div class="q"><strong>3. Why are boosted trees sensitive to noisy labels?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Each round focuses on the examples with the largest remaining error. A mislabeled example can never be fitted legitimately, so its residual stays large and successive trees keep carving regions to fit it, which is overfitting to noise. AdaBoost's exponential loss makes it extreme, since weights grow exponentially. Mitigations: robust losses (Huber, MAE, or log-loss rather than exponential), lower learning rate with early stopping on a clean validation set, larger minimum leaf size, row subsampling, and fixing the labels (audits, confident-learning style filtering). If labels are very noisy, a random forest may be the better choice because averaging deep trees dilutes individual bad labels.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) Walk me through gradient boosting for binary classification.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The model outputs a log-odds score F(x); probability p = σ(F). Start with F₀ = log(ȳ/(1−ȳ)), the base-rate log-odds. Each round: compute pseudo-residuals yᵢ − pᵢ; fit a regression tree to them; set each leaf's value to a Newton step for log-loss, Σ(y−p)/Σp(1−p) over the leaf's rows; add η times the tree to F. Predict by summing all trees and applying the sigmoid. The trees are regression trees throughout; only the final sigmoid makes it a classifier. XGBoost generalizes the Newton step to every loss and adds regularization.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+
+<div class="q"><span class="tag">Numerical</span> True y = 10, initial prediction 7, learning rate 0.1. The first tree predicts the residual exactly. What is the new prediction? How many such rounds until the prediction is within 1 of the target?
+<details><summary>Answer</summary><div class="answer">Residual = 3; new prediction = 7 + 0.1 × 3 = <strong>7.3</strong>. Each round closes 10% of the remaining gap, so the gap after m rounds is 3 × 0.9ᵐ. We need 3 × 0.9ᵐ ≤ 1 → m ≥ ln(1/3)/ln(0.9) = 10.4, so <strong>11 rounds</strong> (gap after 11 ≈ 0.94).</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Which reduces bias and which reduces variance: bagging or boosting?
+<details><summary>Answer</summary><div class="answer">Bagging reduces variance (averages many deep, unstable trees). Boosting reduces bias (adds many shallow, biased learners that each fix remaining errors). Boosting's shrinkage and subsampling also reduce some variance.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> AdaBoost round: weighted error ε = 0.3. Compute α, and the factor by which a misclassified example's weight is multiplied (before normalization).
+<details><summary>Answer</summary><div class="answer">α = ½ ln(0.7/0.3) = ½ ln(2.333) = <strong>0.424</strong>. Wrong examples are multiplied by e^0.424 = √(7/3) ≈ <strong>1.528</strong>; correct ones by 1/1.528 ≈ 0.655. After normalizing, wrong examples hold 50% of the weight.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Log-loss boosting: a fraud case (y = 1) currently has F = −2 (log-odds). What is its pseudo-residual? What is it for a legit case (y = 0) with the same F?
+<details><summary>Answer</summary><div class="answer">p = σ(−2) = 1/(1 + e²) ≈ 0.119. Fraud: r = 1 − 0.119 = <strong>0.881</strong>. Legit: r = 0 − 0.119 = <strong>−0.119</strong>. The missed fraud gets a large push upward; the correctly-low legit case only a small push down.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Plot validation loss vs number of trees for a fitted <code>GradientBoostingClassifier</code> using log-loss.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from sklearn.metrics import log_loss
+val = [log_loss(y_va, p[:, 1]) for p in gbc.staged_predict_proba(X_va)]
+plt.plot(range(1, len(val) + 1), val); plt.xlabel("trees"); plt.ylabel("val log-loss")
+best = int(np.argmin(val)) + 1</code></pre></div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your labels have ~10% noise. Boosting or random forest?
+<details><summary>Answer</summary><div class="answer">Lean toward a random forest, or a heavily regularized GBM: low learning rate, early stopping on a <em>clean</em> validation set, subsample ≈ 0.7, larger min leaf size. Better still, estimate where the noise is (audit a sample, look at confidently-wrong predictions) and fix labels. Compare both with CV on the cleanest evaluation labels you can get. The practice run showed GB losing ~0.01 AUC from 10% flipped labels while RF lost nothing.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why are the trees in a gradient-boosted <em>classifier</em> regression trees?
+<details><summary>Answer</summary><div class="answer">Because they're fitted to pseudo-residuals (real-valued gradients like y − p), not to class labels. Their outputs are added to a real-valued score (log-odds), which is only turned into a probability by the sigmoid/softmax at the end.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/modules/ensemble.html#gradient-boosted-trees">scikit-learn User Guide: Gradient-boosted trees</a> <span class="src">(the "Mathematical formulation" and "Shrinkage via learning rate" subsections)</span></li>
+<li><a href="https://explained.ai/gradient-boosting/">Parr &amp; Howard: How to explain gradient boosting</a> <span class="src">(parts 1 and 2: MSE and MAE with pictures; the clearest intuition available)</span></li>
+<li><a href="https://projecteuclid.org/journals/annals-of-statistics/volume-29/issue-5/Greedy-function-approximation-A-gradient-boosting-machine/10.1214/aos/1013203451.full">Friedman (2001): Greedy function approximation: a gradient boosting machine</a> <span class="src">(sections 3–4 for the algorithm; skim)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/AdaBoost">Wikipedia: AdaBoost</a> <span class="src">("Example algorithm (Discrete AdaBoost)" section)</span></li>
+<li><a href="https://www.statlearning.com/">An Introduction to Statistical Learning (free PDF)</a> <span class="src">(Chapter 8.2.3: boosting, and the three tuning parameters)</span></li>
+</ul>
+
+<div class="pager"><a href="day-23.html">← Day 23: Bagging &amp; random forests</a><a href="day-25.html">Day 25: XGBoost deep dive →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 24 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Projects · AI/ML 90-Day Plan</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="projects.html">Projects</a><a href="gap-analysis.html">Gap analysis</a><a href="interview-bank.html">Interview bank</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Reference · Portfolio</p>
+<h1>Projects: 11 small + 1 capstone</h1>
+<div class="daymeta"><span class="pill">11 projects</span><span class="pill">1 capstone</span><span class="pill">Each linked to its day page</span></div>
+<p class="lead">Every project goes in your <code>aiml-90</code> repo with a README that works as your interview script. These are the specs; each project's day page has the full step-by-step build with solutions.</p>
+
+<div class="card"><strong>README contents (every project):</strong> problem &rarr; data &rarr; approach &rarr; baseline &rarr; results table &rarr; limitations &rarr; &quot;how I'd productionize it&quot;.</div>
+<h3>Rules that keep them interview-grade</h3>
+<ul>
+<li><strong>Always have a baseline.</strong> Dummy, rules, or the simplest model.</li>
+<li><strong>Always report uncertainty</strong> (bootstrap CI or CV std) for headline numbers.</li>
+<li><strong>Always do one error analysis</strong>, by slice or with a confusion matrix.</li>
+<li><strong>Timebox to the day's block.</strong> Unfinished &quot;stretch&quot; goals go in the README as next steps.</li>
+</ul>
+
+<div class="table-wrap"><table>
+<tr><th>#</th><th>Day</th><th>Project</th><th>Skills</th><th>Dataset</th></tr>
+<tr><td><a href="#p1">P1</a></td><td><a href="../days/day-14.html">14</a></td><td>A/B test of a loan-offer campaign</td><td>stats, power, CIs</td><td>Synthetic (you generate it)</td></tr>
+<tr><td><a href="#p2">P2</a></td><td><a href="../days/day-21.html">21</a></td><td>Credit default, a rigorous baseline</td><td>pipelines, LR, CV, metrics, thresholds</td><td>German Credit (OpenML) or Give Me Some Credit (Kaggle)</td></tr>
+<tr><td><a href="#p3">P3</a></td><td><a href="../days/day-28.html">28</a></td><td>Fraud detection with GBMs</td><td>XGBoost/LightGBM/CatBoost, imbalance, PR-AUC</td><td>Kaggle Credit Card Fraud (ULB)</td></tr>
+<tr><td><a href="#p4">P4</a></td><td><a href="../days/day-35.html">35</a></td><td>Segmentation + explainable risk</td><td>K-Means/DBSCAN, SHAP, reason codes</td><td>Synthetic RFM + P2/P3 model</td></tr>
+<tr><td><a href="#p5">P5</a></td><td><a href="../days/day-42.html">42</a></td><td>Forecast-driven capacity allocation (your Auto-Nesting story, rebuilt publicly)</td><td>forecasting, LP, PuLP, duals, scenarios</td><td>Synthetic weekly bookings</td></tr>
+<tr><td><a href="#p6">P6</a></td><td><a href="../days/day-49.html">49</a></td><td>Neural nets vs GBMs + CNN</td><td>PyTorch, training loops, regularization</td><td>P2 data + FashionMNIST</td></tr>
+<tr><td><a href="#p7">P7</a></td><td><a href="../days/day-56.html">56</a> + <a href="../days/day-62.html">62</a></td><td>Banking intent classifier</td><td>TF-IDF, embeddings, XGBoost, BERT fine-tune</td><td>PolyAI/banking77 (HF)</td></tr>
+<tr><td><a href="#p8">P8</a></td><td><a href="../days/day-65.html">65</a></td><td>LoRA structured-extraction LLM</td><td>PEFT/LoRA, SFT, JSON eval</td><td>Synthetic messy rate lines to JSON</td></tr>
+<tr><td><a href="#p9">P9</a></td><td><a href="../days/day-69.html">69</a></td><td>Hybrid semantic search</td><td>FAISS, BM25, RRF, reranking, IR metrics</td><td>Public bank FAQ/policy pages</td></tr>
+<tr><td><a href="#p10">P10</a></td><td><a href="../days/day-75.html">75</a></td><td>Evaluated RAG assistant</td><td>LangChain, advanced RAG, RAG eval</td><td>Public bank policy PDFs</td></tr>
+<tr><td><a href="#p11">P11</a></td><td><a href="../days/day-81.html">81</a></td><td>LangGraph dispute agent</td><td>LangGraph, tools, HITL, checkpointing, agent eval</td><td>Mock SQLite DB + policy docs</td></tr>
+<tr><td><a href="#capstone"><strong>Capstone</strong></a></td><td><a href="../days/day-85.html">85</a>–<a href="../days/day-87.html">87</a></td><td><strong>Complaint Resolution Copilot</strong></td><td>all of the above + FastAPI, MLflow, monitoring</td><td>banking77 / CFPB complaints + policy docs</td></tr>
+</table></div>
+
+<h2 id="p1">P1: A/B test of a loan-offer campaign</h2>
+<div class="daymeta"><span class="pill"><a href="../days/day-14.html">Day 14</a></span><span class="pill">stats, power, CIs</span></div>
+<div class="card">
+<p><strong>Goal.</strong> You're told a new pre-approved-loan banner raised conversion. Verify it, and decide whether to launch.</p>
+<p><strong>Dataset.</strong> Synthetic: you generate it, so you control the planted problems (a sample-ratio mismatch and a Simpson's-paradox effect).</p>
+<pre><code>import numpy as np, pandas as pd
+rng = np.random.default_rng(42)
+def make_group(n, p_new, p_old, share_new):
+    seg = rng.random(n) &lt; share_new            # True = new customer
+    p = np.where(seg, p_new, p_old)
+    return pd.DataFrame({"new_customer": seg, "converted": rng.random(n) &lt; p})
+control = make_group(10_000, 0.030, 0.080, 0.70)   # mostly new customers (lower conversion)
+treat   = make_group(9_000,  0.034, 0.088, 0.30)   # mix shifted: SRM + Simpson's paradox
+df = pd.concat([control.assign(arm="control"), treat.assign(arm="treatment")])</code></pre>
+<p><strong>Steps</strong></p>
+<ol><li>Simulate two groups with unequal sizes (a small sample-ratio mismatch planted) and a different segment mix per arm.</li><li>SRM check: chi-square test of the observed arm counts against the intended split (e.g. 50/50).</li><li>Power analysis: sample size per arm to detect your minimum interesting lift (<code>statsmodels.stats.power.NormalIndPower</code>).</li><li>Two-proportion z-test (<code>statsmodels.stats.proportion.proportions_ztest</code>) on overall conversion.</li><li>95% confidence interval on the lift (difference of proportions).</li><li>Segment check: repeat by new vs existing customers. Show the overall result and the within-segment results disagree (Simpson's paradox), and explain why.</li></ol>
+<p><strong>Evaluation.</strong> SRM p-value; z-test p-value and 95% CI for the lift overall and per segment; the achieved power. State the decision rule before looking at results.</p>
+<p><strong>Deliverables.</strong> A notebook plus a one-paragraph recommendation for a product manager (launch / don't launch / re-run, with the reason).</p>
+<p><strong>Interview talking points</strong></p>
+<ul><li>&quot;I caught an SRM and a Simpson's-paradox effect before recommending a launch.&quot;</li><li>Be ready to explain the SRM test, why peeking inflates false positives, and why you segment <em>before</em> trusting the headline.</li></ul>
+<p class="src">Full build with starter code and solutions: <a href="../days/day-14.html">Day 14</a>.</p>
+</div>
+
+<h2 id="p2">P2: Credit default, a rigorous baseline</h2>
+<div class="daymeta"><span class="pill"><a href="../days/day-21.html">Day 21</a></span><span class="pill">pipelines, LR, CV, metrics, thresholds</span></div>
+<div class="card">
+<p><strong>Goal.</strong> Build the most defensible simple model for predicting default, with honest uncertainty and a business-driven threshold.</p>
+<p><strong>Dataset.</strong> German Credit on OpenML (1,000 rows) or <a href="https://www.kaggle.com/c/GiveMeSomeCredit">Give Me Some Credit</a> (Kaggle, needs login).</p>
+<pre><code>from sklearn.datasets import fetch_openml
+from sklearn.model_selection import train_test_split
+data = fetch_openml("credit-g", version=1, as_frame=True)
+X, y = data.data, (data.target == "bad").astype(int)    # 1 = bad credit (default)
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, stratify=y, random_state=42)</code></pre>
+<p><strong>Steps</strong></p>
+<ol><li>EDA: class balance, missing values, categorical vs numeric columns.</li><li>Stratified train/test split (above).</li><li><code>Pipeline(ColumnTransformer(impute+scale numeric, one-hot categorical), LogisticRegression)</code>.</li><li>Tune C (and L1 vs L2) with stratified cross-validation (<code>GridSearchCV</code>, scoring <code>roc_auc</code>).</li><li>Metrics on the test set: ROC-AUC, PR-AUC, F1, each with a bootstrap 95% CI.</li><li>Calibration curve (<code>CalibrationDisplay</code>); recalibrate if needed.</li><li>Choose a threshold from a cost matrix (e.g. a missed default costs 5x a rejected good customer).</li><li>Interpret coefficients as odds ratios.</li></ol>
+<p><strong>Evaluation.</strong> Compare Dummy / LR / L1-LR with CV mean +/- std and bootstrap CIs; calibration plot; expected cost at the chosen threshold.</p>
+<p><strong>Deliverables.</strong> A metrics table (Dummy / LR / L1-LR) plus a threshold recommendation.</p>
+<p><strong>Interview talking points</strong></p>
+<ul><li>Why a bank might deploy LR even if a GBM scores 2 points higher: interpretability, stability, monitoring, model-risk approval.</li><li>Know what a bootstrap CI says about whether 2 AUC points matter.</li></ul>
+<p class="src">Full build with starter code and solutions: <a href="../days/day-21.html">Day 21</a>.</p>
+</div>
+
+<h2 id="p3">P3: Fraud detection with GBMs</h2>
+<div class="daymeta"><span class="pill"><a href="../days/day-28.html">Day 28</a></span><span class="pill">XGBoost/LightGBM/CatBoost, imbalance, PR-AUC</span></div>
+<div class="card">
+<p><strong>Goal.</strong> Detect fraud under extreme imbalance, comparing three boosting libraries and imbalance strategies, with metrics that match how alerts are actually worked.</p>
+<p><strong>Dataset.</strong> <a href="https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud">Kaggle Credit Card Fraud (ULB)</a>, 284,807 transactions, 492 fraud (needs login). Synthetic fallback below.</p>
+<pre><code>import pandas as pd
+df = pd.read_csv("creditcard.csv")           # columns: Time, V1..V28, Amount, Class
+df = df.sort_values("Time")                    # time-aware split
+cut = int(len(df) * 0.8)
+train, test = df.iloc[:cut], df.iloc[cut:]
+
+# Synthetic fallback if you don't have the file:
+from sklearn.datasets import make_classification
+X, y = make_classification(n_samples=100_000, n_features=20, n_informative=8,
+                           weights=[0.998, 0.002], flip_y=0, random_state=0)</code></pre>
+<p><strong>Steps</strong></p>
+<ol><li>Time-aware split: train on the earlier 80%, test on the later 20%.</li><li>Logistic regression baseline (scaled features, class weights).</li><li>XGBoost, LightGBM and CatBoost with the same split.</li><li>Imbalance strategies: none vs class weight (<code>scale_pos_weight</code>) vs SMOTE applied <em>inside</em> CV (imblearn pipeline).</li><li>Report PR-AUC and recall at a fixed alert capacity (e.g. the top 0.1% of scores).</li><li>Early stopping on a validation slice; keep a tuning log.</li><li>SHAP summary: top features.</li></ol>
+<p><strong>Evaluation.</strong> PR-AUC (baseline = prevalence), recall at fixed alert capacity, CIs from bootstrapping the test set; compare strategies on the same split.</p>
+<p><strong>Deliverables.</strong> A comparison table, PR curves, and an &quot;alerts per day vs fraud caught&quot; chart.</p>
+<p><strong>Interview talking points</strong></p>
+<ul><li>Connects directly to Artemis: same model family, but here you show rigor end to end.</li><li>Why accuracy and ROC-AUC mislead here; why a random split leaks; how you'd choose a threshold from analyst capacity.</li></ul>
+<p class="src">Full build with starter code and solutions: <a href="../days/day-28.html">Day 28</a>.</p>
+</div>
+
+<h2 id="p4">P4: Segmentation + explainable risk</h2>
+<div class="daymeta"><span class="pill"><a href="../days/day-35.html">Day 35</a></span><span class="pill">K-Means/DBSCAN, SHAP, reason codes</span></div>
+<div class="card">
+<p><strong>Goal.</strong> Segment customers into business-meaningful groups and generate plain-English reason codes for model decisions.</p>
+<p><strong>Dataset.</strong> Synthetic RFM data (recency, frequency, monetary) plus your P2/P3 model.</p>
+<pre><code>import numpy as np, pandas as pd
+rng = np.random.default_rng(1)
+n = 3000
+seg = rng.choice(3, size=n, p=[0.5, 0.3, 0.2])
+rfm = pd.DataFrame({
+    "recency_days":  np.where(seg == 0, rng.gamma(2, 30, n), np.where(seg == 1, rng.gamma(2, 10, n), rng.gamma(2, 80, n))),
+    "frequency":     np.where(seg == 0, rng.poisson(6, n), np.where(seg == 1, rng.poisson(25, n), rng.poisson(2, n))),
+    "monetary":      np.where(seg == 0, rng.gamma(2, 300, n), np.where(seg == 1, rng.gamma(3, 900, n), rng.gamma(1.5, 150, n))),
+})</code></pre>
+<p><strong>Steps</strong></p>
+<ol><li>Build RFM features; log-transform skewed columns; scale.</li><li>K-Means: choose k by silhouette score; compare with DBSCAN (eps via k-distance plot).</li><li>Profile each segment (mean R/F/M, size) and give it a business name.</li><li>SHAP waterfall for individual decisions of the P2/P3 model.</li><li>Write a function that returns the top 3 reason codes for a prediction, in plain English.</li></ol>
+<p><strong>Evaluation.</strong> Silhouette per k; stability across random seeds; check that reason codes are consistent with the direction of the feature effect.</p>
+<p><strong>Deliverables.</strong> A segment-profile table plus 3 example explanations in plain English.</p>
+<p><strong>Interview talking points</strong></p>
+<ul><li>How SHAP reasons relate to adverse-action notices in credit.</li><li>Why k-means needs scaling and when DBSCAN is better.</li></ul>
+<p class="src">Full build with starter code and solutions: <a href="../days/day-35.html">Day 35</a>.</p>
+</div>
+
+<h2 id="p5">P5: Forecast-driven capacity allocation (your Auto-Nesting story, rebuilt publicly)</h2>
+<div class="daymeta"><span class="pill"><a href="../days/day-42.html">Day 42</a></span><span class="pill">forecasting, LP, PuLP, duals, scenarios</span></div>
+<div class="card">
+<p><strong>Goal.</strong> A safe, public version of the Auto-Nesting logic you can whiteboard without sharing company data: forecast demand, then allocate scarce capacity optimally.</p>
+<p><strong>Dataset.</strong> Synthetic weekly bookings you generate. Setup: 1 vessel per week, capacity 5,000 TEU, 4 product types (contract-dry, spot-dry, contract-reefer, spot-reefer), a reefer plug limit, minimum contract commitments, margin per TEU.</p>
+<pre><code>import numpy as np, pandas as pd
+rng = np.random.default_rng(7)
+weeks = pd.date_range("2023-01-02", periods=156, freq="W-MON")
+t = np.arange(len(weeks))
+season = 1 + 0.2 * np.sin(2 * np.pi * t / 52)
+base = {"contract_dry": 2200, "spot_dry": 1800, "contract_reef": 700, "spot_reef": 500}
+demand = pd.DataFrame({k: (v * season * (1 + 0.003 * t) + rng.normal(0, v * 0.08, len(t))).round()
+                       for k, v in base.items()}, index=weeks)</code></pre>
+<p><strong>Steps</strong></p>
+<ol><li>Forecast weekly demand per product: seasonal naive vs LightGBM with lag features, using rolling-origin backtests.</li><li>Build the LP: maximize sum(margin_i * x_i) subject to total capacity, reefer plug limit, x_i &lt;= forecast demand_i, x_i &gt;= contract minimum.</li><li>Solve with PuLP (<code>pulp.LpProblem(&quot;alloc&quot;, pulp.LpMaximize)</code>, CBC solver).</li><li>Read the dual values: the value of one more TEU and of one more reefer plug.</li><li>Scenarios: demand -20% / base / +20%; compare allocations and profit.</li><li>Compare with a first-come-first-served baseline to quantify uplift.</li></ol>
+<p><strong>Evaluation.</strong> Forecast: WAPE or MAE vs seasonal naive across backtest folds. Optimization: objective value, binding constraints, uplift % vs FCFS across scenarios.</p>
+<p><strong>Deliverables.</strong> A notebook, a scenario table and uplift % vs FCFS.</p>
+<p><strong>Interview talking points</strong></p>
+<ul><li>The LP in one breath: variables, objective, constraints; what the shadow prices mean to a planner.</li><li>How forecast error flows into the plan (scenarios, buffers); what happens if the LP is infeasible.</li><li>This is the version of Auto-Nesting you can draw on a whiteboard (see Day 89 for the defense questions).</li></ul>
+<p class="src">Full build with starter code and solutions: <a href="../days/day-42.html">Day 42</a>.</p>
+</div>
+
+<h2 id="p6">P6: Neural nets vs GBMs + CNN</h2>
+<div class="daymeta"><span class="pill"><a href="../days/day-49.html">Day 49</a></span><span class="pill">PyTorch, training loops, regularization</span></div>
+<div class="card">
+<p><strong>Goal.</strong> Show you know when deep learning does and does not help on tabular data, and that you can train a CNN properly.</p>
+<p><strong>Dataset.</strong> P2 data (German Credit, as in P2) plus <code>torchvision.datasets.FashionMNIST</code>.</p>
+<pre><code>import torch, torchvision
+from torchvision import transforms
+tfm = transforms.ToTensor()
+train_ds = torchvision.datasets.FashionMNIST("data", train=True, download=True, transform=tfm)
+test_ds  = torchvision.datasets.FashionMNIST("data", train=False, download=True, transform=tfm)
+train_dl = torch.utils.data.DataLoader(train_ds, batch_size=128, shuffle=True)</code></pre>
+<p><strong>Steps</strong></p>
+<ol><li>MLP on the P2 data: batch norm, dropout, AdamW, early stopping on a validation split.</li><li>Compare it with XGBoost on identical splits, with CIs.</li><li>Write an honest conclusion (is the gap real? what does the MLP cost to tune?).</li><li>Small CNN on FashionMNIST: conv blocks, a training loop with train/val curves.</li><li>ResNet18 transfer learning (<code>torchvision.models.resnet18(weights=&quot;DEFAULT&quot;)</code>, replace the final layer, adapt the input).</li></ol>
+<p><strong>Evaluation.</strong> Test accuracy / AUC with spread across seeds; training curves showing over/underfitting; parameter counts and training time.</p>
+<p><strong>Deliverables.</strong> A write-up with tables and curves.</p>
+<p><strong>Interview talking points</strong></p>
+<ul><li>&quot;I know when <em>not</em> to use deep learning&quot;: on small tabular data GBMs are usually as good with less tuning.</li><li>Be able to explain the training loop line by line.</li></ul>
+<p class="src">Full build with starter code and solutions: <a href="../days/day-49.html">Day 49</a>.</p>
+</div>
+
+<h2 id="p7">P7: Banking intent classifier</h2>
+<div class="daymeta"><span class="pill"><a href="../days/day-56.html">Day 56</a> · <a href="../days/day-62.html">Day 62</a></span><span class="pill">TF-IDF, embeddings, XGBoost, BERT fine-tune</span></div>
+<div class="card">
+<p><strong>Goal.</strong> A structured version of the Artemis decision: measure every alternative on the same data.</p>
+<p><strong>Dataset.</strong> <a href="https://huggingface.co/datasets/PolyAI/banking77">PolyAI/banking77</a> (13,083 customer-service queries, 77 intents).</p>
+<pre><code>from datasets import load_dataset
+ds = load_dataset("PolyAI/banking77")
+train, test = ds["train"], ds["test"]
+print(train[0], train.features["label"].names[:5])</code></pre>
+<p><strong>Steps</strong></p>
+<ol><li>TF-IDF + logistic regression baseline.</li><li>Sentence embeddings (e.g. <code>sentence-transformers/all-MiniLM-L6-v2</code>) + logistic regression.</li><li>Same embeddings + XGBoost.</li><li>Day 62: fine-tuned DistilBERT.</li><li>Zero-shot LLM on 200 samples, with latency and cost measured.</li><li>Confusion analysis: which intent pairs are confused and why.</li></ol>
+<p><strong>Evaluation.</strong> Macro-F1 (not just accuracy), p95 latency, cost per 1k messages, and the top confusion pairs.</p>
+<p><strong>Deliverables.</strong> A comparison table with all of those columns and the confusion pairs.</p>
+<p><strong>Interview talking points</strong></p>
+<ul><li>A structured version of the Artemis decision, with every alternative measured.</li><li>Know the trade-off triangle: accuracy vs latency vs cost, and when each model wins.</li></ul>
+<p class="src">Full build with starter code and solutions: <a href="../days/day-56.html">Day 56</a> · <a href="../days/day-62.html">Day 62</a>.</p>
+</div>
+
+<h2 id="p8">P8: LoRA structured-extraction LLM</h2>
+<div class="daymeta"><span class="pill"><a href="../days/day-65.html">Day 65</a></span><span class="pill">PEFT/LoRA, SFT, JSON eval</span></div>
+<div class="card">
+<p><strong>Goal.</strong> Fine-tune a small LLM to convert messy rate lines to JSON and measure it against zero-shot and few-shot prompting.</p>
+<p><strong>Dataset.</strong> Synthetic &quot;messy rate lines to JSON&quot; data you generate (about 1,000 examples). Model: <a href="https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct">Qwen2.5-0.5B-Instruct</a> on a free Colab T4.</p>
+<pre><code>import random, json
+random.seed(0)
+ports = ["SGSIN", "NLRTM", "INMAA", "USNYC", "DEHAM"]
+def make_example():
+    o, d = random.sample(ports, 2)
+    rate = random.choice([850, 1200, 1475, 2100])
+    cur = random.choice(["USD", "EUR"])
+    messy = random.choice([f"{o}-&gt;{d} 20ft {cur}{rate} all-in",
+                           f"from {o} to {d}: {rate} {cur} / 20GP",
+                           f"{o}/{d}  20' {rate}{cur} incl BAF"])
+    target = {"origin": o, "destination": d, "container": "20GP", "rate": rate, "currency": cur}
+    return {"input": messy, "output": json.dumps(target)}
+data = [make_example() for _ in range(1000)]</code></pre>
+<p><strong>Steps</strong></p>
+<ol><li>Generate ~1,000 examples with several messy formats; split train/val/test (hold out a format to test generalization).</li><li>Evaluate base model zero-shot and few-shot.</li><li>LoRA fine-tune with <code>peft.LoraConfig(r=8, target_modules=[&quot;q_proj&quot;,&quot;v_proj&quot;])</code> and <code>trl.SFTTrainer</code>.</li><li>Evaluate the fine-tuned model.</li><li>Error analysis: which fields and formats fail.</li></ol>
+<p><strong>Evaluation.</strong> JSON validity % and field-level exact match for the three approaches; token cost and latency.</p>
+<p><strong>Deliverables.</strong> A results table, error analysis, and the LoRA config.</p>
+<p><strong>Interview talking points</strong></p>
+<ul><li>The Rate Card conversion question &quot;why not fine-tune?&quot; answered with data.</li><li>Know the LoRA parameter-count arithmetic and why a held-out format matters.</li></ul>
+<p class="src">Full build with starter code and solutions: <a href="../days/day-65.html">Day 65</a>.</p>
+</div>
+
+<h2 id="p9">P9: Hybrid semantic search</h2>
+<div class="daymeta"><span class="pill"><a href="../days/day-69.html">Day 69</a></span><span class="pill">FAISS, BM25, RRF, reranking, IR metrics</span></div>
+<div class="card">
+<p><strong>Goal.</strong> Build a search over bank FAQs that combines dense and lexical retrieval, and evaluate it properly.</p>
+<p><strong>Dataset.</strong> About 200 public bank FAQ answers that you scrape or save yourself (check each site's terms; use only public pages). Fallback: write 40 FAQ entries yourself, or use banking77 queries as the question set.</p>
+<pre><code>import faiss, numpy as np
+from sentence_transformers import SentenceTransformer
+from rank_bm25 import BM25Okapi
+model = SentenceTransformer("BAAI/bge-small-en-v1.5")
+emb = model.encode(chunks, normalize_embeddings=True).astype("float32")
+index = faiss.IndexFlatIP(emb.shape[1]); index.add(emb)
+bm25 = BM25Okapi([c.lower().split() for c in chunks])</code></pre>
+<p><strong>Steps</strong></p>
+<ol><li>Collect and chunk the FAQ text.</li><li>Dense retrieval (bge-small + FAISS) and BM25.</li><li>Fuse with Reciprocal Rank Fusion (score = sum 1/(60 + rank)).</li><li>Rerank the top candidates with a cross-encoder.</li><li>Write a 50-query golden set mapping queries to the correct passage(s).</li></ol>
+<p><strong>Evaluation.</strong> Recall@5, MRR, nDCG@10 and latency for dense, BM25, hybrid and hybrid+rerank.</p>
+<p><strong>Deliverables.</strong> A metrics table, latency numbers, and a short analysis of where each method fails.</p>
+<p><strong>Interview talking points</strong></p>
+<ul><li>Why hybrid search beats either alone on mixed queries (names/codes vs paraphrases).</li><li>How you'd build the golden set cheaply.</li></ul>
+<p class="src">Full build with starter code and solutions: <a href="../days/day-69.html">Day 69</a>.</p>
+</div>
+
+<h2 id="p10">P10: Evaluated RAG assistant</h2>
+<div class="daymeta"><span class="pill"><a href="../days/day-75.html">Day 75</a></span><span class="pill">LangChain, advanced RAG, RAG eval</span></div>
+<div class="card">
+<p><strong>Goal.</strong> SmartSOP done with a measurable eval story: a policy Q&amp;A assistant with citations and an honest &quot;I don't know&quot;.</p>
+<p><strong>Dataset.</strong> Public bank policy PDFs (for example public regulator or bank policy documents such as the <a href="https://www.consumerfinance.gov/">CFPB</a> and <a href="https://www.rbi.org.in/">RBI</a> sites; check the terms and use only public documents).</p>
+<pre><code>from langchain_community.document_loaders import PyPDFLoader
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+docs = PyPDFLoader("policy.pdf").load()
+splitter = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=120)
+chunks = splitter.split_documents(docs)         # each keeps page metadata for citations</code></pre>
+<p><strong>Steps</strong></p>
+<ol><li>Structure-aware chunking with metadata (document, section, page).</li><li>Hybrid retrieval with a reranker (reuse P9).</li><li>Citation-enforced prompt, with an explicit &quot;I don't know&quot; path when retrieval score is low.</li><li>Build a golden set of questions with reference answers and source passages.</li><li>Evaluate context recall, faithfulness and answer correctness (e.g. with RAGAS or an LLM judge calibrated on a human-labelled sample).</li><li>Advanced-RAG ablations: query rewriting, parent-document retrieval, reranking on/off.</li></ol>
+<p><strong>Evaluation.</strong> A metrics table per ablation; unanswerable questions included to test refusal.</p>
+<p><strong>Deliverables.</strong> Repo with the pipeline, golden set, eval script and results.</p>
+<p><strong>Interview talking points</strong></p>
+<ul><li>SmartSOP done with a measurable eval story: chunking choice tied to retrieval recall; hallucination control layers.</li><li>Be ready for: how was it evaluated, and what would you do with a bigger golden set.</li></ul>
+<p class="src">Full build with starter code and solutions: <a href="../days/day-75.html">Day 75</a>.</p>
+</div>
+
+<h2 id="p11">P11: LangGraph dispute agent</h2>
+<div class="daymeta"><span class="pill"><a href="../days/day-81.html">Day 81</a></span><span class="pill">LangGraph, tools, HITL, checkpointing, agent eval</span></div>
+<div class="card">
+<p><strong>Goal.</strong> An agent that investigates a transaction dispute with tools and escalates to a human for high-value refunds.</p>
+<p><strong>Dataset.</strong> A mock SQLite database (customers, transactions, cases) plus policy documents; you generate both.</p>
+<pre><code>import sqlite3
+con = sqlite3.connect("bank.db")
+con.executescript("""
+CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT, tier TEXT);
+CREATE TABLE transactions (id INTEGER PRIMARY KEY, customer_id INTEGER, merchant TEXT,
+                           amount REAL, ts TEXT, status TEXT);
+CREATE TABLE cases (id INTEGER PRIMARY KEY AUTOINCREMENT, txn_id INTEGER, kind TEXT, status TEXT);
+INSERT INTO customers VALUES (1,'Asha','gold'),(2,'Ravi','basic');
+INSERT INTO transactions VALUES (101,1,'ShopCo',2500,'2026-01-03','posted'),
+                                (102,1,'TravelX',7200,'2026-01-05','posted');
+""")</code></pre>
+<p><strong>Steps</strong></p>
+<ol><li>Flow: intake &rarr; classify dispute type &rarr; retrieve policy &rarr; tools (<code>get_transaction</code>, <code>get_customer</code>, <code>open_case</code>, <code>issue_refund</code>) &rarr; decide &rarr; human-in-the-loop interrupt if refund &gt; ₹5,000 &rarr; respond.</li><li>Implement as a LangGraph <code>StateGraph</code> with a SQLite checkpointer.</li><li>Add retries, a max-steps guard, and tool-argument validation.</li><li>Add an injection test: a dispute message that tries to override instructions.</li><li>Write 20 scripted scenarios with expected tool sequences and outcomes.</li></ol>
+<p><strong>Evaluation.</strong> Task success rate, correct tool sequence, average steps, cost per case, and whether the interrupt fires for every refund above the limit.</p>
+<p><strong>Deliverables.</strong> Graph code, scenario suite, results table and a failure analysis.</p>
+<p><strong>Interview talking points</strong></p>
+<ul><li>&quot;Workflow first, agentic only where steps are unpredictable.&quot;</li><li>Know why you need a checkpointer for human-in-the-loop, and how you stop loops.</li></ul>
+<p class="src">Full build with starter code and solutions: <a href="../days/day-81.html">Day 81</a>.</p>
+</div>
+
+<h2 id="capstone">Capstone: Complaint Resolution Copilot</h2>
+<div class="daymeta"><span class="pill"><a href="../days/day-85.html">Day 85</a> · <a href="../days/day-86.html">Day 86</a> · <a href="../days/day-87.html">Day 87</a></span><span class="pill">all of the above + FastAPI, MLflow, monitoring</span></div>
+<div class="card">
+<p><strong>Goal / story.</strong> A bank receives thousands of customer messages a day. The copilot classifies them, answers policy questions with citations, investigates transaction disputes with tools, and drafts responses. A human approves high-impact actions.</p>
+<p><strong>Dataset.</strong> <a href="https://huggingface.co/datasets/PolyAI/banking77">banking77</a> for intents, and/or <a href="https://www.consumerfinance.gov/data-research/consumer-complaints/">CFPB consumer complaints</a> (public data, downloadable), plus public policy documents for RAG.</p>
+<pre><code>from datasets import load_dataset
+intents = load_dataset("PolyAI/banking77")      # same loader as P7
+# CFPB complaints: download the CSV from the CFPB complaint database page above,
+# then: complaints = pd.read_csv("complaints.csv", usecols=["Product", "Issue", "Consumer complaint narrative"]).dropna()</code></pre>
+<p><strong>Architecture</strong></p>
+<pre><code>            ┌──────────────┐
+message ──▶ │ FastAPI /chat│
+            └──────┬───────┘
+                   ▼
+        ┌─────────────────────┐   cheap, fast, measurable
+        │ Intent classifier   │◀─ (P7: embeddings+LR or DistilBERT)
+        └────────┬────────────┘
+     ┌───────────┼──────────────┬──────────────┐
+     ▼           ▼              ▼              ▼
+  FAQ/policy   Dispute       Fraud-risk     Escalate
+  RAG (P10)    agent (P11)   score (P3)     to human
+     └───────────┴──────┬───────┴──────────────┘
+                        ▼
+            Guardrails (PII, injection, schema)
+                        ▼
+            HITL approval for refunds/blocks
+                        ▼
+      Response + citations + audit log (MLflow/JSON)</code></pre>
+<p><strong>Steps</strong></p>
+<ol>
+<li><a href="../days/day-85.html">Day 85:</a> design doc, the intent classifier (from P7) and the FastAPI skeleton with a <code>/chat</code> endpoint.</li>
+<li><a href="../days/day-86.html">Day 86:</a> integrate the RAG component (P10) and the LangGraph dispute agent (P11), and the router that picks between them.</li>
+<li><a href="../days/day-87.html">Day 87:</a> guardrails (PII masking, injection checks, output schema), evaluation suite, latency and cost logging, polish, README and resume rewrite.</li>
+</ol>
+<p><strong>Evaluation.</strong> Classification metrics (macro-F1), RAG metrics (context recall, faithfulness), agent success rate on scripted scenarios, plus latency and cost per request, and a drift-monitoring stub (PSI on the intent distribution).</p>
+<p><strong>Deliverables (must-haves).</strong></p>
+<ul>
+<li>Design doc.</li>
+<li>Eval suite (classification metrics + RAG metrics + agent success).</li>
+<li>Latency and cost per request.</li>
+<li>Drift monitoring stub (PSI on intent distribution).</li>
+<li>README with trade-offs and limitations.</li>
+</ul>
+<p><strong>Interview pitch.</strong> It combines classical ML, NLP, embeddings, RAG, LangGraph, a fraud model, and production concerns. Each component is chosen for a reason and measured. Pair it with the design framework on <a href="../days/day-88.html">Day 88</a>.</p>
+</div>
+
+<div class="pager"><a href="gap-analysis.html">← Gap analysis</a><a href="interview-bank.html">Interview bank →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Projects</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

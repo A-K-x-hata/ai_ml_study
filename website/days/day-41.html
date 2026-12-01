@@ -1,0 +1,437 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 41 · Solving LPs in Python: duals &amp; MILP</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-42.html">Day 42 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 6 · Real-world ML, time series, OR / LP · Week 6</p>
+<h1>Day 41: Solving LPs in Python: duals &amp; MILP</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Optimization</span><span class="pill">Links to: Auto-Nesting shadow prices, forecast uncertainty</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="41"> Mark Day 41 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#setup">Setup</a></li>
+<li><a href="#read">Reading: linprog, PuLP, reading a solution, shadow prices, sensitivity, MILP, uncertainty</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 40 flashcards (vertex theorem, four outcomes, simplex pivot)</td></tr>
+<tr><td>35 min</td><td>Read the 7 sections. Re-compute each worked number by hand or in a REPL.</td></tr>
+<tr><td>50 min</td><td>Practice tasks 1–4 in a notebook</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud, then model answers</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>How to pass an LP to <code>scipy.optimize.linprog</code> and to PuLP, and read the result.</li>
+<li>Which constraints are binding, and what slack, reduced cost and shadow price mean.</li>
+<li>What "one more unit of capacity is worth ₹X" means, and when that number stops being valid.</li>
+<li>When you need integers (MILP), why branch-and-bound is slower, and why rounding an LP is dangerous.</li>
+<li>Three ways to handle a forecast that is only ±20% right.</li>
+</ul></div>
+
+<h2 id="setup">Setup</h2>
+<pre><code>pip install scipy numpy pandas matplotlib "pulp&gt;=2.7"
+mkdir -p week06 &amp;&amp; touch week06/day41_lp_python.ipynb</code></pre>
+<p>PuLP ships with the open-source CBC solver, so no extra install is needed.</p>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. <code>scipy.optimize.linprog</code>: the matrix form</h3>
+<p><strong>Intuition.</strong> A solver doesn't read English. It reads three arrays: the objective coefficients <code>c</code>, the constraint matrix <code>A_ub</code> with its limits <code>b_ub</code>, and the variable bounds. Your job is to translate a formulation into those arrays.</p>
+<div class="formula">minimize     cᵀx
+subject to   A_ub · x ≤ b_ub
+             A_eq · x = b_eq
+             lower ≤ x ≤ upper          (default bounds: 0 ≤ x &lt; ∞)</div>
+<p>Three translation rules cover almost everything:</p>
+<ul>
+<li><strong>Maximise:</strong> pass <code>-c</code>, then negate <code>res.fun</code>.</li>
+<li><strong>"≥" constraint:</strong> multiply by −1. <code>x + y ≥ 10</code> becomes <code>-x - y ≤ -10</code>.</li>
+<li><strong>Simple bounds (x ≤ 4, x ≥ 100):</strong> use <code>bounds</code>, not rows of <code>A_ub</code>. Solvers treat bounds more efficiently, and bound duals are reported separately (section 3).</li>
+</ul>
+<p><strong>Worked example</strong> (yesterday's LP, Max 3x + 5y, x ≤ 4, 2y ≤ 12, 3x + 2y ≤ 18):</p>
+<pre><code>import numpy as np
+from scipy.optimize import linprog
+
+c    = np.array([3, 5])
+A_ub = np.array([[1, 0], [0, 2], [3, 2]])
+b_ub = np.array([4, 12, 18])
+
+res = linprog(-c, A_ub=A_ub, b_ub=b_ub, bounds=[(0, None), (0, None)], method="highs")
+print(res.status, res.message)       # 0  Optimization terminated successfully...
+print(res.x, -res.fun)               # [2. 6.]  36.0
+print(res.slack)                     # [2. 0. 0.]   unused amount of each resource
+print(-res.ineqlin.marginals)        # [0.  1.5 1. ]  shadow prices (sign-flipped, see below)</code></pre>
+<p>Always check <code>res.status</code> (0 optimal, 2 infeasible, 3 unbounded) before using <code>res.x</code>. If the status isn't 0, <code>res.x</code> may be <code>None</code>, and silently using it is the classic production bug.</p>
+<p><strong>Where it's used.</strong> <code>linprog</code> is perfect for small to medium dense LPs, quick experiments, and unit tests. It has no named variables, so a 200-variable model written as index arithmetic becomes unreadable. That's why we also use PuLP.</p>
+
+<h3>2. PuLP: modelling with names</h3>
+<p><strong>Intuition.</strong> PuLP lets you write the model nearly as you'd write it on paper: variables with names, an objective expression, and constraints as Python comparisons. It then writes the model to a file and calls a solver (CBC by default; HiGHS, GLPK, Gurobi, CPLEX are also available).</p>
+<pre><code>import pulp
+
+prob = pulp.LpProblem("factory", pulp.LpMaximize)
+x = pulp.LpVariable("x", lowBound=0)
+y = pulp.LpVariable("y", lowBound=0)
+
+prob += 3 * x + 5 * y, "profit"          # the first expression added is the objective
+prob += x &lt;= 4,           "c1_x_cap"
+prob += 2 * y &lt;= 12,      "c2_y_cap"
+prob += 3 * x + 2 * y &lt;= 18, "c3_machine"
+
+prob.solve(pulp.PULP_CBC_CMD(msg=False))
+print(pulp.LpStatus[prob.status])        # 'Optimal'
+print(x.value(), y.value(), pulp.value(prob.objective))   # 2.0 6.0 36.0
+
+for name, con in prob.constraints.items():
+    print(name, "slack =", con.slack, " dual =", con.pi)</code></pre>
+<p>Key points:</p>
+<ul>
+<li><code>pulp.LpStatus[prob.status]</code> returns <code>'Optimal'</code>, <code>'Infeasible'</code>, <code>'Unbounded'</code>, <code>'Not Solved'</code> or <code>'Undefined'</code>. Check it.</li>
+<li><strong>Name your constraints.</strong> A dual or slack is only useful if you know which constraint it belongs to.</li>
+<li>For many similar variables use <code>pulp.LpVariable.dicts("x", products, lowBound=0)</code> and <code>pulp.lpSum(...)</code>, as in the vessel model in Task 3.</li>
+<li>Integer variables: <code>cat="Integer"</code> or <code>cat="Binary"</code>. This turns the LP into a MILP (section 6) and the solver switches to branch-and-bound.</li>
+<li><strong>Sign conventions of duals can differ across solvers and between maximise and minimise.</strong> Never trust a sign you haven't verified. The safe test: add 1 to the right-hand side, re-solve, and see how the objective changed. Section 3 shows how.</li>
+</ul>
+<div class="table-wrap"><table>
+<tr><th></th><th><code>linprog</code></th><th>PuLP</th><th>OR-Tools (mention)</th></tr>
+<tr><td>Style</td><td>Arrays</td><td>Algebraic modelling with names</td><td>Google's toolkit: LP, MILP, constraint programming, routing</td></tr>
+<tr><td>Integers</td><td>Use <code>scipy.optimize.milp</code></td><td>Built in</td><td>Built in</td></tr>
+<tr><td>Best for</td><td>Small tests, quick checks</td><td>Business models, readable code</td><td>Scheduling and routing; very large models</td></tr>
+<tr><td>Solver</td><td>HiGHS</td><td>CBC (default), others pluggable</td><td>GLOP, CP-SAT, SCIP, …</td></tr>
+</table></div>
+
+<h3>3. Reading a solution: slack, binding, reduced cost, shadow price</h3>
+<p>Getting <code>x = (2, 6), Z = 36</code> is the beginning, not the end. The value to the business sits in four more numbers.</p>
+<p><strong>Slack and binding.</strong> The slack of a "≤" constraint is how much of the resource is left over. A constraint is <strong>binding</strong> if slack = 0 (the resource is fully used). Here: constraint 1 (x ≤ 4) has x = 2, slack 2, <em>not binding</em>. Constraints 2 and 3 have slack 0, <em>binding</em>. Binding constraints are the bottlenecks.</p>
+<p><strong>Shadow price (dual value).</strong> The change in the optimal objective per unit increase of a constraint's right-hand side.</p>
+<div class="formula">shadow price of constraint i  =  ∂Z* / ∂bᵢ</div>
+<p><strong>Worked example.</strong> Raise the limit in constraint 2 from 2y ≤ 12 to 2y ≤ 13 (one more unit of the resource). New optimum: y = 6.5, x = (18 − 13)/3 = 1.667, Z = 5 + 32.5 = 37.5. Gain = 1.5. So the shadow price of constraint 2 is 1.5. For constraint 3 raise 18 → 19: y = 6, x = (19 − 12)/3 = 2.333, Z = 7 + 30 = 37. Gain = 1. Shadow price 1. For constraint 1 (not binding), one more unit of x-capacity changes nothing: price 0.</p>
+<div class="formula">Shadow prices:  c1 = 0,  c2 = 1.5,  c3 = 1
+Rule: non-binding constraint  ⇒  shadow price = 0   (complementary slackness)</div>
+<p>This is exactly the "0, 1.5, 1" in the source quiz, and it matches the simplex objective row you saw yesterday.</p>
+<p><strong>The business reading.</strong> "One more unit of resource 2 is worth 1.5 units of profit. If extending it costs less than 1.5, do it. If it costs more, don't." This is how an LP justifies capex, overtime and extra vessel slots, and why interviewers love shadow prices.</p>
+<p><strong>Limits of a shadow price.</strong> It is valid only for <em>small</em> changes, as long as the same set of constraints stays binding. In the vessel model below, an extra TEU is worth ₹120 only up to +50 TEU, after which the best-margin product runs out of demand and the price changes.</p>
+<p><strong>Reduced cost.</strong> The same idea for variables. The reduced cost of a variable is how much the objective changes per unit if you force a variable that is <em>currently at a bound</em> (usually 0) to move one unit away from the bound. A product that isn't produced has reduced cost = how much its margin would have to improve before it enters the plan. In <code>linprog</code> these live in <code>res.lower.marginals</code> and <code>res.upper.marginals</code>; in PuLP <code>var.dj</code>.</p>
+<div class="table-wrap"><table>
+<tr><th>Quantity</th><th>Belongs to</th><th>Meaning</th><th><code>linprog</code> (HiGHS)</th></tr>
+<tr><td>Slack</td><td>Constraint</td><td>Unused resource</td><td><code>res.slack</code></td></tr>
+<tr><td>Shadow price</td><td>Constraint</td><td>Gain in Z per extra unit of RHS</td><td><code>-res.ineqlin.marginals</code> for a maximise problem</td></tr>
+<tr><td>Reduced cost</td><td>Variable at a bound</td><td>Gain in Z per unit pushed off its bound</td><td><code>res.lower.marginals</code>, <code>res.upper.marginals</code> (minimise-form signs)</td></tr>
+</table></div>
+<div class="warn"><strong>Pitfall: signs.</strong> <code>linprog</code> reports marginals for the <em>minimisation</em> problem you actually passed (<code>-c</code>). They are ≤ 0 for "≤" constraints in that form. For a maximise problem you flip the sign to get the economic shadow price (≥ 0 for "≤" constraints). Verify once with the "add 1 and re-solve" test, then you can trust it.</div>
+
+<p><strong>The vessel allocation example (Day 39's formulation, solved).</strong> One vessel, four products, margin per TEU in ₹: contract-dry 120, spot-dry 200, contract-reefer 260, spot-reefer 400. Capacity 1,000 TEU, reefer plugs 150. Demand caps (forecast) and contract minimums: contract-dry 100–400, spot-dry 0–500, contract-reefer 40–120, spot-reefer 0–200.</p>
+<p>The optimum (from the solver; recheck in Task 3):</p>
+<div class="table-wrap"><table>
+<tr><th>Product</th><th>Margin</th><th>Bounds</th><th>Allocated</th><th>Status</th></tr>
+<tr><td>contract-dry</td><td>120</td><td>100–400</td><td>350</td><td>between bounds (the "marginal" product)</td></tr>
+<tr><td>spot-dry</td><td>200</td><td>0–500</td><td>500</td><td>at demand ceiling</td></tr>
+<tr><td>contract-reefer</td><td>260</td><td>40–120</td><td>40</td><td>at contract minimum</td></tr>
+<tr><td>spot-reefer</td><td>400</td><td>0–200</td><td>110</td><td>takes all remaining plugs</td></tr>
+</table></div>
+<p>Total = 1,000 TEU (capacity binding), reefers = 150 (plugs binding), profit = ₹196,400. Reading the duals:</p>
+<ul>
+<li><strong>Vessel capacity: ₹120 per TEU.</strong> The extra TEU would go to the cheapest product still flexible, contract-dry (₹120). Valid up to +50 TEU, when contract-dry reaches its 400 ceiling.</li>
+<li><strong>Reefer plugs: ₹280 per plug.</strong> An extra plug lets one more TEU switch from contract-dry (120) to spot-reefer (400): 400 − 120 = ₹280. Valid until spot-reefer hits its 200 demand ceiling (plugs up to 240).</li>
+<li><strong>Spot-dry demand ceiling: ₹80 per TEU</strong> (200 − 120): evidence on how much a better forecast or more spot sales would be worth.</li>
+<li><strong>Contract-reefer minimum: costs ₹140 per TEU</strong> (a reefer plug is worth 400 on spot but we use it on a 260 contract: 400 − 260). That is the price of the commitment. Account for it in contract negotiation.</li>
+</ul>
+<p>Every one of these numbers is something a commercial team can act on. That's what "interpreting the solution" means.</p>
+
+<h3>4. Sensitivity analysis</h3>
+<p><strong>Intuition.</strong> The inputs of an LP (margins, capacities, forecasts) are estimates. Sensitivity analysis asks: how far can an input move before the plan changes?</p>
+<ul>
+<li><strong>RHS ranging:</strong> over what range of a limit does its shadow price stay valid? (Vessel capacity: 1,000 to 1,050.)</li>
+<li><strong>Objective ranging:</strong> over what range of a margin does the current plan stay optimal? In yesterday's LP, the plan (2, 6) stays optimal for any y-margin ≥ 2 (with x-margin 3). Below 2, the optimum jumps to (4, 3).</li>
+</ul>
+<p>Most solvers don't print the ranges directly (CBC and HiGHS only partly). The robust do-it-yourself method is a <strong>parameter sweep</strong>: re-solve in a loop with the input varied, and tabulate the objective and the plan. It is cheap, because LPs are fast, and it is what you'll do for demand scenarios on Day 42.</p>
+<pre><code>for cap in range(900, 1201, 50):
+    r = solve_vessel(capacity=cap)
+    print(cap, r.profit, r.plan)</code></pre>
+<p>The profit curve is <strong>piecewise linear and concave</strong> in the right-hand side (for a maximisation): slope = shadow price, and the slope gets smaller as capacity grows (diminishing returns). That is a good thing to say out loud in an interview.</p>
+
+<h3>5. When the LP is fine and when you need integers</h3>
+<p>LP assumes divisibility: variables can be 3.75. Often that's fine: 3,742.6 TEU is effectively 3,743, and rounding changes profit by a negligible amount. It is not fine when the decision is a <strong>yes/no or a count of indivisible things</strong>: open a warehouse or not, assign this vessel to this route, hire 3.4 analysts, run a minimum batch of 500 or none at all.</p>
+<div class="table-wrap"><table>
+<tr><th>Situation</th><th>Model</th></tr>
+<tr><td>Quantities large vs. the unit (thousands of TEU, ₹ crores)</td><td>LP, then round</td></tr>
+<tr><td>Small counts (people, trucks, machines)</td><td>Integer variables (MILP)</td></tr>
+<tr><td>Yes/no decisions (open, assign, select)</td><td>Binary variables (0/1)</td></tr>
+<tr><td>Fixed set-up cost, or "if used then at least L"</td><td>Binary switch + big-M (below)</td></tr>
+</table></div>
+
+<h3>6. Integer programming (MILP) and branch-and-bound</h3>
+<p><strong>Why not just round the LP?</strong> A tiny example makes the point. Maximise 8x + 5y subject to x + y ≤ 6, 9x + 5y ≤ 45, x and y integers ≥ 0.</p>
+<ul>
+<li>LP relaxation (drop integrality): x = 3.75, y = 2.25, Z = 41.25. This is the <strong>upper bound</strong> on any integer answer.</li>
+<li>Round to nearest: (4, 2) breaks 9x + 5y ≤ 45 (36 + 10 = 46). Infeasible.</li>
+<li>Round down: (3, 2), Z = 34. Feasible, but not optimal.</li>
+<li>True integer optimum: (5, 0), Z = 40. It is not even close to the rounded LP solution.</li>
+</ul>
+<p>Rounding can produce infeasible plans <em>and</em> poor feasible ones. For small counts it isn't safe.</p>
+<p><strong>Branch-and-bound (high level).</strong> Solve the LP relaxation. If the answer is all-integer, done. If not, pick a fractional variable (say x = 3.75) and <em>branch</em>: create two sub-problems, x ≤ 3 and x ≥ 4 (this cuts off 3.75 and removes no integer point). Solve each LP. Keep the best integer solution found so far (the <strong>incumbent</strong>). <em>Prune</em> any branch whose LP bound is no better than the incumbent, because no integer solution inside it can win.</p>
+<div class="table-wrap"><table>
+<tr><th>Node</th><th>LP solution</th><th>Z</th><th>Action</th></tr>
+<tr><td>Root</td><td>(3.75, 2.25)</td><td>41.25</td><td>Branch on x</td></tr>
+<tr><td>x ≤ 3</td><td>(3, 3)</td><td>39</td><td>Integer. Incumbent = 39.</td></tr>
+<tr><td>x ≥ 4</td><td>(4, 1.8)</td><td>41</td><td>Branch on y</td></tr>
+<tr><td>x ≥ 4, y ≥ 2</td><td>none</td><td>-</td><td>Infeasible, prune</td></tr>
+<tr><td>x ≥ 4, y ≤ 1</td><td>(4.44, 1)</td><td>40.56</td><td>Better than 39, branch on x</td></tr>
+<tr><td>x ≥ 5, y ≤ 1</td><td>(5, 0)</td><td>40</td><td>Integer. Incumbent = 40.</td></tr>
+<tr><td>x = 4, y ≤ 1</td><td>(4, 1)</td><td>37</td><td>Worse than 40, prune</td></tr>
+</table></div>
+<p>Result: (5, 0), Z = 40, matching the brute-force check. Real solvers add <strong>cutting planes</strong>, heuristics and clever branching rules, but the skeleton is this tree.</p>
+<p><strong>Why MILP is harder.</strong> The feasible set is no longer convex (it's a scatter of points), so the vertex theorem and "local optimum = global optimum" no longer apply. In the worst case the tree has 2ⁿ leaves for n binaries. LP is solvable in polynomial time; general MILP is NP-hard. Practical consequences: run times are unpredictable, so set <code>timeLimit</code> and a <code>gapRel</code> (accept a solution within 1% of the bound) and report the <strong>optimality gap</strong> = (bound − incumbent) / incumbent.</p>
+<p><strong>Modelling a fixed charge with a binary and big-M.</strong> "Opening the reefer service costs ₹30,000 once; if open, between 40 and 150 reefer TEU":</p>
+<div class="formula">z ∈ {0, 1}                            (1 = service open)
+reefer_TEU ≤ 150·z                    (if z = 0 no reefers; 150 is the "big M")
+reefer_TEU ≥ 40·z                     (if open, at least 40)
+profit = margins − 30,000·z</div>
+<p>In the vessel example the reefer service earns ₹196,400 − 30,000 = ₹166,400 with it, and ₹148,000 without it (dry cargo only). It's worth opening. If the fixed cost were above ₹48,400 (the difference), the solver would shut it. (For illustration this assumes the 40 TEU reefer contract can be declined without penalty.) Keep big-M values as small as the real data allows: a huge M (1e9) makes the LP relaxation weak and the solver slow, and causes numerical trouble.</p>
+<pre><code>z = pulp.LpVariable("reefer_open", cat="Binary")
+prob += reefer_total &lt;= 150 * z
+prob += reefer_total &gt;= 40 * z
+prob.objective += -30000 * z</code></pre>
+
+<h3>7. Putting an ML forecast into an LP, and uncertainty</h3>
+<p><strong>The pipeline.</strong> The forecast gives numbers; the LP turns numbers into decisions. The forecast typically enters as <strong>right-hand sides or bounds</strong>: <code>x[p] ≤ forecast_demand[p]</code>, and sometimes in the objective if prices are forecast. The mantra: <em>predict, then optimise</em>. Typical steps: load next week's forecast per product, clip negatives to 0, build bounds, call the solver, log status, store the plan and the duals.</p>
+<p><strong>The problem.</strong> The forecast has errors (say ±20%). An LP solved on the point forecast is optimal for a world that won't occur exactly. Ways to deal with it, from simple to sophisticated:</p>
+<ol>
+<li><strong>Scenario analysis.</strong> Solve for low, base and high demand (for example −20% / 0 / +20%), and compare plans and profit. If the plan changes only slightly, you don't need to worry. Cheap and easy to explain to the business.</li>
+<li><strong>Safety buffer or quantile forecast.</strong> Use a conservative quantile (P20 for demand ceilings where over-allocating hurts, P80 where shortfalls hurt) instead of the mean. Or leave a buffer: use 95% of capacity.</li>
+<li><strong>Stochastic programming (two-stage).</strong> Decide now (first stage), then adapt once demand is revealed (second stage), maximising expected profit across a set of scenarios with probabilities.</li>
+<li><strong>Robust optimisation.</strong> Require that constraints hold for <em>all</em> values in an uncertainty set, e.g. demand within ±20% of the forecast. Conservative, but tractable.</li>
+<li><strong>Chance constraints.</strong> Require P(constraint satisfied) ≥ 95%. With a normal assumption this becomes a linear constraint with a safety margin.</li>
+<li><strong>Re-plan often.</strong> A rolling horizon: re-forecast and re-solve each week. LPs solve in seconds, so use that to your advantage.</li>
+</ol>
+<div class="warn"><strong>Interview trap / Auto-Nesting connection.</strong> Expect these questions (numbers 3, 4 and 5 in the Auto-Nesting list):
+<ul>
+<li><em>"How does forecast uncertainty enter your LP?"</em> Don't say "it doesn't". Say how it did: point forecast with scenarios, quantile bounds, buffers, or chance constraints, and what you'd do better.</li>
+<li><em>"LP or MILP? Which solver? How long did a solve take?"</em> Know your answers. If you used rounding, be ready to defend it (large quantities, negligible loss) with a number.</li>
+<li><em>"What do shadow prices tell the business?"</em> Give one concrete sentence: "one more reefer plug was worth ₹X per voyage." (Day 42 will let you rehearse it on a public version.)</li>
+</ul></div>
+
+<div class="tip"><strong>Mini-glossary for Day 41:</strong> <em>binding</em> = holds with equality · <em>slack</em> = unused amount · <em>shadow price</em> = value of one more unit of RHS · <em>reduced cost</em> = cost to push a variable off its bound · <em>LP relaxation</em> = MILP with integrality dropped · <em>incumbent</em> = best integer solution so far · <em>gap</em> = (bound − incumbent) / incumbent.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week06/day41_lp_python.ipynb</code>.</p>
+
+<div class="card"><h4>Task 1: Day 40's LP in linprog, with slacks and duals (10 min)</h4>
+<p>Solve Max 3x + 5y with the three constraints. Print x, Z, slack, and the shadow prices. Then <strong>verify each shadow price</strong> by raising the matching RHS by 1 and re-solving.</p>
+<pre><code>from scipy.optimize import linprog
+import numpy as np
+
+c = np.array([3, 5]); A = np.array([[1, 0], [0, 2], [3, 2]]); b = np.array([4, 12, 18])
+
+def solve(b):
+    # TODO: return the linprog result for the given RHS vector b
+    ...
+
+res = solve(b)
+# TODO: print x, objective, slack, shadow prices
+# TODO: for i in range(3): re-solve with b[i] + 1 and print the change in objective
+</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def solve(b):
+    return linprog(-c, A_ub=A, b_ub=b, bounds=[(0, None)] * 2, method="highs")
+
+res = solve(b)
+print("x =", res.x, " Z =", -res.fun)              # [2. 6.] 36.0
+print("slack =", res.slack)                         # [2. 0. 0.]
+print("shadow prices =", -res.ineqlin.marginals)    # [0.  1.5 1. ]
+
+for i in range(3):
+    b2 = b.copy(); b2[i] += 1
+    print(f"constraint {i+1}: dZ =", -solve(b2).fun - 36.0)   # 0.0, 1.5, 1.0</code></pre>
+<p>Observe: constraint 1 has slack 2 and price 0 (not binding). Constraints 2 and 3 have slack 0 and positive prices. The verification matches the duals.</p></div></details></div>
+
+<div class="card"><h4>Task 2: The same LP in PuLP (10 min)</h4>
+<p>Build the model with named constraints, solve it with CBC, print status, variable values, objective, and each constraint's slack and dual (<code>pi</code>). Check the signs of the duals against Task 1.</p>
+<pre><code>import pulp
+prob = pulp.LpProblem("factory", pulp.LpMaximize)
+# TODO: variables, objective, 3 named constraints, solve, print
+</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>prob = pulp.LpProblem("factory", pulp.LpMaximize)
+x = pulp.LpVariable("x", lowBound=0)
+y = pulp.LpVariable("y", lowBound=0)
+prob += 3 * x + 5 * y, "profit"
+prob += x &lt;= 4, "c1"
+prob += 2 * y &lt;= 12, "c2"
+prob += 3 * x + 2 * y &lt;= 18, "c3"
+prob.solve(pulp.PULP_CBC_CMD(msg=False))
+
+print(pulp.LpStatus[prob.status], x.value(), y.value(), pulp.value(prob.objective))
+for name, con in prob.constraints.items():
+    print(name, "slack =", con.slack, " dual =", con.pi)</code></pre>
+<p>Expected: <code>Optimal 2.0 6.0 36.0</code>; slacks 2, 0, 0 (PuLP reports slack as non-negative when a "≤" constraint is satisfied); duals 0, 1.5, 1 (CBC reports the economic sign here, but verify with the +1 test if your version differs).</p></div></details></div>
+
+<div class="card"><h4>Task 3: Solve the vessel-allocation LP, and then make something integer (20 min)</h4>
+<p>Use the numbers in section 3. Build it in PuLP with <code>LpVariable.dicts</code> and per-product lower and upper bounds. Print the allocation, the profit, and the shadow prices of the two resource constraints. Then:</p>
+<ol>
+<li>Raise capacity by 1 TEU and by 100 TEU. Does profit move by 120 both times? Explain.</li>
+<li>Make "spot-reefer" an integer variable in multiples of a 20-foot-pair lot of 2 TEU (hint: <code>lots</code> integer, TEU = 2·lots). Does the answer change? Why or why not?</li>
+<li>Add the reefer fixed-charge binary from section 6 with F = ₹30,000, then F = ₹60,000. What does the solver do?</li>
+</ol>
+<pre><code>products = ["CD", "SD", "CR", "SR"]
+margin = {"CD": 120, "SD": 200, "CR": 260, "SR": 400}
+lo = {"CD": 100, "SD": 0, "CR": 40, "SR": 0}
+hi = {"CD": 400, "SD": 500, "CR": 120, "SR": 200}
+reefer = ["CR", "SR"]
+CAP, PLUGS = 1000, 150
+# TODO: build and solve; print allocation, profit, duals
+</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def build(cap=CAP, plugs=PLUGS, fixed=None, integer_sr_lots=False):
+    prob = pulp.LpProblem("vessel", pulp.LpMaximize)
+    x = {p: pulp.LpVariable(f"x_{p}", lowBound=lo[p], upBound=hi[p]) for p in products}
+    obj = pulp.lpSum(margin[p] * x[p] for p in products)
+    prob += obj
+    prob += pulp.lpSum(x.values()) &lt;= cap, "capacity"
+    prob += pulp.lpSum(x[p] for p in reefer) &lt;= plugs, "plugs"
+    if integer_sr_lots:                      # SR must be an even number of TEU
+        lots = pulp.LpVariable("sr_lots", lowBound=0, upBound=100, cat="Integer")
+        prob += x["SR"] == 2 * lots
+    if fixed is not None:                    # fixed charge on the reefer service
+        z = pulp.LpVariable("reefer_open", cat="Binary")
+        # replace the contract minimum by a conditional one
+        x["CR"].lowBound = 0
+        prob += pulp.lpSum(x[p] for p in reefer) &lt;= plugs * z
+        prob += x["CR"] &gt;= 40 * z
+        prob.setObjective(obj - fixed * z)
+    prob.solve(pulp.PULP_CBC_CMD(msg=False))
+    return prob, x
+
+prob, x = build()
+print(pulp.LpStatus[prob.status], {p: x[p].value() for p in products}, pulp.value(prob.objective))
+# Optimal {'CD': 350.0, 'SD': 500.0, 'CR': 40.0, 'SR': 110.0} 196400.0
+print({n: c.pi for n, c in prob.constraints.items()})   # capacity 120, plugs 280
+
+base = pulp.value(prob.objective)
+print(pulp.value(build(cap=1001)[0].objective) - base)  # 120
+print(pulp.value(build(cap=1100)[0].objective) - base)  # 6000, not 12000: the price 120 is only valid up to +50 TEU
+print(pulp.value(build(integer_sr_lots=True)[0].objective))   # 196400: unchanged, SR = 110 is already even
+print(pulp.value(build(fixed=30000)[0].objective))      # 166400: open the reefer service
+print(pulp.value(build(fixed=60000)[0].objective))      # 148000: close it (dry only)</code></pre>
+<p>Observe: the LP solution is already integral because all the bounds are whole numbers, so integrality changes nothing (this is common for "network-like" LPs). The +100 TEU test shows the shadow price is only valid inside its range. The fixed-charge break-even is at F = 196,400 − 148,000 = ₹48,400. (The conditional minimum for contract-reefer is for illustration only.)</p></div></details></div>
+
+<div class="card"><h4>Task 4: LP vs MILP vs rounding (10 min)</h4>
+<p>Solve the 8x + 5y example from section 6 three ways: the LP relaxation with <code>linprog</code>, the true integer optimum with <code>scipy.optimize.milp</code>, and "round the LP". Compare the objective values and check feasibility of the rounded point.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import numpy as np
+from scipy.optimize import linprog, milp, LinearConstraint, Bounds
+
+c = np.array([-8, -5]); A = np.array([[1, 1], [9, 5]]); b = np.array([6, 45])
+lp = linprog(c, A_ub=A, b_ub=b, method="highs")
+print(lp.x, -lp.fun)                         # [3.75 2.25] 41.25
+
+mi = milp(c, constraints=LinearConstraint(A, ub=b), integrality=[1, 1], bounds=Bounds(0, np.inf))
+print(mi.x, -mi.fun)                         # [5. 0.] 40.0
+
+r = np.round(lp.x)                           # [4. 2.]
+print(r, "feasible?", np.all(A @ r &lt;= b))   # False: 9*4 + 5*2 = 46 &gt; 45
+r = np.floor(lp.x)                           # [3. 2.]
+print(r, "Z =", -c @ r)                      # 34.0: feasible but 6 below optimum (15% worse)</code></pre></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards to <code>flashcards.md</code>, for example: "What is a shadow price, and when is it valid?", "Binding vs slack constraint", "Why can't you round an LP solution to get a MILP solution?"</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. What's a shadow price, and how would you use it?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The shadow price (dual value) of a constraint is the change in the optimal objective per unit increase of that constraint's right-hand side, i.e. the marginal value of one more unit of that resource. Non-binding constraints have a shadow price of zero, since extra supply isn't used. I'd use it to answer "where should we invest?": if one more reefer plug is worth ₹280 per voyage and adding one costs ₹100, add it. It's also a negotiation tool, for instance for pricing spot premiums or valuing a contract minimum. Caveats: it is valid only for small changes while the same constraints stay binding (solvers give a range, or you can sweep), it reflects the model's assumptions, and degenerate problems can have non-unique duals.</p></div></details></div>
+
+<div class="q"><strong>2. LP versus MILP: when and why?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Use LP when decisions are continuous or quantities are big enough that rounding is harmless: LPs are fast, scale to millions of variables, give duals and a global optimum. Use MILP when decisions are discrete: yes/no (assign, open, select), small counts, or logic like fixed charges and minimum lot sizes via binaries and big-M. The cost: MILP is NP-hard, solved by branch-and-bound with LP relaxations, so run time is unpredictable, there are no true duals (only from the final LP), and you manage a time limit and an optimality gap. A pragmatic pattern: solve the LP relaxation first, check how fractional it is, and if rounding is negligible, ship the LP.</p></div></details></div>
+
+<div class="q"><strong>3. How do you integrate an ML forecast into an LP?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The forecast supplies parameters: demand ceilings as bounds, or the right-hand sides of capacity-like constraints, sometimes the objective coefficients. The pipeline is: forecast, validate (non-negative, correct units, sane range), build bounds, solve, check status, store the plan and duals, and re-run each period. Because the forecast is wrong by some amount, I'd evaluate the plan under scenarios (low, base, high), possibly use a conservative quantile, or go further with robust, chance-constrained, or stochastic formulations. I'd also measure the whole system: backtest the plan against realised demand, not only the forecast's MAPE, because a forecast that is good on average but bad at the peaks can still produce bad plans.</p></div></details></div>
+
+<div class="q"><strong>4. Why can't you just round an LP solution to get an integer solution?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Rounding can violate constraints (round up a variable at a capacity limit) and can be far from optimal (round down loses value), and in problems with binaries the rounded point may make no sense. The LP optimum is only an upper bound on the integer optimum. My example: max 8x + 5y, x + y ≤ 6, 9x + 5y ≤ 45: LP gives (3.75, 2.25) with 41.25; nearest rounding (4, 2) is infeasible; floor (3, 2) gives 34; true optimum (5, 0) gives 40. Rounding is fine when quantities are large relative to the unit, so I'd quantify the rounding loss before accepting it.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) How did forecast uncertainty enter the Auto-Nesting LP, and what would you improve?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>State plainly what you actually did: point forecast, buffers, scenarios, or something else.</li>
+<li>Show you understand the options: scenario runs, quantile forecasts, robust, chance-constrained, stochastic, rolling re-planning.</li>
+<li>Show you measured it: how far was the realised allocation from the plan, and what did forecast errors cost in profit terms?</li>
+<li>Connect to asymmetry: under-forecasting a high-margin product costs more than over-forecasting a low-margin one, so a symmetric metric like MAPE isn't the right target.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> In the practice LP (Max 3x + 5y; x ≤ 4, 2y ≤ 12, 3x + 2y ≤ 18) the constraint shadow prices are 0, 1.5 and 1. Which constraints are binding? What is one extra unit of the 2y ≤ 12 resource worth?
+<details><summary>Answer</summary><div class="answer">Binding: constraints 2 and 3, the ones with positive shadow prices (and zero slack at (2, 6): 2·6 = 12, 3·2 + 2·6 = 18). Constraint 1 has x = 2 &lt; 4, so slack 2 and price 0. One extra unit of the 2y ≤ 12 resource is worth 1.5 (Z goes from 36 to 37.5: y = 6.5, x = 5/3, Z = 5 + 32.5).</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why is MILP harder than LP?
+<details><summary>Answer</summary><div class="answer">LP has a convex feasible region, so a local optimum is global and the optimum sits at a vertex; simplex and interior-point methods solve it in practically (and, for interior point, provably) polynomial time. MILP's feasible set is a discrete set of points, non-convex, so there's no such guarantee: the solver must explore a branch-and-bound tree solving many LPs, which can grow as 2ⁿ for n binary variables. General MILP is NP-hard. Good formulations (tight, small big-M) and a time limit plus a gap tolerance are how you cope.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a PuLP model with 2 variables and 3 constraints and print the status.
+<details><summary>Answer</summary><div class="answer"><pre><code>import pulp
+m = pulp.LpProblem("demo", pulp.LpMaximize)
+x = pulp.LpVariable("x", lowBound=0); y = pulp.LpVariable("y", lowBound=0)
+m += 3 * x + 5 * y
+m += x &lt;= 4
+m += 2 * y &lt;= 12
+m += 3 * x + 2 * y &lt;= 18
+m.solve(pulp.PULP_CBC_CMD(msg=False))
+print(pulp.LpStatus[m.status])      # Optimal</code></pre></div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> The forecast is uncertain (±20%). Name 3 ways to make the LP robust.
+<details><summary>Answer</summary><div class="answer">Any three of: (1) scenario analysis: solve for −20%, base, +20% and compare, or pick the plan that performs acceptably in all; (2) conservative quantile forecasts or safety buffers on capacity; (3) robust optimisation with an uncertainty set of ±20% on the demand parameters; (4) chance constraints (P(feasible) ≥ 95%); (5) two-stage stochastic programming with recourse; (6) rolling-horizon re-planning with frequent re-solves. State the trade-off: more robustness means lower expected profit, so ask the business how much protection to buy.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> For the vessel LP, the optimum is 350 / 500 / 40 / 110 TEU for CD / SD / CR / SR, with margins 120 / 200 / 260 / 400. Compute the profit and the shadow price of one reefer plug.
+<details><summary>Answer</summary><div class="answer">Profit = 350·120 + 500·200 + 40·260 + 110·400 = 42,000 + 100,000 + 10,400 + 44,000 = ₹196,400. One extra plug lets one more TEU of spot-reefer (₹400) be loaded; capacity is binding, so one TEU of contract-dry (the marginal product, ₹120) must go: net ₹280. (Reaching the plug at 160 gives profit 199,200, +2,800 for 10 plugs.)</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> For max 8x + 5y s.t. x + y ≤ 6, 9x + 5y ≤ 45, x, y ≥ 0 integer: give the LP-relaxation optimum, the integer optimum, and the integrality gap in %.
+<details><summary>Answer</summary><div class="answer">LP: (3.75, 2.25), Z = 30 + 11.25 = 41.25. Integer: (5, 0), Z = 40 (check all integer points: (4, 1) = 37, (3, 3) = 39, (4, 2) infeasible). Gap = (41.25 − 40)/40 = 3.1%.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> A teammate says "the shadow price of capacity is ₹120, so adding 500 TEU of capacity will add ₹60,000." What is wrong?
+<details><summary>Answer</summary><div class="answer">A shadow price is a marginal value valid only within a range where the same constraints stay binding. In the vessel LP, 120 holds for just +50 TEU. After that, contract-dry hits its 400 ceiling and every other product is at a bound as well, so extra capacity is worth 0. Actual gain from +100 or +500 TEU is ₹6,000. Re-solve with the new capacity, or ask the solver for ranging, rather than extrapolating.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> You need "if we open the reefer service we must carry at least 40 TEU of reefers, and it costs ₹30,000 to open". How do you model it, and what can go wrong?
+<details><summary>Answer</summary>
+<div class="answer">Add a binary z (open = 1). Constraints: reefer ≤ M·z (M = 150, the plug count), reefer ≥ 40·z; objective includes −30,000·z. What can go wrong: a very large M (like 10⁹) weakens the LP relaxation and creates numerical problems, so use the tightest valid M. Also check solve time and the gap; set a time limit.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.linprog.html">SciPy <code>linprog</code> reference</a> <span class="src">(Parameters: A_ub, b_ub, bounds; Returns: slack, ineqlin.marginals, lower/upper.marginals)</span></li>
+<li><a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.milp.html">SciPy <code>milp</code> reference</a> <span class="src">(integrality argument and the knapsack-style example)</span></li>
+<li><a href="https://coin-or.github.io/pulp/">PuLP documentation</a> <span class="src">(the "Case studies" section: blending and sudoku; also the page on <code>LpProblem</code> and <code>constraints</code>)</span></li>
+<li><a href="https://developers.google.com/optimization">Google OR-Tools: introduction</a> <span class="src">(the LP and MIP guides, just to see the same model in another API)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Branch_and_bound">Wikipedia: Branch and bound</a> <span class="src">(overview and the pseudocode section)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Shadow_price">Wikipedia: Shadow price</a> <span class="src">(definition, plus the link to LP duality)</span></li>
+</ul>
+
+<div class="pager"><a href="day-40.html">← Day 40: Graphical method &amp; simplex</a><a href="day-42.html">Day 42: Project 5: Capacity-allocation LP + Auto-Nesting defense →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 41 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

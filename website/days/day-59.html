@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 59 · LLM tokenization &amp; Hugging Face</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-60.html">Day 60 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 9 · Transformers &amp; LLMs · Week 9</p>
+<h1>Day 59: LLM tokenization &amp; Hugging Face</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Tokenizers</span><span class="pill">Hugging Face</span><span class="pill">Links to: Rate Card context limits, Artemis translation cost</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="59"> Mark Day 59 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: why subwords, BPE by hand, WordPiece/SentencePiece, special tokens, token counts and cost, the HF ecosystem</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: draw a transformer block; BERT vs GPT vs T5</td></tr>
+<tr><td>35 min</td><td>Read the 6 sections. Do the BPE merges in section 2 on paper first.</td></tr>
+<tr><td>50 min</td><td>Practice: BPE in code, compare 3 tokenizers, token-cost estimator, zero-shot pipeline on banking77</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Why LLMs use subword tokens instead of characters or words.</li>
+<li>How BPE builds a vocabulary, with 3 merges done by hand, and how WordPiece and SentencePiece/Unigram differ.</li>
+<li>What special tokens do, and why numbers, IDs and non-English text tokenize badly.</li>
+<li>How tokenization drives LLM cost, latency, and context usage, and how to estimate cost.</li>
+<li>How to load and use any Hugging Face model, and what to look for in a model card.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Why subwords: the vocabulary trade-off</h3>
+<p>A model only sees integers. The <strong>tokenizer</strong> decides how text becomes a sequence of integer IDs, each pointing to a row in the embedding table. There are three obvious choices, and two of them fail.</p>
+<p><strong>Word-level</strong> ("card", "payment", "declined" are each one token). The problem is the vocabulary explodes: English has hundreds of thousands of word forms, plus names, typos, product codes, and new words ("chargeback", "UPI", "BNPL"). Any word not in the vocab becomes <code>[UNK]</code>, and the model loses it completely. A 500k-word vocab also means a 500k × d embedding table and a 500k-way softmax for generation.</p>
+<p><strong>Character-level</strong> (just ~100–300 symbols). Nothing is ever unknown, but sequences become 4–5× longer. Since attention costs O(n²) (Day 57), that's 16–25× more attention compute, and the model has to spend capacity learning to spell before it can learn meaning.</p>
+<p><strong>Subword-level</strong> is the compromise: frequent words are single tokens ("payment"), rare words split into meaningful pieces ("charge" + "back", "un" + "happiness"), and in the worst case it falls back to characters or bytes, so nothing is ever unknown. Vocabularies are typically 30k–150k tokens.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Character</th><th>Word</th><th>Subword (BPE / WordPiece / Unigram)</th></tr>
+<tr><td>Vocab size</td><td>~100s</td><td>100k–1M+</td><td>30k–250k (chosen)</td></tr>
+<tr><td>Out-of-vocabulary words</td><td>Never</td><td>Common → [UNK]</td><td>Never (falls back to pieces/bytes)</td></tr>
+<tr><td>Sequence length</td><td>Very long</td><td>Short</td><td>Medium (~1.3 tokens per English word)</td></tr>
+<tr><td>Meaning per token</td><td>Very little</td><td>A lot</td><td>Moderate; shares pieces across related words</td></tr>
+</table></div>
+<p>Analogy: a bank's transaction categories. One category per merchant is too many (and new merchants are unknown); one category per letter is useless. A middle level ("groceries", "fuel", "online-subscriptions", plus "other") covers everything with a manageable list.</p>
+
+<h3>2. Byte-Pair Encoding (BPE), by hand</h3>
+<p><strong>Training algorithm</strong> (learning the vocabulary from a corpus):</p>
+<ol>
+<li>Start with every word split into characters. The base vocabulary is the set of characters.</li>
+<li>Count every adjacent pair of symbols across the corpus (weighted by word frequency).</li>
+<li>Merge the most frequent pair into a new symbol, and add it to the vocabulary. Record the merge rule.</li>
+<li>Repeat until the vocabulary reaches the target size (e.g., 50,000).</li>
+</ol>
+<p><strong>Worked example.</strong> Corpus: <em>"low lower lowest newest"</em>, each word once. To make it unambiguous, ties are broken by taking the pair that appears first when scanning the corpus left to right. (Real implementations have their own tie-breaking rules, so different libraries can produce slightly different merges.)</p>
+<div class="formula">Start:   l o w  |  l o w e r  |  l o w e s t  |  n e w e s t
+Base vocab: {l, o, w, e, r, s, t, n}   (8 symbols)
+
+Pair counts:  (l,o)=3  (o,w)=3  (w,e)=3  (e,s)=2  (s,t)=2  (e,r)=1  (n,e)=1  (e,w)=1
+Merge 1: (l,o) → "lo"     [3-way tie at 3; (l,o) appears first]
+         lo w  |  lo w e r  |  lo w e s t  |  n e w e s t
+
+Pair counts:  (lo,w)=3  (w,e)=3  (e,s)=2  (s,t)=2  (e,r)=1  (n,e)=1  (e,w)=1
+Merge 2: (lo,w) → "low"
+         low  |  low e r  |  low e s t  |  n e w e s t
+
+Pair counts:  (low,e)=2  (e,s)=2  (s,t)=2  (e,r)=1  (n,e)=1  (e,w)=1  (w,e)=1
+Merge 3: (low,e) → "lowe"
+         low  |  lowe r  |  lowe s t  |  n e w e s t
+
+Vocab after 3 merges: {l, o, w, e, r, s, t, n, lo, low, lowe}   (11 symbols)
+Merge rules, in order: 1. l+o   2. lo+w   3. low+e</div>
+<p>(A 4th merge would be (s,t) → "st", shared by "lowest" and "newest".)</p>
+<p><strong>Encoding new text</strong> applies the merge rules in the order they were learned. "slow" → s l o w → (rule 1) s lo w → (rule 2) s low. So the unseen word "slow" becomes 2 tokens, ["s", "low"], and nothing is unknown.</p>
+<p><strong>Byte-level BPE</strong> (GPT-2, GPT-4, Llama 3, Qwen). The base vocabulary is the 256 possible <em>bytes</em> rather than characters. Any string in any language or emoji is a sequence of UTF-8 bytes, so there's never an unknown token. A space is attached to the start of the following word, shown as <code>Ġ</code> in GPT-2's vocab: "Hello world" → ["Hello", "Ġworld"]. That's why " Hello" and "Hello" are different tokens, a common source of surprises.</p>
+
+<h3>3. WordPiece and SentencePiece/Unigram</h3>
+<p><strong>WordPiece</strong> (BERT, DistilBERT) is like BPE but picks the merge that most increases the likelihood of the training data, roughly the pair with the highest score count(ab) / (count(a)·count(b)). This prefers merging pieces that are rarely seen apart, not just frequent pairs. Continuation pieces get a <code>##</code> prefix: "chargeback" → ["charge", "##back"]; "demurrage" → ["dem", "##ur", "##rage"].</p>
+<p><strong>SentencePiece</strong> is a library (used by T5, Llama 1/2, mT5, XLM-R) that treats the input as a raw stream, including spaces (written as <code>▁</code>). It doesn't need language-specific pre-splitting on spaces, which matters for Chinese, Japanese, or Thai, which don't use spaces. It can train either BPE or <strong>Unigram</strong>.</p>
+<p><strong>Unigram LM</strong> works in the opposite direction from BPE: start with a huge candidate vocabulary and repeatedly <em>remove</em> the pieces whose removal hurts the corpus likelihood least. At encoding time it picks the most probable segmentation, and can sample alternatives (useful as data augmentation, called "subword regularization").</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>BPE</th><th>WordPiece</th><th>Unigram (SentencePiece)</th></tr>
+<tr><td>Direction</td><td>Bottom-up merges</td><td>Bottom-up merges</td><td>Top-down pruning</td></tr>
+<tr><td>Merge/keep criterion</td><td>Most frequent pair</td><td>Largest likelihood gain</td><td>Smallest likelihood loss when removed</td></tr>
+<tr><td>Word-boundary marker</td><td><code>Ġ</code> (space before) in GPT-2</td><td><code>##</code> (continuation)</td><td><code>▁</code> (space before)</td></tr>
+<tr><td>Used by</td><td>GPT-2/3/4, RoBERTa, Llama 3, Qwen</td><td>BERT, DistilBERT, ELECTRA</td><td>T5, mT5, XLM-R, ALBERT</td></tr>
+</table></div>
+
+<h3>4. Special tokens</h3>
+<p>Tokenizers add reserved tokens that carry structure, not text:</p>
+<div class="table-wrap"><table>
+<tr><th>Token</th><th>Model family</th><th>Purpose</th></tr>
+<tr><td><code>[CLS]</code> (id 101 in BERT)</td><td>BERT</td><td>Prepended; its final vector is used for classification</td></tr>
+<tr><td><code>[SEP]</code> (id 102)</td><td>BERT</td><td>Separates/ends segments (e.g., question [SEP] passage)</td></tr>
+<tr><td><code>[PAD]</code></td><td>Most</td><td>Fills short sequences in a batch; masked out by <code>attention_mask</code></td></tr>
+<tr><td><code>[MASK]</code></td><td>BERT</td><td>The blank to fill in during MLM pretraining</td></tr>
+<tr><td><code>[UNK]</code></td><td>WordPiece models</td><td>Unknown symbol (rare; byte-level BPE has none)</td></tr>
+<tr><td><code>&lt;|endoftext|&gt;</code>, <code>&lt;/s&gt;</code>, <code>&lt;eos&gt;</code></td><td>GPT, Llama, T5</td><td>End of sequence: tells generation to stop</td></tr>
+<tr><td><code>&lt;|im_start|&gt;</code>, <code>&lt;|im_end|&gt;</code></td><td>Qwen and other chat models</td><td>Mark system/user/assistant turns in a chat template</td></tr>
+</table></div>
+<p>Example: <code>tok("Refund not received")</code> with bert-base-uncased gives <code>[101, 25416, 8630, 2025, 2363, 102]</code>: [CLS], four words, [SEP]. Chat models wrap your messages in a <strong>chat template</strong>; <code>tok.apply_chat_template(messages, tokenize=False)</code> shows you the exact string the model sees.</p>
+<div class="warn"><strong>Pitfall:</strong> using an instruct model without its chat template (just raw text) often gives noticeably worse answers, because the model was fine-tuned on templated conversations. Always use <code>apply_chat_template</code> for chat models.</div>
+
+<h3>5. Token counts, cost, and the "tokenization tax"</h3>
+<p>LLM APIs charge per token, context windows are measured in tokens, and generation speed is tokens per second. So the tokenizer shapes cost, latency, and how much fits in a prompt.</p>
+<p><strong>Rule of thumb for English:</strong> 1 token ≈ 4 characters ≈ 0.75 words, so ~1.3 tokens per word. But other content is much worse. Here are real counts from the three tokenizers you'll use in Task 2:</p>
+<div class="table-wrap"><table>
+<tr><th>Text</th><th>Words</th><th>BERT (WordPiece)</th><th>GPT-2 (byte BPE, 50k)</th><th>Qwen2.5 (byte BPE, 151k)</th></tr>
+<tr><td>"My card payment was declined twice today."</td><td>7</td><td>8</td><td>8</td><td>8</td></tr>
+<tr><td>Same sentence in Hindi (मेरा कार्ड भुगतान आज दो बार अस्वीकार हो गया।)</td><td>9</td><td>32*</td><td>66</td><td>42</td></tr>
+<tr><td>"INV-2026-00045 ₹1,23,456"</td><td>2</td><td>15</td><td>16</td><td>21</td></tr>
+<tr><td>"12345 + 67890 = 80235"</td><td>5</td><td>9</td><td>9</td><td>19</td></tr>
+</table></div>
+<p>* bert-base-uncased also <em>strips accents</em>, which deletes Devanagari vowel signs: "मेरा" becomes म ##र ##ा. The text is damaged, not just long. Use a multilingual model for Hindi.</p>
+<p>What this means:</p>
+<ul>
+<li><strong>Non-English inflation.</strong> The Hindi sentence costs 5–8× more tokens than the English one with these tokenizers, because their vocabularies were trained mostly on English. Same meaning, much higher API cost and less room in the context window. Newer multilingual tokenizers reduce this but rarely remove it.</li>
+<li><strong>Numbers and IDs are fragmented.</strong> GPT-2 splits "80235" as "Ġ80" + "235", in chunks that don't line up with place value; Qwen splits every digit individually. Either way, the model doesn't see "80,235" as one quantity, which is one reason LLMs are unreliable at arithmetic and at copying long IDs exactly.</li>
+<li><strong>Leading spaces and casing</strong> create different tokens ("Hello" vs " Hello" vs "HELLO"), which affects things like stop sequences and exact-match prompts.</li>
+</ul>
+<p><strong>Worked cost estimate.</strong> You want to classify 1,000,000 emails with an LLM. Average prompt (instructions + email) = 300 input tokens, and the output is about 5 tokens. At $0.15 per 1M input tokens:</p>
+<div class="formula">input tokens = 1,000,000 × 300 = 300,000,000 = 300M
+input cost   = 300 × $0.15 = $45
+(If 30% of emails are in Hindi at ~4× tokens: 0.7×300 + 0.3×1200 = 570 tokens on average → $85.50)</div>
+<p>Prices change often and output tokens cost more than input tokens, so always plug in the current price sheet, but the method stays the same: <em>count tokens with the model's own tokenizer</em>, multiply by volume, add output tokens.</p>
+<div class="warn"><strong>Project connection, an interview trap (Rate Card / AdaptFiles, Artemis).</strong>
+<ul>
+<li><em>Rate Card:</em> "How did you handle very large files and context limits?" A strong answer shows you measured token counts (not characters), and describes a strategy: chunk by rows/sections with the header repeated in each chunk, extract per chunk, then merge and validate; and keep few-shot examples compact because they're paid for on every call.</li>
+<li><em>Artemis:</em> "LLM translation adds cost. How did you justify it?" A strong answer mentions that non-English text costs more tokens, so translation cost scales with the non-English share. Then compare: translating once vs using a multilingual embedding model directly, measured on accuracy and cost per 1,000 emails.</li>
+</ul></div>
+
+<h3>6. The Hugging Face ecosystem</h3>
+<p>Hugging Face is the standard toolbox for open models. You'll use it daily from now to Day 90.</p>
+<div class="table-wrap"><table>
+<tr><th>Library / product</th><th>What it does</th><th>The line you'll write most</th></tr>
+<tr><td><code>transformers</code></td><td>Model architectures, pretrained weights, tokenizers, <code>pipeline</code>, <code>Trainer</code></td><td><code>AutoModelForSequenceClassification.from_pretrained(ckpt, num_labels=77)</code></td></tr>
+<tr><td><code>datasets</code></td><td>Load, map, and cache datasets (Arrow-backed, memory-mapped)</td><td><code>load_dataset("PolyAI/banking77")</code></td></tr>
+<tr><td><code>evaluate</code></td><td>Standard metrics (accuracy, F1, BLEU, ROUGE)</td><td><code>evaluate.load("f1")</code></td></tr>
+<tr><td><code>peft</code></td><td>Parameter-efficient fine-tuning: LoRA, QLoRA (Day 64)</td><td><code>get_peft_model(model, LoraConfig(...))</code></td></tr>
+<tr><td><code>accelerate</code></td><td>Runs the same code on CPU, 1 GPU, many GPUs, mixed precision; used inside Trainer</td><td><code>device_map="auto"</code></td></tr>
+<tr><td>The Hub</td><td>Git-based hosting for models, datasets, Spaces; versioned by commit</td><td><code>from_pretrained(ckpt, revision="&lt;commit&gt;")</code></td></tr>
+</table></div>
+<p><strong>The Auto classes</strong> read <code>config.json</code> from the checkpoint and build the right architecture:</p>
+<pre><code>from transformers import AutoTokenizer, AutoModel, AutoModelForSequenceClassification, pipeline
+
+tok   = AutoTokenizer.from_pretrained("distilbert-base-uncased")
+base  = AutoModel.from_pretrained("distilbert-base-uncased")                 # hidden states only
+clf   = AutoModelForSequenceClassification.from_pretrained(
+            "distilbert-base-uncased", num_labels=77)                         # + new random head
+
+batch = tok(["card not working", "where is my refund?"], padding=True, truncation=True,
+            max_length=64, return_tensors="pt")
+out = base(**batch)
+print(out.last_hidden_state.shape)    # (2, seq_len, 768)
+
+# pipelines bundle tokenizer + model + post-processing
+sentiment = pipeline("sentiment-analysis")      # downloads a default model; pin one in real code
+print(sentiment("The app keeps crashing when I pay"))</code></pre>
+<p>The model heads you'll meet: <code>ForSequenceClassification</code> (one label per text), <code>ForTokenClassification</code> (NER), <code>ForQuestionAnswering</code>, <code>ForCausalLM</code> (GPT-style generation), <code>ForSeq2SeqLM</code> (T5/BART), <code>ForMaskedLM</code> (BERT fill-in).</p>
+<h4>Model cards: read before you use</h4>
+<p>A model card (the README on a Hub model page) tells you:</p>
+<ul>
+<li><strong>Intended use and out-of-scope uses.</strong> Whether it's a base or instruct model, and what tasks it was built for.</li>
+<li><strong>Training data.</strong> Languages and domains (is Hindi covered? financial text?), plus data cut-off.</li>
+<li><strong>Evaluation results</strong> on named benchmarks, and known limitations and biases.</li>
+<li><strong>License.</strong> Apache-2.0 and MIT allow commercial use; some licenses restrict it or add usage policies. Banks' legal teams care a lot.</li>
+<li><strong>Max sequence length, tokenizer, and the prompt/chat format</strong> to use.</li>
+</ul>
+<div class="note"><strong>In a regulated setting</strong>, also pin a specific model <code>revision</code> (commit hash), mirror the weights internally, and record the model card in your model-risk documentation. A model that changes under you is an audit problem. Only load models with <code>safetensors</code> weights, and never set <code>trust_remote_code=True</code> for code you haven't reviewed.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Notebook: <code>week09/day59_tokenization.ipynb</code>. <code>pip install transformers datasets sentencepiece</code>. CPU is fine.</p>
+
+<div class="card"><h4>Task 1: Implement BPE training and check your hand merges (12 min)</h4>
+<pre><code>from collections import Counter
+
+def learn_bpe(corpus, num_merges):
+    words = [list(w) for w in corpus.split()]
+    merges = []
+    for _ in range(num_merges):
+        # 1. count adjacent pairs, remembering first-seen order for tie-breaking
+        # 2. pick the most frequent pair (ties: first seen)
+        # 3. replace that pair everywhere with the merged symbol
+        ...
+    return merges, words
+
+merges, words = learn_bpe("low lower lowest newest", 3)
+print(merges)   # expect [('l','o'), ('lo','w'), ('low','e')]
+print(words)    # expect [['low'], ['lowe','r'], ['lowe','s','t'], ['n','e','w','e','s','t']]
+
+def encode(word, merges):
+    ...         # apply merges in learned order
+print(encode("slow", merges))   # expect ['s', 'low']</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def merge_word(w, pair):
+    out, i = [], 0
+    while i &lt; len(w):
+        if i &lt; len(w) - 1 and (w[i], w[i+1]) == pair:
+            out.append(w[i] + w[i+1]); i += 2
+        else:
+            out.append(w[i]); i += 1
+    return out
+
+def learn_bpe(corpus, num_merges):
+    words = [list(w) for w in corpus.split()]
+    merges = []
+    for _ in range(num_merges):
+        counts, order = Counter(), []
+        for w in words:
+            for pair in zip(w, w[1:]):
+                if pair not in counts: order.append(pair)
+                counts[pair] += 1
+        if not counts: break
+        best = max(order, key=lambda p: (counts[p], -order.index(p)))
+        merges.append(best)
+        words = [merge_word(w, best) for w in words]
+    return merges, words
+
+def encode(word, merges):
+    w = list(word)
+    for pair in merges:
+        w = merge_word(w, pair)
+    return w</code></pre></div></details></div>
+
+<div class="card"><h4>Task 2: Compare three real tokenizers (12 min)</h4>
+<pre><code>from transformers import AutoTokenizer
+texts = {
+  "english": "My card payment was declined twice today.",
+  "hindi":   "मेरा कार्ड भुगतान आज दो बार अस्वीकार हो गया।",
+  "invoice": "INV-2026-00045 ₹1,23,456",
+  "math":    "12345 + 67890 = 80235",
+}
+for name in ["bert-base-uncased", "gpt2", "Qwen/Qwen2.5-0.5B"]:
+    tok = AutoTokenizer.from_pretrained(name)
+    print(f"\n== {name}  vocab={len(tok):,}")
+    for k, t in texts.items():
+        ids = tok(t, add_special_tokens=False)["input_ids"]
+        print(f"{k:8s} words={len(t.split()):2d} tokens={len(ids):3d}  {tok.convert_ids_to_tokens(ids)[:12]}")
+# Also try: tok.decode(ids) for the Hindi line with bert-base-uncased. Is it the same text?</code></pre>
+<p><strong>What you should see:</strong> the token counts in the section 5 table (vocab sizes 30,522 / 50,257 / ~151,665). BERT's decoded Hindi is missing vowel signs (accent stripping). Qwen splits numbers into single digits. GPT-2's Hindi tokens look like garbage (<code>à¤</code>…) because they're raw UTF-8 bytes displayed as characters.</p>
+<details><summary>Show solution notes</summary><div class="answer">
+<p>Takeaways to write down: (1) English is cheap and similar across tokenizers. (2) Hindi costs 4–8× more and uncased BERT corrupts it; use a multilingual model (e.g., <code>bert-base-multilingual-cased</code>, XLM-R) or a tokenizer trained on Indic text. (3) IDs and amounts become many tokens, so for extraction tasks, validate numbers with regex/parsers after the LLM. (4) Vocab size isn't everything: Qwen has 3× GPT-2's vocab but uses more tokens on digits by design (digit splitting helps arithmetic consistency).</p></div></details></div>
+
+<div class="card"><h4>Task 3: A token-cost estimator (8 min)</h4>
+<p>Write <code>estimate_cost(texts, tokenizer, price_per_million, prompt_overhead=0)</code> that returns total tokens and cost. Use banking77 as your "emails".</p>
+<pre><code>from datasets import load_dataset
+ds = load_dataset("PolyAI/banking77", split="test")
+texts = list(ds["text"])
+# If load_dataset errors about dataset scripts, use:
+# load_dataset("PolyAI/banking77", revision="refs/convert/parquet", split="test")
+
+def estimate_cost(texts, tokenizer, price_per_million, prompt_overhead=0):
+    ...
+
+tok = AutoTokenizer.from_pretrained("gpt2")
+print(estimate_cost(texts, tok, price_per_million=0.15, prompt_overhead=200))</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def estimate_cost(texts, tokenizer, price_per_million, prompt_overhead=0):
+    counts = [len(tokenizer(t, add_special_tokens=False)["input_ids"]) for t in texts]
+    total = sum(counts) + prompt_overhead * len(texts)
+    return {"n_texts": len(texts), "avg_tokens": sum(counts) / len(texts),
+            "total_tokens": total, "cost_usd": total / 1e6 * price_per_million}</code></pre>
+<p>banking77 messages are short (median ~13 tokens), so the 200-token instruction overhead dominates: per-call overhead is often the biggest cost lever. Caching the shared prefix (prompt caching) or batching several texts per call cuts it.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Zero-shot classification with a pipeline (12 min)</h4>
+<pre><code>from transformers import pipeline
+zs = pipeline("zero-shot-classification", model="facebook/bart-large-mnli")   # ~1.6 GB download
+
+labels = ds.features["label"].names
+sub = ds.shuffle(seed=0).select(range(20))
+candidates = ["card_arrival", "lost_or_stolen_card", "card_payment_not_recognised",
+              "exchange_rate", "pending_transfer", "request_refund",
+              "top_up_failed", "activate_my_card", "declined_card_payment", "cash_withdrawal_charge"]
+# TODO: keep only examples whose true label is in candidates, run zs(text, candidate_labels=...),
+#       compare the top label with the truth, and print accuracy.</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>sub = ds.filter(lambda x: labels[x["label"]] in candidates).shuffle(seed=0).select(range(30))
+nice = [c.replace("_", " ") for c in candidates]           # NLI models read natural language better
+correct = 0
+for ex in sub:
+    r = zs(ex["text"], candidate_labels=nice, hypothesis_template="This message is about {}.")
+    pred = candidates[nice.index(r["labels"][0])]
+    correct += pred == labels[ex["label"]]
+print("zero-shot accuracy:", correct / len(sub))</code></pre>
+<p>Expect something well below the TF-IDF baseline from Day 52 (exact numbers vary). Zero-shot NLI runs one forward pass <em>per candidate label</em>, so 77 labels means 77 passes per text, which is slow. It's useful for bootstrapping labels, not as the production classifier when you have labelled data.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: "BPE training loop in 3 steps", "Why do Hindi/IDs/numbers cost more tokens, and why does it matter?", "5 things to check in a model card".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Explain BPE.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Byte-Pair Encoding builds a subword vocabulary bottom-up. You start with each word split into characters (or bytes, in byte-level BPE), count all adjacent symbol pairs across the corpus, merge the most frequent pair into a new symbol, and repeat until the vocabulary hits a target size like 50k. The ordered list of merges is the tokenizer. To encode new text, you split it into characters and apply the merges in the same order. Frequent words end up as single tokens, rare words as a few meaningful pieces, and byte-level BPE can encode any string with no unknown tokens. Variants: WordPiece picks merges by likelihood gain instead of raw frequency, and Unigram starts large and prunes.</p></div></details></div>
+
+<div class="q"><strong>2. Why does tokenization affect LLM cost and performance?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Everything is metered in tokens: API price, context-window limits, and generation latency (tokens per second). So a text that tokenizes into more pieces costs more, fits less in the context, and is slower. Tokenizers trained mostly on English inflate other languages, often 3–8× for scripts like Devanagari, so multilingual workloads cost more and get less effective context. For performance, how text is split shapes what the model can learn: numbers split into inconsistent chunks hurt arithmetic, long IDs are hard to copy exactly, and leading-space or casing differences create different tokens. In practice I measure token counts with the model's own tokenizer on real data before estimating cost, and add validation for numbers and IDs in extraction tasks.</p></div></details></div>
+
+<div class="q"><strong>3. What's in a model card, and why read it?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A model card documents intended uses and out-of-scope uses, training data (languages, domains, cut-off), evaluation results, known limitations and biases, the license, and practical details like max sequence length and the prompt or chat format. Reading it prevents mistakes like using a base model as a chat model, sending Hindi to an English-only model, exceeding the max length so inputs are silently truncated, or using a non-commercial license in production. In a bank it's also governance evidence: model-risk teams expect you to document where a third-party model came from and its known limitations, and to pin the exact revision you validated.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) Your extraction LLM sometimes outputs invoice IDs with a digit changed. Why might tokenization contribute, and what would you do?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Long IDs are split into several arbitrary multi-digit or single-digit tokens, so the model has to reproduce a sequence of pieces it hasn't seen as a unit, and sampling or attention errors can swap one piece. Mitigations: use temperature 0 for extraction; ask the model to copy spans or return character offsets rather than retype; validate every ID with a regex/checksum and against the source text (an exact substring check); fall back to deterministic regex extraction for well-formatted fields and use the LLM only for messy ones; and route failures to human review.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> Why not use character-level tokens? Why not word-level?
+<details><summary>Answer</summary><div class="answer">Character-level: sequences become several times longer, so attention (O(n²)) and generation get much more expensive, and each token carries little meaning, so the model wastes capacity on spelling. Word-level: the vocabulary is enormous (large embedding table and output softmax), and unseen words (typos, names, new jargon like "BNPL", product codes) become [UNK] and lose all information. Subwords balance the two: bounded vocab, no unknowns, reasonable lengths.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why do LLMs struggle with arithmetic, from a tokenization angle?
+<details><summary>Answer</summary><div class="answer">Numbers are split into chunks that don't line up with place value, and the chunking varies with the number: GPT-2 tokenizes "80235" as " 80" + "235" while "12345" is "123" + "45". The model never sees consistent digit positions, so column-wise addition and carrying are hard to learn. Some newer tokenizers split digits individually (Qwen, Llama 3 uses chunks of up to 3), which helps consistency. Beyond tokenization, next-token prediction isn't an algorithm, so for real calculations use a tool (code execution or a calculator).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Continue the BPE example: after merges l+o, lo+w, low+e on "low lower lowest newest", what is the 4th merge, and how would "newest" be tokenized after it?
+<details><summary>Answer</summary><div class="answer">After merge 3 the pair counts are (s,t)=2, (lowe,r)=1, (lowe,s)=1, (n,e)=1, (e,w)=1, (w,e)=1, (e,s)=1. The 4th merge is <strong>(s,t) → "st"</strong> with count 2. "newest" becomes <strong>[n, e, w, e, st]</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Count tokens for a list of texts and estimate cost at $X per 1M tokens.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>def cost(texts, tok, usd_per_million):
+    n = sum(len(tok(t, add_special_tokens=False)["input_ids"]) for t in texts)
+    return n, n / 1_000_000 * usd_per_million</code></pre>
+<p>Use the tokenizer of the model you'll actually call (for OpenAI models, <code>tiktoken</code>); add the fixed prompt overhead per call and the expected output tokens (usually priced higher).</p></div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 1M emails, 300 input tokens each, 10 output tokens each. Input costs $0.15 per 1M tokens and output $0.60 per 1M tokens. Total cost?
+<details><summary>Answer</summary><div class="answer">Input: 300M tokens × $0.15/M = $45. Output: 10M tokens × $0.60/M = $6. <strong>Total $51.</strong> (Assumed prices for practice; look up current prices in real work.)</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your rate-card prompts exceed the context limit. Give 3 strategies.
+<details><summary>Answer</summary><div class="answer">
+<ol>
+<li><strong>Chunk and map-reduce:</strong> split the file by rows/sections (repeat the column headers in each chunk), extract each chunk separately, then merge and de-duplicate with code.</li>
+<li><strong>Shrink the prompt:</strong> fewer or shorter few-shot examples, retrieve only the 2–3 most similar historical examples instead of all of them, drop irrelevant columns, and convert to a compact format (CSV beats verbose JSON or HTML).</li>
+<li><strong>Do the deterministic parts in code:</strong> parse the table with pandas, send the LLM only the ambiguous cells or header mapping, and apply the mapping in code.</li>
+</ol>
+<p>A model with a larger context is a fourth option, but long context costs more and recall degrades in the middle (Day 60), so it's rarely the best first move.</p></div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does <code>##</code> mean in "charge ##back", and what does <code>Ġ</code> mean in "Ġcharge"?
+<details><summary>Answer</summary><div class="answer"><code>##</code> is WordPiece's marker for a piece that continues the previous token (no space before it). <code>Ġ</code> is how GPT-2's byte-level BPE displays a leading space byte, so "Ġcharge" means " charge" at the start of a new word. Different conventions for the same information: where word boundaries are.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://huggingface.co/learn/llm-course/chapter6/5">Hugging Face LLM Course: Byte-Pair Encoding tokenization</a> <span class="src">(6.5 BPE with code; then 6.6 WordPiece and 6.7 Unigram)</span></li>
+<li><a href="https://huggingface.co/docs/transformers/tokenizer_summary">Transformers docs: Summary of the tokenizers</a> <span class="src">(one page comparing BPE, byte-level BPE, WordPiece, Unigram, SentencePiece)</span></li>
+<li><a href="https://arxiv.org/abs/1508.07909">Sennrich et al. (2015), Neural Machine Translation of Rare Words with Subword Units</a> <span class="src">(Algorithm 1 is the BPE loop in 20 lines)</span></li>
+<li><a href="https://huggingface.co/docs/hub/model-cards">Hugging Face Hub: Model cards</a> <span class="src">(what sections a model card should contain)</span></li>
+<li><a href="https://huggingface.co/docs/transformers/main_classes/pipelines">Transformers docs: Pipelines</a> <span class="src">(the task list and the zero-shot-classification pipeline arguments)</span></li>
+</ul>
+
+<div class="pager"><a href="day-58.html">← Day 58: Multi-head attention &amp; transformer architectures</a><a href="day-60.html">Day 60: How LLMs are trained + context windows →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 59 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

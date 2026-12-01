@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 4 · Eigenvectors, covariance &amp; intro to PCA</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-05.html">Day 5 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 1 · Math foundations · Week 1</p>
+<h1>Day 4: Eigenvectors, covariance &amp; intro to PCA</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Linear algebra</span><span class="pill">Links to: PCA, embedding dimensionality, Artemis</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="4"> Mark Day 4 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: eigenvectors, eigenvalues, covariance, PCA, SVD, explained variance</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards. What does det = 0 tell you about a matrix?</td></tr>
+<tr><td>45 min</td><td>Read the 6 sections below. Find the eigenvalues of [[2,1],[1,2]] by hand.</td></tr>
+<tr><td>40 min</td><td>Practice tasks 1–4</td></tr>
+<tr><td>10 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>What an eigenvector and eigenvalue are, as a picture and as an equation.</li>
+<li>What a covariance matrix contains and how to compute it from centered data.</li>
+<li>Why PCA's components are the eigenvectors of the covariance matrix, and why each eigenvalue equals the variance along its component.</li>
+<li>What SVD is at a high level and why PCA implementations use it.</li>
+<li>Why you must standardize before PCA when features have different units.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Eigenvectors: the directions a matrix only stretches</h3>
+<p>On Day 2 you saw a matrix as a machine that moves vectors. Most vectors get knocked off their direction: they rotate as well as stretch. But some special directions don't rotate at all. The matrix only stretches (or shrinks, or flips) them. Those are the <strong>eigenvectors</strong>, and the stretch factor is the <strong>eigenvalue</strong>.</p>
+<div class="formula">A v = λ v        v ≠ 0 is an eigenvector, λ (a number) is its eigenvalue</div>
+<p><strong>Picture:</strong> imagine stretching a rubber sheet diagonally. Arrows along the diagonal stay on the diagonal and get longer. Arrows along the other diagonal stay put too, maybe unchanged. Every other arrow gets pulled toward the stretch direction. Those two diagonals are the eigenvectors.</p>
+<ul>
+<li>λ &gt; 1: stretched. 0 &lt; λ &lt; 1: shrunk. λ = 0: squashed to zero (the matrix is singular, Day 3). λ &lt; 0: flipped.</li>
+<li>Any multiple of an eigenvector is also one, so we usually report unit-length eigenvectors. The sign is arbitrary: v and −v are equally valid. (This trips people up when sklearn and NumPy return opposite signs.)</li>
+</ul>
+<p><strong>Fully worked example.</strong> A = [[2, 1], [1, 2]]. Eigenvalues solve det(A − λI) = 0:</p>
+<div class="formula">det [[2−λ, 1], [1, 2−λ]] = (2−λ)² − 1 = 0
+⇒ 2 − λ = ±1  ⇒  λ₁ = 3,  λ₂ = 1
+
+λ = 3: (A − 3I)v = 0 → [[−1, 1], [1, −1]] v = 0 → v₁ = v₂ → v = [1, 1]/√2
+λ = 1: (A − I)v = 0  → [[ 1, 1], [1,  1]] v = 0 → v₁ = −v₂ → v = [1, −1]/√2
+
+Check: A·[1, 1] = [2+1, 1+2] = [3, 3] = 3·[1, 1] ✓
+       A·[1, −1] = [2−1, 1−2] = [1, −1] = 1·[1, −1] ✓</div>
+<p>So A stretches the diagonal direction [1, 1] by 3 and leaves the anti-diagonal [1, −1] alone.</p>
+<p><strong>Two facts for symmetric matrices</strong> (A = Aᵀ), which covers every covariance matrix:</p>
+<ul>
+<li>All eigenvalues are real, and the eigenvectors are <strong>orthogonal</strong> (perpendicular). Above: [1, 1]·[1, −1] = 0.</li>
+<li>So you can write A = V Λ Vᵀ, where V's columns are the unit eigenvectors and Λ is a diagonal matrix of eigenvalues. This is the <strong>eigen-decomposition</strong>: "rotate into the eigenvector axes, stretch each axis by its λ, rotate back".</li>
+</ul>
+<p>Also handy: the eigenvalues sum to the <strong>trace</strong> (sum of the diagonal: 2 + 2 = 4 = 3 + 1) and multiply to the determinant (4 − 1 = 3 = 3 × 1). Use these to check your work.</p>
+<div class="tip">In NumPy, use <code>np.linalg.eigh</code> for symmetric matrices (covariance). It's faster, guarantees real output, and returns eigenvalues in <em>ascending</em> order. <code>np.linalg.eig</code> is for general matrices; it can return complex numbers and doesn't sort.</div>
+
+<h3>2. Variance and the covariance matrix</h3>
+<p>Variance measures spread along one feature. <strong>Covariance</strong> measures whether two features move together:</p>
+<div class="formula">Var(x)    = Σᵢ (xᵢ − x̄)² / (n − 1)
+Cov(x, y) = Σᵢ (xᵢ − x̄)(yᵢ − ȳ) / (n − 1)</div>
+<p>Positive covariance: when x is above its mean, y tends to be above its mean too. Negative: they move opposite. Near zero: no linear relationship. Correlation is covariance rescaled to [−1, 1]: Cov(x, y) / (sd_x · sd_y).</p>
+<p>The <strong>covariance matrix</strong> collects all pairs. For centered data X_c (each column has mean 0) of shape (n, d):</p>
+<div class="formula">Σ = X_cᵀ X_c / (n − 1)        shape (d, d), symmetric
+Σ[j, j] = variance of feature j          (diagonal)
+Σ[j, k] = covariance of features j, k    (off-diagonal)</div>
+<p><strong>Worked example.</strong> Four points: x = [1, 2, 3, 4], y = [2, 3, 5, 4].</p>
+<div class="formula">means: x̄ = 2.5, ȳ = 3.5
+centered x: [−1.5, −0.5, 0.5, 1.5]
+centered y: [−1.5, −0.5, 1.5, 0.5]
+
+Σ(dx)²    = 2.25 + 0.25 + 0.25 + 2.25 = 5   → Var(x) = 5/3 ≈ 1.667
+Σ(dy)²    = 2.25 + 0.25 + 2.25 + 0.25 = 5   → Var(y) = 5/3 ≈ 1.667
+Σ(dx·dy)  = 2.25 + 0.25 + 0.75 + 0.75 = 4   → Cov    = 4/3 ≈ 1.333
+
+Σ = [[1.667, 1.333],
+     [1.333, 1.667]]</div>
+<p>This is the Day-2 idea at work: <code>X_cᵀ X_c</code> is a table of dot products between feature columns. Centering first turns those dot products into covariances.</p>
+
+<h3>3. PCA: find the directions of greatest variance</h3>
+<p><strong>Intuition.</strong> Picture a cloud of points shaped like a tilted cigar. If you had to describe each point with <em>one</em> number, you'd pick the cigar's long axis and record each point's position along it. You'd lose only the small sideways wobble. PCA does exactly this in any number of dimensions: it finds a new set of perpendicular axes, ordered so the first captures the most variance, the second the most of what remains, and so on.</p>
+<p><strong>The math in three steps.</strong> The variance of the data projected onto a unit direction u is:</p>
+<div class="formula">Var(X_c u) = uᵀ Σ u</div>
+<p>We want the u that maximizes uᵀΣu subject to ‖u‖ = 1. Using a Lagrange multiplier, the optimum satisfies Σu = λu: <strong>u must be an eigenvector of Σ</strong>. And then the variance is uᵀΣu = uᵀ(λu) = λ. So:</p>
+<ul>
+<li>The best direction (PC1) is the eigenvector with the <strong>largest eigenvalue</strong>.</li>
+<li>The <strong>eigenvalue is the variance</strong> of the data along that direction.</li>
+<li>PC2 is the next eigenvector, perpendicular to PC1, and so on.</li>
+</ul>
+<p><strong>Worked example (continued).</strong> Our Σ = [[5/3, 4/3], [4/3, 5/3]] has the same structure as A above: eigenvalues 5/3 ± 4/3 = <strong>3</strong> and <strong>1/3</strong>, with eigenvectors [1, 1]/√2 and [1, −1]/√2.</p>
+<div class="formula">PC1 = [1, 1]/√2,  variance 3
+PC2 = [1, −1]/√2, variance 1/3
+explained variance ratio: PC1 = 3 / (3 + 1/3) = 0.90,  PC2 = 0.10
+
+Scores on PC1 = (dx + dy)/√2:  [−2.121, −0.707, 1.414, 1.414]
+Check: (4.5 + 0.5 + 2 + 2)/3 = 3 ✓ (the variance of the scores is λ₁)</div>
+<p>One number per point (the PC1 score) keeps 90% of the variance.</p>
+<p><strong>Procedure</strong> (what <code>sklearn.decomposition.PCA</code> does conceptually):</p>
+<ol>
+<li>Center the data (subtract column means). Standardize too if units differ (section 5).</li>
+<li>Compute the covariance matrix, or skip it and use SVD (section 4).</li>
+<li>Get eigenvectors sorted by eigenvalue, largest first.</li>
+<li>Keep the top k. Project: Z = X_c V_k, shape (n, k).</li>
+</ol>
+<p>The new features (scores) are <strong>uncorrelated</strong> with each other: their covariance matrix is diagonal, with the eigenvalues on the diagonal.</p>
+
+<h3>4. SVD: the workhorse behind PCA</h3>
+<p>The <strong>singular value decomposition</strong> factors <em>any</em> matrix (not just square ones):</p>
+<div class="formula">X_c = U S Vᵀ        U: (n, r) orthonormal columns
+                    S: (r, r) diagonal, singular values σ₁ ≥ σ₂ ≥ … ≥ 0
+                    V: (d, r) orthonormal columns (right singular vectors)</div>
+<p>Plug it into the covariance: X_cᵀX_c = V S Uᵀ U S Vᵀ = V S² Vᵀ. Compare with Σ(n−1) = V Λ Vᵀ:</p>
+<div class="formula">the columns of V are the principal components
+eigenvalue λᵢ = σᵢ² / (n − 1)</div>
+<p><strong>Why implementations use SVD:</strong> it works on X_c directly without forming X_cᵀX_c, so it doesn't square the condition number (the same issue as Day 3's normal equation). It's numerically stable, and there are fast truncated/randomized versions that compute only the top k components of a huge matrix. sklearn's <code>PCA</code> uses SVD, choosing a full, randomized, or ARPACK solver based on data size. <code>TruncatedSVD</code> skips centering, so it works on sparse matrices like TF-IDF (this is LSA, Day 52).</p>
+<div class="note"><strong>Where SVD shows up elsewhere:</strong> recommender systems (matrix factorization of user × item ratings), LoRA fine-tuning (Day 64: weight updates as a low-rank product, the same idea as a truncated SVD), and compressing embedding matrices.</div>
+
+<h3>5. Explained variance, choosing k, and standardization</h3>
+<p>The <strong>explained variance ratio</strong> of component i is λᵢ / Σⱼλⱼ. The cumulative sum tells you how much of the total variance the first k components keep.</p>
+<pre><code>ratios = eigvals_sorted / eigvals_sorted.sum()
+cum = np.cumsum(ratios)
+k = np.argmax(cum &gt;= 0.95) + 1         # smallest k keeping 95%
+# sklearn shortcut: PCA(n_components=0.95)</code></pre>
+<p>On sklearn's digits dataset (8×8 images, 64 pixel features), 29 components keep 95% of the variance. Common ways to pick k: a variance threshold (90–99%), the "elbow" of the scree plot, or simply cross-validating downstream model performance over a few k values. The last is best when PCA is a preprocessing step.</p>
+<p><strong>Standardize when units differ.</strong> PCA maximizes variance, and variance depends on units. Suppose features are income (in rupees, sd ≈ 15,000) and age (in years, sd ≈ 9). Income's variance is millions of times larger, so PC1 is just "income" with essentially 100% of the variance, regardless of any relationship. After <code>StandardScaler</code>, both have variance 1, and PCA finds the real shared structure. For two standardized features with correlation r, the eigenvalues are 1 + r and 1 − r, so with r = 0.83, PC1 explains (1 + 0.83)/2 ≈ 91.5%.</p>
+<div class="table-wrap"><table>
+<tr><th>Situation</th><th>Standardize?</th></tr>
+<tr><td>Mixed units (amount, age, count of transactions)</td><td>Yes, always</td></tr>
+<tr><td>Same units and the scale differences are meaningful (pixel intensities, embedding dimensions)</td><td>Usually no; centering only</td></tr>
+<tr><td>Heavy outliers (transaction amounts)</td><td>Consider a log transform or robust scaling first; PCA is sensitive to outliers because variance is</td></tr>
+</table></div>
+
+<h3>6. Where PCA helps and hurts in practice</h3>
+<ul>
+<li><strong>Visualization:</strong> project to 2-D to look at clusters (UMAP/t-SNE preserve local structure better for this, Day 32).</li>
+<li><strong>Compression and speed:</strong> reduce 1536-d embeddings to 256-d before a KNN or clustering step to cut memory and compute.</li>
+<li><strong>Removing collinearity:</strong> components are uncorrelated, which fixes Day 3's multicollinearity for linear models (at the cost of interpretability).</li>
+<li><strong>Noise reduction:</strong> dropping low-variance components can remove noise.</li>
+</ul>
+<p><strong>Limits and misconceptions:</strong></p>
+<ul>
+<li><strong>PCA is unsupervised.</strong> High variance ≠ predictive. A low-variance direction can be the one that separates fraud from non-fraud. PCA would happily throw it away.</li>
+<li><strong>It's linear.</strong> It finds flat subspaces, not curved structure.</li>
+<li><strong>Interpretability is lost.</strong> "PC3 increased" is hard to explain to a credit-risk validator. Inspect loadings (<code>pca.components_</code>) to see which original features each component mixes.</li>
+<li><strong>Leakage:</strong> fit PCA on the training set only, then transform the test set, ideally inside a <code>Pipeline</code>.</li>
+<li><strong>Trees don't need it.</strong> XGBoost handles correlated features fine and splits on original features. PCA rotations can actually hurt trees because they turn clean axis-aligned splits into diagonal ones.</li>
+</ul>
+<div class="warn"><strong>Interview trap / project connection (Artemis).</strong> From the resume questions: "Which embedding model? Dimensionality? Did you reduce dimensions?" If you fed raw embeddings into XGBoost, be ready to say why (trees handle many features; the reduction wasn't needed for accuracy or latency), or, if you did use PCA, how you chose k and whether you fit it on training data only. A strong answer mentions trying a couple of k values and comparing validation macro-F1, rather than picking "95% variance" by default.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week01/day04_pca.ipynb</code>.</p>
+
+<div class="card"><h4>Task 1: Check the hand example (5 min)</h4>
+<pre><code>import numpy as np
+A = np.array([[2., 1.], [1., 2.]])
+vals, vecs = np.linalg.eigh(A)
+print(vals)        # [1. 3.]  (ascending!)
+print(vecs)        # columns are eigenvectors; signs may be flipped
+print(np.allclose(A @ vecs[:, 1], vals[1] * vecs[:, 1]))   # True</code></pre></div>
+
+<div class="card"><h4>Task 2: Covariance and eigenvectors of correlated data, plotted (15 min)</h4>
+<p>Generate 500 correlated 2-D points, compute the covariance matrix yourself, eigen-decompose it, and draw each eigenvector on the scatter plot as an arrow scaled by 2·√λ (two standard deviations).</p>
+<pre><code>import matplotlib.pyplot as plt
+rng = np.random.default_rng(0)
+X = rng.multivariate_normal(mean=[5, 10], cov=[[3, 2], [2, 2]], size=500)
+
+Xc = ...        # center
+C = ...         # covariance (d x d), check against np.cov(X, rowvar=False)
+vals, vecs = ...  # eigh, then sort descending
+# plot: scatter X, then for each eigenvector draw an arrow from the mean</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>Xc = X - X.mean(axis=0)
+C = Xc.T @ Xc / (len(X) - 1)
+print(np.allclose(C, np.cov(X, rowvar=False)))       # True
+vals, vecs = np.linalg.eigh(C)
+order = np.argsort(vals)[::-1]
+vals, vecs = vals[order], vecs[:, order]
+print(vals.round(3), (vals / vals.sum()).round(3))   # [4.429 0.411] [0.915 0.085]
+
+mu = X.mean(axis=0)
+plt.scatter(X[:, 0], X[:, 1], s=5, alpha=0.4)
+for lam, v in zip(vals, vecs.T):
+    end = mu + 2 * np.sqrt(lam) * v
+    plt.annotate("", xy=end, xytext=mu, arrowprops=dict(arrowstyle="-&gt;", lw=2, color="red"))
+plt.axis("equal"); plt.title("Eigenvectors of the covariance matrix"); plt.show()</code></pre>
+<p>What to observe: the long arrow points along the cloud's long axis, and the arrows are perpendicular. The true covariance [[3, 2], [2, 2]] has eigenvalues ≈ 4.56 and 0.44; your sample estimates (≈4.43, 0.41) are close but not identical because 500 points is a finite sample.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Confirm with sklearn and SVD (10 min)</h4>
+<p>Fit <code>PCA()</code> on X. Compare <code>explained_variance_</code> with your eigenvalues and <code>components_</code> with your eigenvectors. Then compute the SVD of Xc and convert singular values to eigenvalues.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.decomposition import PCA
+p = PCA().fit(X)
+print(p.explained_variance_.round(3))        # [4.429 0.411]  == vals
+print(p.components_.round(3))                # rows = PCs; may differ from vecs.T by sign
+print(p.explained_variance_ratio_.round(3))  # [0.915 0.085]
+
+U, S, Vt = np.linalg.svd(Xc, full_matrices=False)
+print((S**2 / (len(X) - 1)).round(3))        # [4.429 0.411]  == vals
+Z = p.transform(X)                           # scores
+print(np.cov(Z, rowvar=False).round(3))      # diagonal: components are uncorrelated</code></pre>
+<p>Note <code>components_</code> stores PCs as <em>rows</em>, while <code>eigh</code> returns them as <em>columns</em>. Sign differences are expected and harmless.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Why standardize, plus a real dataset (10 min)</h4>
+<p>(a) Build income (mean 60,000, sd 15,000) and age correlated with it. Run PCA with and without <code>StandardScaler</code>; compare explained-variance ratios. (b) Load sklearn's digits, plot cumulative explained variance, and find k for 95%.</p>
+<pre><code>from sklearn.preprocessing import StandardScaler
+from sklearn.datasets import load_digits
+income = rng.normal(60000, 15000, 500)
+age = 0.0005 * income + rng.normal(0, 5, 500) + 10
+D = np.column_stack([income, age])
+Xd = load_digits().data          # (1797, 64)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>print(PCA().fit(D).explained_variance_ratio_.round(4))                         # ≈ [1. 0.]
+print(PCA().fit(StandardScaler().fit_transform(D)).explained_variance_ratio_.round(3))  # ≈ [0.915 0.085]
+
+p = PCA().fit(Xd)
+cum = np.cumsum(p.explained_variance_ratio_)
+print(np.argmax(cum &gt;= 0.95) + 1)          # 29
+print(PCA(n_components=0.95).fit(Xd).n_components_)   # 29
+plt.plot(range(1, 65), cum, marker="."); plt.axhline(0.95, ls="--")
+plt.xlabel("k"); plt.ylabel("cumulative explained variance"); plt.show()</code></pre>
+<p>Unscaled, income's variance (~2×10⁸) swamps age's (~80), so PC1 = income. Scaled, PCA finds the shared direction. Digits: 29 of 64 components keep 95%.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "Eigenvector definition?" → Av = λv: a direction A only stretches. "Why is PC1 the top eigenvector of Σ?" → maximizing uᵀΣu with ‖u‖ = 1 gives Σu = λu; variance along u = λ. "SVD → PCA eigenvalues?" → λᵢ = σᵢ²/(n−1), components = columns of V.</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. What's an eigenvector, intuitively?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A matrix transforms vectors, and most vectors change direction. An eigenvector is a direction the matrix doesn't rotate, only scales: Av = λv. The eigenvalue λ is the scale factor: bigger than 1 stretches, between 0 and 1 shrinks, negative flips, zero collapses (which means the matrix is singular). For a symmetric matrix like a covariance matrix, the eigenvectors are perpendicular and form a natural coordinate system: the matrix acts as a pure stretch along each of those axes. In ML the main use is PCA, where the eigenvectors of the covariance matrix are the directions of maximum variance; eigenvalues also show up in conditioning, in the stability of iterative methods, and in spectral clustering.</p></div></details></div>
+
+<div class="q"><strong>2. How is PCA related to the covariance matrix?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>PCA looks for a unit direction u that maximizes the variance of the projected data. That variance is uᵀΣu, where Σ is the covariance matrix of the centered data. Maximizing it subject to ‖u‖ = 1 gives Σu = λu, so the optimal directions are eigenvectors of Σ and the variance along each is its eigenvalue. Sorting eigenvalues from largest to smallest gives PC1, PC2, and so on, which are orthogonal, and the projected features are uncorrelated. Explained variance ratio is λᵢ divided by the sum of eigenvalues. Practical points: center the data, standardize if features have different units, and fit on training data only.</p></div></details></div>
+
+<div class="q"><strong>3. What's SVD, and why is it used in PCA implementations?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>SVD factors any matrix as X = USVᵀ, with orthonormal U and V and non-negative singular values on the diagonal of S. For centered data, XᵀX = VS²Vᵀ, so V's columns are exactly the principal components and the covariance eigenvalues are σ²/(n − 1). Implementations prefer SVD because it works on X directly without forming XᵀX, which would square the condition number and lose precision. There are also efficient truncated and randomized SVD algorithms that compute only the top k components of large matrices. A variant without centering, TruncatedSVD, works on sparse data like TF-IDF.</p></div></details></div>
+
+<div class="q"><strong>4. When would PCA hurt a classification model?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>PCA keeps high-variance directions, but variance isn't the same as predictive signal. If the class difference lives in a low-variance direction (common in fraud, where fraud is rare and the signal is subtle), PCA can discard it. It's also linear and loses interpretability, which matters for regulated models. For tree models like XGBoost, rotating features into PCs often hurts, because trees split on one feature at a time and work best with meaningful original features. I'd treat PCA as a hyperparameter: compare validation performance with and without it, and for supervised reduction consider feature selection or methods that use the label.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> What are the eigenvalues of [[2, 1], [1, 2]]? Their eigenvectors? If this is a covariance matrix, what % of variance does PC1 explain?
+<details><summary>Answer</summary><div class="answer">det(A − λI) = (2 − λ)² − 1 = 0 ⇒ <strong>λ = 3 and λ = 1</strong>. Eigenvectors: [1, 1]/√2 for λ = 3; [1, −1]/√2 for λ = 1 (signs arbitrary). Checks: trace 4 = 3 + 1; det 3 = 3 × 1. PC1 explains 3 / (3 + 1) = <strong>75%</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why must you standardize before PCA when features have different units?
+<details><summary>Answer</summary><div class="answer">PCA maximizes variance, and variance depends on units. A feature measured in large units (income in rupees, variance ~10⁸) dominates one in small units (age, variance ~10²), so PC1 just points along the big-unit feature regardless of the real structure. Changing units (rupees → lakhs) would change the components, which is a sign the result isn't meaningful. Standardizing gives every feature variance 1, so PCA works on the correlation structure.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Given an array of eigenvalues (any order), compute the explained-variance ratios sorted from largest to smallest, and the smallest k that keeps 90%.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>vals = np.sort(eigvals)[::-1]
+ratios = vals / vals.sum()
+k = int(np.argmax(np.cumsum(ratios) &gt;= 0.90)) + 1</code></pre>
+For [1, 3] (from the first question): ratios [0.75, 0.25], and k = 2 for 90% (PC1 alone gives only 75%).</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> PCA on 300 features: 95% of the variance is in 20 PCs. Do you drop the other 280 for an XGBoost model? Discuss.
+<details><summary>Answer</summary><div class="answer">Not automatically. (1) 95% of <em>variance</em> isn't 95% of <em>signal</em>: the dropped 5% may contain the predictive direction, especially for rare events like fraud. (2) Trees split on single features; rotated components mix all features and turn clean thresholds into diagonal boundaries that trees approximate poorly. (3) You lose interpretability (SHAP on PC7 means little to a business user or model validator). (4) XGBoost already handles 300 correlated features well. Better: compare validation performance (e.g., AUC/PR-AUC) for raw features vs PCA-20 vs both, check latency/memory needs, and if you need fewer features, use importance-based or permutation-based selection on the original features. PCA makes more sense for linear models, KNN, or clustering.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Points x = [1, 2, 3, 4], y = [2, 3, 5, 4]. Compute the covariance matrix (n − 1 denominator) and the share of variance on PC1.
+<details><summary>Answer</summary><div class="answer">Centered: dx = [−1.5, −0.5, 0.5, 1.5], dy = [−1.5, −0.5, 1.5, 0.5]. Σdx² = 5, Σdy² = 5, Σdxdy = 4. Divide by 3: Σ = [[1.667, 1.333], [1.333, 1.667]]. Eigenvalues 1.667 ± 1.333 = 3 and 0.333. PC1 share = 3 / 3.333 = <strong>90%</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> sklearn's PCA gives component [0.79, 0.61] and NumPy's eigh gives [−0.79, −0.61]. Which is right?
+<details><summary>Answer</summary><div class="answer">Both. If v is an eigenvector, so is −v: A(−v) = λ(−v). The sign is arbitrary and depends on the algorithm. Only the direction (the line) matters. When comparing implementations, compare absolute values or check that the dot product is ±1.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://www.3blue1brown.com/topics/linear-algebra">3Blue1Brown: Essence of Linear Algebra</a> <span class="src">(the "Eigenvectors and eigenvalues" chapter; the best visual explanation)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/decomposition.html">scikit-learn user guide: Decomposing signals in components</a> <span class="src">(§2.5.1 PCA, including randomized SVD and incremental PCA)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Principal_component_analysis">Wikipedia: Principal component analysis</a> <span class="src">("Intuition", "Details: first component", and "Singular value decomposition" sections)</span></li>
+<li><a href="https://mml-book.github.io/">Mathematics for Machine Learning (free book)</a> <span class="src">(Ch. 4.2 eigenvalues, 4.5 SVD, Ch. 10 PCA)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Singular_value_decomposition">Wikipedia: Singular value decomposition</a> <span class="src">(the "Intuitive interpretations" section and the rotation-scale-rotation picture)</span></li>
+</ul>
+
+<div class="pager"><a href="day-03.html">← Day 3: Linear systems, rank, least squares</a><a href="day-05.html">Day 5: Derivatives, gradients &amp; the chain rule →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 4 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

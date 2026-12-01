@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 20 · Cross-validation, tuning &amp; pipelines</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-21.html">Day 21 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 3 · ML foundations &amp; linear models · Week 3</p>
+<h1>Day 20: Cross-validation, tuning &amp; pipelines</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Model evaluation</span><span class="pill">scikit-learn, Optuna</span><span class="pill">Links to: Artemis (GroupKFold), Auto-Nesting (TimeSeriesSplit), Project 2</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="20"> Mark Day 20 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: CV schemes, nested CV, search strategies, pipelines, reproducibility</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards (precision/recall, ROC vs PR, threshold choice)</td></tr>
+<tr><td>35 min</td><td>Read the 7 sections below. Work the small examples by hand (fold layouts, fit counts).</td></tr>
+<tr><td>50 min</td><td>Practice tasks 1–5: pipeline, leakage demo, RandomizedSearchCV, Optuna, nested CV</td></tr>
+<tr><td>10 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>What k-fold cross-validation estimates, and why you report a mean <em>and</em> a spread.</li>
+<li>Which splitter to use when: stratified for imbalance, GroupKFold when entities repeat, TimeSeriesSplit when order matters.</li>
+<li>Why every preprocessing step (imputer, scaler, encoder, feature selector) must sit <em>inside</em> the CV loop, and how <code>Pipeline</code> + <code>ColumnTransformer</code> guarantee it.</li>
+<li>Why the best CV score from a search is optimistic, and how nested CV fixes it.</li>
+<li>Grid vs random vs Bayesian (Optuna/TPE) search, and when each is worth it.</li>
+<li>How to make a run reproducible (seeds, fixed splits, pinned versions).</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Why one split isn't enough: k-fold cross-validation</h3>
+<p>On Day 15 you split data into train, validation, and test. That works well when you have lots of data. With 1,000 rows (German Credit) a 15% validation set is only 150 rows, about 45 of them defaults. Move a handful of borderline customers from one side of the split to the other and your validation AUC jumps by 0.03. You'd be choosing hyperparameters on noise.</p>
+<p><strong>Intuition.</strong> Imagine grading a student with one 10-question test. A lucky draw of questions changes the grade a lot. Give five different 10-question tests and average, and the grade is much more stable. K-fold CV gives your model five tests drawn from the same data.</p>
+<p><strong>The procedure</strong> (k = 5):</p>
+<ol>
+<li>Shuffle the training data and cut it into 5 equal folds.</li>
+<li>For i = 1…5: train on the other 4 folds, score on fold i.</li>
+<li>Report the mean and standard deviation of the 5 scores.</li>
+</ol>
+<p>Every row is used for validation exactly once and for training k − 1 times. Nothing is wasted.</p>
+<div class="formula">CV estimate = (1/k) · Σᵢ score(model trained on D \ Fᵢ, evaluated on Fᵢ)</div>
+<p><strong>Worked example.</strong> Five folds give ROC-AUC = [0.81, 0.79, 0.84, 0.77, 0.80].</p>
+<div class="formula">mean = (0.81 + 0.79 + 0.84 + 0.77 + 0.80) / 5 = 4.01 / 5 = 0.802
+deviations: +0.008, −0.012, +0.038, −0.032, −0.002
+std (population, NumPy default) = √(mean of squared deviations) ≈ 0.023
+std (sample, ddof=1) ≈ 0.026</div>
+<p>Report it as "0.80 ± 0.02 (5-fold)". Now suppose a second model scores 0.81 ± 0.02. Is it better? Probably not meaningfully: the gap (0.01) is smaller than the fold-to-fold spread. Compare models on the <em>same</em> folds and look at per-fold differences, not just the two means.</p>
+<p><strong>What CV estimates.</strong> It estimates how well <em>this modelling procedure</em> performs when trained on about (k−1)/k of your data. It does not score one specific fitted model. After CV you typically refit on all training data; that final model is slightly better than the CV estimate suggests, because it saw more data.</p>
+<p><strong>Choosing k.</strong></p>
+<div class="table-wrap"><table>
+<tr><th>k</th><th>Training size per fold</th><th>Bias of estimate</th><th>Variance of estimate</th><th>Cost</th></tr>
+<tr><td>3</td><td>67%</td><td>Pessimistic (less training data)</td><td>Higher (few folds)</td><td>3 fits</td></tr>
+<tr><td>5 or 10</td><td>80–90%</td><td>Small</td><td>Moderate</td><td>5–10 fits; the usual default</td></tr>
+<tr><td>n (leave-one-out)</td><td>n−1 rows</td><td>Almost unbiased</td><td>Can be high (the n training sets are nearly identical, so errors are correlated)</td><td>n fits; very expensive</td></tr>
+</table></div>
+<p>Leave-one-out (LOOCV) is the extreme k = n. It's fine for tiny datasets or for models with a closed-form shortcut (linear regression has one), but it can't be stratified and it's too slow for most real work. <strong>Repeated k-fold</strong> (e.g. 5-fold × 3 repeats with different shuffles, <code>RepeatedStratifiedKFold</code>) is a cheaper way to reduce variance on small data.</p>
+<div class="warn"><strong>Pitfall:</strong> the fold standard deviation is <em>not</em> a proper confidence interval. The folds share training data, so the scores are correlated and the true uncertainty is larger than the std suggests. It's still a useful "how stable is this?" signal. For a headline number with a CI on the held-out test set, use the bootstrap (you'll do this tomorrow in Project 2).</div>
+
+<h3>2. Choosing the splitter: stratified, group, and time-series</h3>
+<p>Plain k-fold assumes rows are <strong>independent and identically distributed</strong> (i.i.d.) and that their order doesn't matter. Real banking data breaks that in three common ways. Each has its own splitter. The rule: <em>the validation split must mimic how the model will meet new data in production.</em></p>
+
+<p><strong>(a) Class imbalance → <code>StratifiedKFold</code>.</strong> Stratification keeps the class ratio the same in every fold. Worked example: 100 rows, 10 defaults, sorted so the defaults come last. Unshuffled <code>KFold(5)</code> gives fold positive counts [0, 0, 0, 0, 10]: four folds have no defaults at all, so ROC-AUC is undefined there. <code>StratifiedKFold(5)</code> gives [2, 2, 2, 2, 2]. With rare events (fraud at 0.2%), even shuffled plain k-fold can produce folds with very few positives, so the metric swings wildly. sklearn's <code>cross_val_score</code> uses stratified folds by default for classifiers when you pass an integer <code>cv</code>, but it does <em>not</em> shuffle. Pass an explicit <code>StratifiedKFold(n_splits=5, shuffle=True, random_state=42)</code>.</p>
+
+<p><strong>(b) Repeated entities → <code>GroupKFold</code> / <code>StratifiedGroupKFold</code>.</strong> Suppose one customer has 6 loans in the dataset. Their loans share income, employer, behaviour. If 4 loans land in training and 2 in validation, the model has effectively "met" this customer, and validation scores look better than they will on brand-new customers. That's <strong>leakage through identity</strong>. GroupKFold takes a <code>groups</code> array (customer ID) and guarantees every group sits entirely in one fold.</p>
+<p>Worked example: 12 rows with customer IDs <code>[1,1,1,2,2,3,3,3,4,5,5,6]</code> and <code>GroupKFold(3)</code>. The three validation folds contain customers {3, 6}, {1, 4}, {2, 5}. No customer is ever split across train and validation. Fold sizes are balanced by row count, not group count.</p>
+<p>Ask: "At prediction time, will the model see entities it has seen in training?" If production predicts for <em>new</em> customers, group by customer. If it re-scores existing customers each month, a time split is usually more relevant than a group split.</p>
+
+<p><strong>(c) Time order → <code>TimeSeriesSplit</code>.</strong> In forecasting, or any problem where the world drifts, the model will always predict the <em>future</em> from the <em>past</em>. Shuffled k-fold lets the model train on March and validate on February. It learns from the future, and patterns like seasonality or a recent fraud wave leak backwards. TimeSeriesSplit uses an <strong>expanding window</strong>: each fold trains on everything before a cutoff and validates on the next block.</p>
+<p>Worked example, 12 months, <code>TimeSeriesSplit(n_splits=3)</code>:</p>
+<div class="formula">fold 1: train months 0–2   → validate 3–5
+fold 2: train months 0–5   → validate 6–8
+fold 3: train months 0–8   → validate 9–11
+with gap=1: train 0–1 → 3–5;  train 0–4 → 6–8;  train 0–7 → 9–11</div>
+<p>The <code>gap</code> drops rows between train and validation. Use it when labels take time to mature (a loan's 90-day default flag isn't known for 90 days) or when features use rolling windows that would overlap. You can also cap training length with <code>max_train_size</code> for a <strong>sliding window</strong>, which helps when old data no longer reflects current behaviour.</p>
+
+<div class="table-wrap"><table>
+<tr><th>Data situation</th><th>Splitter</th><th>What goes wrong if you ignore it</th></tr>
+<tr><td>i.i.d., balanced</td><td><code>KFold(shuffle=True)</code></td><td>Nothing much</td></tr>
+<tr><td>Imbalanced classes</td><td><code>StratifiedKFold</code></td><td>Folds with too few positives; unstable or undefined metrics</td></tr>
+<tr><td>Same customer/account/thread appears many times</td><td><code>GroupKFold</code>, <code>StratifiedGroupKFold</code></td><td>Optimistic scores; model memorises entities</td></tr>
+<tr><td>Ordered in time, drift, forecasting</td><td><code>TimeSeriesSplit</code> (with <code>gap</code>)</td><td>Training on the future; scores collapse after deployment</td></tr>
+<tr><td>Tiny dataset</td><td><code>RepeatedStratifiedKFold</code> or LOOCV</td><td>High variance in the estimate</td></tr>
+</table></div>
+
+<div class="warn"><strong>Interview trap / project connection.</strong>
+<ul>
+<li><strong>Artemis:</strong> an interviewer may ask "How did you split your emails? Could the same customer, the same email thread, or near-duplicate templated emails appear in both train and test?" If yes, your 80% precision / 80% recall may be optimistic. A strong answer names the grouping key you used (or would use: thread ID, sender, customer), and says whether the test set came from a later time period, since email topics drift.</li>
+<li><strong>Auto-Nesting forecasting:</strong> expect "How did you validate the forecast?" A strong answer describes a rolling-origin backtest (train up to period t, forecast t+1…t+h, roll forward), compares against a naive baseline (last value or seasonal naive), and never uses shuffled k-fold. Day 37 covers backtesting in detail.</li>
+</ul>
+Write your honest answers down for the defense sheets (Artemis on Day 28, Auto-Nesting on Day 42).</div>
+
+<h3>3. Leakage and why preprocessing must live inside the CV loop</h3>
+<p><strong>Data leakage</strong> means information from the validation or test rows influences training. The model then gets a score it can't reproduce on genuinely new data. You met leakage on Day 15. Here's the subtle form that catches experienced people: <em>fitting preprocessing on all the data before splitting.</em></p>
+<p><strong>Why a scaler leaks.</strong> <code>StandardScaler.fit</code> computes each column's mean and standard deviation. If you fit it on all 1,000 rows and then cross-validate, the validation fold's values helped set those statistics. For a scaler on a big dataset the effect is usually small. But the principle scales up badly:</p>
+<ul>
+<li><strong>Imputation</strong> with the median of all rows uses validation values.</li>
+<li><strong>Target encoding</strong> (replacing a category with its mean default rate) fit on all rows leaks the label directly. This one can be huge.</li>
+<li><strong>Feature selection</strong> (choose the 20 features most correlated with the target) on all rows picks features that happen to correlate with the validation labels too.</li>
+<li><strong>Oversampling</strong> (SMOTE) before splitting puts synthetic copies of validation positives into training (Day 27).</li>
+</ul>
+<p><strong>Worked example: feature selection on pure noise.</strong> Generate 200 rows, 5,000 random features, and random 0/1 labels. There is no signal; the true accuracy is 50%.</p>
+<div class="table-wrap"><table>
+<tr><th>Procedure</th><th>5-fold CV accuracy</th></tr>
+<tr><td>Select top-20 features on <em>all</em> data, then cross-validate logistic regression</td><td>≈ 0.80 (pure illusion)</td></tr>
+<tr><td>Put <code>SelectKBest</code> inside a Pipeline, so it's refit on each training fold</td><td>≈ 0.51 (the truth)</td></tr>
+</table></div>
+<p>Out of 5,000 noise features, some correlate with the labels by chance across the <em>whole</em> dataset. Selecting them before CV bakes that chance correlation into every validation fold. You'll reproduce this in Task 2.</p>
+<p><strong>The rule:</strong> anything that is <code>fit</code> on data must be fit on the training fold only, then applied (<code>transform</code>) to the validation fold. Doing that by hand inside a loop is error-prone. <code>Pipeline</code> makes it automatic.</p>
+
+<h3>4. Pipeline and ColumnTransformer</h3>
+<p><strong>Intuition.</strong> A Pipeline is a recipe card: "impute, then scale, then fit logistic regression". Hand the recipe to <code>cross_val_score</code> and it re-cooks from scratch on each training fold. Nothing from the validation fold can touch any step's <code>fit</code>.</p>
+<p><code>Pipeline([(name, step), …])</code> chains steps. All steps except the last must be transformers (<code>fit</code>/<code>transform</code>). The last is usually an estimator. Calling <code>pipe.fit(X, y)</code> runs <code>fit_transform</code> on each step in order, then <code>fit</code> on the final one. Calling <code>pipe.predict(X_new)</code> runs only <code>transform</code> on each step, using statistics learned during fit.</p>
+<p><code>ColumnTransformer</code> applies <em>different</em> preprocessing to different columns and concatenates the results. Tabular credit data has numeric columns (needs imputation + scaling) and categorical ones (needs imputation + one-hot encoding):</p>
+<pre><code>from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.linear_model import LogisticRegression
+
+numeric = Pipeline([("impute", SimpleImputer(strategy="median")),
+                    ("scale",  StandardScaler())])
+categorical = Pipeline([("impute", SimpleImputer(strategy="most_frequent")),
+                        ("onehot", OneHotEncoder(handle_unknown="ignore"))])
+pre = ColumnTransformer([("num", numeric, num_cols),
+                         ("cat", categorical, cat_cols)])
+model = Pipeline([("pre", pre), ("clf", LogisticRegression(max_iter=1000))])</code></pre>
+<p>Key details:</p>
+<ul>
+<li><strong><code>handle_unknown="ignore"</code></strong>: a category seen only in the validation fold (or in production) becomes an all-zero row instead of crashing. With small data and rare categories this matters in CV.</li>
+<li><strong>Columns not listed are dropped</strong> by default (<code>remainder="drop"</code>). Use <code>remainder="passthrough"</code> if you want to keep them. This is a frequent source of "where did my feature go?" bugs.</li>
+<li><strong>Parameter names use double underscores</strong> to reach inside: <code>clf__C</code>, <code>pre__num__impute__strategy</code>. That's how a search tunes preprocessing and model together.</li>
+<li><strong>One object to deploy.</strong> Pickle or <code>joblib.dump</code> the whole pipeline. Production gets exactly the training-time preprocessing, which removes a whole class of train/serve skew bugs (Day 82).</li>
+<li><code>make_column_selector(dtype_include="number")</code> picks columns by dtype if you don't want to hard-code names.</li>
+</ul>
+<div class="tip"><strong>Why still impute when there's no missing data?</strong> German Credit has no missing values. You include imputers anyway because production data will eventually have a null, and a pipeline that crashes on one null at 2 a.m. is worse than one that imputes and logs it. Cost: nothing.</div>
+<div class="note">Leakage can also come from <em>outside</em> the pipeline: a feature computed with future information (e.g. "number of missed payments in the next 3 months"), or a column that is a proxy for the label (e.g. "collections_flag"). Pipelines don't protect you from those. Only thinking about "would I know this at prediction time?" does.</div>
+
+<h3>5. Hyperparameter search: grid, random, and Bayesian</h3>
+<p><strong>Parameters</strong> are learned by <code>fit</code> (the logistic regression weights). <strong>Hyperparameters</strong> are set by you before fitting: regularization strength <code>C</code>, the L1/L2 mix <code>l1_ratio</code>, tree depth, learning rate. Tuning means picking hyperparameters that maximize the CV score.</p>
+
+<p><strong>Grid search</strong> tries every combination of a list per hyperparameter. <code>GridSearchCV</code> with C ∈ {0.01, 0.1, 1, 10} and l1_ratio ∈ {0, 0.5, 1} is 4 × 3 = 12 configurations. With 5-fold CV that's 12 × 5 = 60 fits, plus 1 refit on the full training set with the best configuration (<code>refit=True</code>, the default) = 61 fits. Cost grows multiplicatively: 5 hyperparameters × 5 values each = 3,125 configurations.</p>
+
+<p><strong>Random search</strong> samples configurations from distributions. Bergstra and Bengio (2012) showed why it usually beats grid search for the same budget: typically only one or two hyperparameters really matter. A 9-point 3×3 grid tests only 3 distinct values of the important one. 9 random points test 9 distinct values.</p>
+<p>A useful number: if you sample n configurations at random, the chance that at least one lands in the top 5% of the search space is 1 − 0.95ⁿ. For n = 60: 1 − 0.95⁶⁰ ≈ 0.954. So about 60 random trials gives a ~95% chance of a "top-5%" configuration, regardless of how many dimensions there are.</p>
+<p>Sample scale parameters like C or a learning rate <strong>log-uniformly</strong> (<code>scipy.stats.loguniform(1e-3, 1e2)</code>). Uniform sampling on [0.001, 100] would put 90% of the samples above 10, and almost none in the 0.001–1 range where the interesting behaviour often is.</p>
+
+<p><strong>Bayesian optimization</strong> learns from previous trials. It builds a cheap model of "hyperparameters → score" and picks the next trial where improvement looks likely, balancing exploration (uncertain regions) and exploitation (near the current best). <strong>Optuna</strong>'s default sampler, TPE (Tree-structured Parzen Estimator), splits past trials into "good" and "bad" groups, fits a density to each, and proposes points that are likely under "good" and unlikely under "bad". Optuna also supports <strong>pruning</strong>: stop a trial early if its intermediate scores are clearly worse than others (very useful for boosting and neural nets).</p>
+<pre><code>import optuna
+def objective(trial):
+    C = trial.suggest_float("C", 1e-3, 1e2, log=True)
+    l1_ratio = trial.suggest_float("l1_ratio", 0.0, 1.0)
+    pipe.set_params(clf__C=C, clf__l1_ratio=l1_ratio)
+    return cross_val_score(pipe, X_train, y_train, cv=cv, scoring="roc_auc").mean()
+
+study = optuna.create_study(direction="maximize",
+                            sampler=optuna.samplers.TPESampler(seed=42))
+study.optimize(objective, n_trials=30)</code></pre>
+
+<div class="table-wrap"><table>
+<tr><th></th><th>Grid</th><th>Random</th><th>Bayesian (Optuna TPE)</th></tr>
+<tr><td>Uses past results?</td><td>No</td><td>No</td><td>Yes</td></tr>
+<tr><td>Parallel?</td><td>Trivially</td><td>Trivially</td><td>Partly (sequential by nature)</td></tr>
+<tr><td>Best for</td><td>1–2 hyperparameters, small discrete sets</td><td>Many hyperparameters, a fixed budget, a strong default</td><td>Expensive models (GBMs, neural nets), 3+ continuous hyperparameters</td></tr>
+<tr><td>Weakness</td><td>Exponential cost; coarse on what matters</td><td>Wastes trials in bad regions</td><td>More setup; small gain on cheap or easy problems</td></tr>
+</table></div>
+<p>For logistic regression with 2 hyperparameters, all three find essentially the same answer (you'll see AUC ≈ 0.78–0.79 on German Credit in every case). Bayesian search pays off on XGBoost with 8 hyperparameters (Day 25).</p>
+<div class="warn"><strong>Pitfall: over-tuning.</strong> With 1,000 rows, CV AUC differences of 0.005 between configurations are noise. Running 500 trials and picking the max just finds the configuration that fits <em>these folds'</em> noise best. Prefer a modest budget, look at the top few configurations, and pick a simpler/more regularized one if scores are within one standard deviation (the "one-standard-error rule").</div>
+
+<h3>6. Nested cross-validation: an honest estimate after tuning</h3>
+<p><strong>The problem.</strong> RandomizedSearchCV reports <code>best_score_</code>: the highest mean CV score among 30 configurations. Picking the maximum of 30 noisy numbers is biased upwards, just as the luckiest of 30 coin-flippers looks skilled. The same CV folds were used to <em>choose</em> the configuration and to <em>score</em> it.</p>
+<p><strong>The fix</strong> has two levels of CV:</p>
+<ul>
+<li><strong>Inner loop:</strong> on each outer training set, run the full hyperparameter search with its own k-fold CV.</li>
+<li><strong>Outer loop:</strong> score the tuned model on the outer validation fold, which the search never saw.</li>
+</ul>
+<p>In sklearn, a search object is itself an estimator, so nesting is one line:</p>
+<pre><code>inner = StratifiedKFold(5, shuffle=True, random_state=1)
+outer = StratifiedKFold(5, shuffle=True, random_state=2)
+search = GridSearchCV(pipe, grid, cv=inner, scoring="roc_auc")
+nested_scores = cross_val_score(search, X_train, y_train, cv=outer, scoring="roc_auc")</code></pre>
+<p><strong>Cost, worked.</strong> 5 outer folds × (8 configurations × 5 inner folds + 1 refit) = 5 × 41 = 205 fits. Cheap for logistic regression, expensive for deep models.</p>
+<p><strong>What nested CV tells you.</strong> It estimates the performance of the <em>whole procedure</em> "tune then fit". The outer folds may pick different hyperparameters each time; that's fine and informative (if they vary wildly, the choice doesn't matter much or the data is too small). For the final model, you still run the search once on all training data.</p>
+<p><strong>When do you need it?</strong> When you have no separate test set (small data, academic comparisons) or when you're comparing <em>model families</em> each tuned differently. If you have a large, untouched test set, a single search + one final test evaluation does the same job more cheaply. That's the Day 15 train/val/test logic in a different form: <em>the number you report must come from data that played no role in any decision.</em></p>
+
+<h3>7. Reproducibility: seeds and everything else</h3>
+<p>If you rerun your notebook next week and the AUC moves from 0.784 to 0.771, you can't tell whether your code change helped. Randomness enters through: the train/test split, CV shuffling, the search sampler, model initialization (saga's random order, random forests, neural nets), and resampling (bootstrap, SMOTE).</p>
+<ul>
+<li>Set <code>random_state=SEED</code> on every splitter, model, and search that accepts one. Pass the <em>same</em> CV splitter object to every model you compare, so they see identical folds.</li>
+<li>Seed Optuna's sampler (<code>TPESampler(seed=42)</code>). NumPy: use <code>np.random.default_rng(SEED)</code>. PyTorch: <code>torch.manual_seed</code> (Day 45).</li>
+<li>Pin library versions (<code>pip freeze &gt; requirements.txt</code>). Default hyperparameters do change across versions. Example: sklearn 1.8 deprecated <code>LogisticRegression(penalty=…)</code> in favour of <code>l1_ratio</code> alone.</li>
+<li>Version or hash the data snapshot. The same code on a re-pulled table is a different experiment.</li>
+<li>Parallel runs (<code>n_jobs=-1</code>) can change floating-point summation order. Tiny differences are normal.</li>
+</ul>
+<div class="warn"><strong>Pitfall: seed hacking.</strong> Trying 20 seeds and reporting the best is a form of overfitting. Better: report the mean and spread across several seeds. If a result only appears for one seed, it isn't a result.</div>
+<div class="note"><strong>Banking angle.</strong> In regulated model risk management (e.g. SR 11-7-style validation in banks), an independent validator must be able to reproduce your numbers from your code and data. "I can't get the same AUC again" is a real finding against a model. Fixed seeds, pinned versions, and a single pipeline object make reproduction straightforward.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week03/day20_cv_tuning.ipynb</code>. Install Optuna first: <code>pip install optuna</code>.</p>
+<div class="note">If <code>fetch_openml</code> fails on macOS with <code>CERTIFICATE_VERIFY_FAILED</code>, run this in the terminal before starting Jupyter: <code>export SSL_CERT_FILE=$(python3 -c "import certifi;print(certifi.where())")</code> (or run "Install Certificates.command" from your Python folder in Applications).</div>
+
+<div class="card"><h4>Task 1: Build the leak-proof pipeline (15 min)</h4>
+<p>Load German Credit, treat <code>bad</code> as the positive class, make a stratified 80/20 train/test split, and build a <code>Pipeline(ColumnTransformer(impute+scale, impute+onehot), LogisticRegression)</code>. Score it with 5-fold stratified CV (ROC-AUC) on the training set only.</p>
+<pre><code>import numpy as np, pandas as pd, sklearn
+from sklearn.datasets import fetch_openml
+from sklearn.model_selection import train_test_split, StratifiedKFold, cross_val_score
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.linear_model import LogisticRegression
+
+SEED = 42
+d = fetch_openml("credit-g", version=1, as_frame=True)
+X = d.data
+y = (d.target == "bad").astype(int)          # 1 = default (300 of 1,000)
+
+num_cols = X.select_dtypes("number").columns.tolist()    # 7 columns
+cat_cols = X.select_dtypes("category").columns.tolist()  # 13 columns
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, stratify=y, random_state=SEED)
+
+# sklearn &gt;= 1.8 controls L1/L2 with l1_ratio alone; older versions need penalty="elasticnet"
+NEW_API = tuple(int(v) for v in sklearn.__version__.split(".")[:2]) &gt;= (1, 8)
+PEN = {} if NEW_API else {"penalty": "elasticnet"}
+
+pre = ...   # TODO: ColumnTransformer with numeric and categorical sub-pipelines
+pipe = ...  # TODO: Pipeline([("pre", pre), ("clf", LogisticRegression(solver="saga", max_iter=5000, l1_ratio=0.0, **PEN))])
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEED)
+# TODO: cross_val_score -&gt; print mean and std
+# TODO: print the shape of the transformed training matrix</code></pre>
+<p><strong>Expect:</strong> CV ROC-AUC around 0.77 ± 0.05. The transformed matrix has 61 columns (7 numeric + 54 one-hot). Note how large the fold std is with only 800 rows.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>numeric = Pipeline([("impute", SimpleImputer(strategy="median")),
+                    ("scale", StandardScaler())])
+categorical = Pipeline([("impute", SimpleImputer(strategy="most_frequent")),
+                        ("onehot", OneHotEncoder(handle_unknown="ignore"))])
+pre = ColumnTransformer([("num", numeric, num_cols), ("cat", categorical, cat_cols)])
+pipe = Pipeline([("pre", pre),
+                 ("clf", LogisticRegression(solver="saga", max_iter=5000, l1_ratio=0.0, **PEN))])
+
+scores = cross_val_score(pipe, X_train, y_train, cv=cv, scoring="roc_auc")
+print(f"CV ROC-AUC: {scores.mean():.3f} ± {scores.std():.3f}")      # ~0.771 ± 0.053
+print(pipe.fit(X_train, y_train)[:-1].transform(X_train).shape)    # (800, 61)</code></pre>
+<p><code>pipe[:-1]</code> slices the pipeline to everything except the classifier, which is handy for inspecting the transformed features. We use <code>solver="saga"</code> because it supports L1, L2, and elastic-net, which Task 3 tunes.</p></div></details></div>
+
+<div class="card"><h4>Task 2: See leakage with your own eyes (10 min)</h4>
+<p>Create pure-noise data: 200 rows, 5,000 features, random labels. Compare (a) selecting the top-20 features on all data and then cross-validating, versus (b) putting <code>SelectKBest</code> inside a Pipeline.</p>
+<pre><code>from sklearn.feature_selection import SelectKBest, f_classif
+rng = np.random.default_rng(0)
+Xn = rng.normal(size=(200, 5000))
+yn = rng.integers(0, 2, 200)
+# TODO: (a) leaky version, (b) pipeline version; print both 5-fold accuracies</code></pre>
+<p><strong>Expect:</strong> (a) around 0.80, (b) around 0.50. Write one sentence in your notebook explaining why.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>sel = SelectKBest(f_classif, k=20).fit(Xn, yn)                     # sees ALL labels: leak
+leaky = cross_val_score(LogisticRegression(max_iter=1000),
+                        sel.transform(Xn), yn, cv=5).mean()
+proper = cross_val_score(Pipeline([("sel", SelectKBest(f_classif, k=20)),
+                                   ("clf", LogisticRegression(max_iter=1000))]),
+                         Xn, yn, cv=5).mean()
+print(f"leaky: {leaky:.3f}   proper: {proper:.3f}")                # ~0.795 vs ~0.51</code></pre>
+<p>In (a) the selector picked the 20 features that correlate with the labels <em>by chance across all 200 rows</em>, including the validation rows. So every validation fold already "agrees" with the selected features. In (b) the selector is refit on each training fold only, and the chance correlations don't carry over to the held-out fold.</p></div></details></div>
+
+<div class="card"><h4>Task 3: RandomizedSearchCV over C and the penalty (10 min)</h4>
+<p>Tune <code>C</code> (log-uniform 1e-3 to 1e2) and the penalty type. With <code>solver="saga"</code>, <code>l1_ratio=0</code> is pure L2, <code>1</code> is pure L1, and <code>0.5</code> is elastic-net. 30 iterations, same <code>cv</code> object. Show the top 5 configurations, then score the best model on the test set <strong>once</strong>.</p>
+<pre><code>from sklearn.model_selection import RandomizedSearchCV
+from scipy.stats import loguniform
+param_dist = {"clf__C": ..., "clf__l1_ratio": [0.0, 0.5, 1.0]}
+# TODO: search, best_params_, best_score_, top-5 table, test ROC-AUC</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.metrics import roc_auc_score
+param_dist = {"clf__C": loguniform(1e-3, 1e2), "clf__l1_ratio": [0.0, 0.5, 1.0]}
+search = RandomizedSearchCV(pipe, param_dist, n_iter=30, cv=cv, scoring="roc_auc",
+                            random_state=SEED, n_jobs=-1)
+search.fit(X_train, y_train)
+print(search.best_params_, round(search.best_score_, 3))
+# e.g. {'clf__C': 0.0746, 'clf__l1_ratio': 0.0}  0.784
+
+cols = ["param_clf__C", "param_clf__l1_ratio", "mean_test_score", "std_test_score", "rank_test_score"]
+print(pd.DataFrame(search.cv_results_)[cols].sort_values("rank_test_score").head())
+
+print("test ROC-AUC:", round(roc_auc_score(y_test, search.predict_proba(X_test)[:, 1]), 3))  # ~0.808</code></pre>
+<p><strong>Observe:</strong> the best CV score (0.784) is only ~0.013 above the untuned default (0.771), well inside one fold std (~0.05). Moderate regularization (C around 0.05–0.2) helps a little. The test score (0.808) differs from CV by chance: 200 test rows is a small sample. Exact numbers can vary slightly across sklearn versions.</p>
+<p>On sklearn &lt; 1.8 the old style <code>{"clf__penalty": ["l1", "l2"]}</code> also works; on 1.8+ it raises a <code>FutureWarning</code> because <code>penalty</code> is deprecated.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Optuna with 30 trials (10 min)</h4>
+<p>Tune <code>C</code> (log scale) and <code>l1_ratio</code> (continuous 0–1) with Optuna's TPE sampler. Seed the sampler. Compare the best value with Task 3.</p>
+<pre><code>import optuna
+def objective(trial):
+    # TODO: suggest C (log=True) and l1_ratio, set_params, return mean CV ROC-AUC
+    ...
+# TODO: create_study(direction="maximize", sampler=TPESampler(seed=SEED)); optimize 30 trials</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import optuna
+optuna.logging.set_verbosity(optuna.logging.WARNING)
+
+def objective(trial):
+    C = trial.suggest_float("C", 1e-3, 1e2, log=True)
+    l1_ratio = trial.suggest_float("l1_ratio", 0.0, 1.0)
+    pipe.set_params(clf__C=C, clf__l1_ratio=l1_ratio)
+    return cross_val_score(pipe, X_train, y_train, cv=cv, scoring="roc_auc").mean()
+
+study = optuna.create_study(direction="maximize",
+                            sampler=optuna.samplers.TPESampler(seed=SEED))
+study.optimize(objective, n_trials=30)
+print(study.best_params, round(study.best_value, 3))
+# e.g. {'C': 0.0614, 'l1_ratio': 0.083}  0.786
+
+pipe.set_params(clf__C=study.best_params["C"],
+                clf__l1_ratio=study.best_params["l1_ratio"]).fit(X_train, y_train)
+print("test ROC-AUC:", round(roc_auc_score(y_test, pipe.predict_proba(X_test)[:, 1]), 3))  # ~0.808
+print(study.trials_dataframe()[["number", "value", "params_C", "params_l1_ratio"]]
+      .sort_values("value", ascending=False).head())</code></pre>
+<p><strong>Observe:</strong> Optuna lands in the same region as random search (C ≈ 0.06–0.1, mostly L2) with a CV score within 0.002. For a 2-hyperparameter linear model, smarter search doesn't buy much. Optional: <code>optuna.visualization.plot_optimization_history(study)</code> (needs plotly).</p></div></details></div>
+
+<div class="card"><h4>Task 5: Nested CV and the optimism of best_score_ (5 min)</h4>
+<p>Wrap a small <code>GridSearchCV</code> (C ∈ {0.01, 0.1, 1, 10}, l1_ratio ∈ {0, 1}) inside an outer 5-fold CV. Compare the nested mean to Task 3's <code>best_score_</code>. How many fits did it run?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.model_selection import GridSearchCV
+inner = StratifiedKFold(5, shuffle=True, random_state=1)
+outer = StratifiedKFold(5, shuffle=True, random_state=2)
+gs = GridSearchCV(pipe, {"clf__C": [0.01, 0.1, 1, 10], "clf__l1_ratio": [0.0, 1.0]},
+                  cv=inner, scoring="roc_auc", n_jobs=-1)
+nested = cross_val_score(gs, X_train, y_train, cv=outer, scoring="roc_auc")
+print(f"nested: {nested.mean():.3f} ± {nested.std():.3f}")         # ~0.773 ± 0.036</code></pre>
+<p>Nested ≈ 0.773 vs best_score_ ≈ 0.784. The gap of about 0.01 is the selection optimism (it's noisy on data this small). Fits: 5 outer × (8 configs × 5 inner + 1 refit) = 205.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards to <code>flashcards.md</code>, for example: "Why must the scaler be inside the CV loop?", "Customers repeat across rows: which splitter?", "Why is best_score_ optimistic, and what fixes it?"</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Why is fitting a scaler on the full dataset before cross-validation a form of leakage?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The scaler learns statistics, a mean and a standard deviation per column. If it's fit on all rows, the validation fold's values contribute to those statistics, so the training procedure has seen information from data it's supposed to be evaluated on blind. For a plain scaler on a big dataset the numeric effect is often small, but the principle is what matters: the same mistake with imputation, target encoding, feature selection, or SMOTE can inflate scores massively. I've seen feature selection on all data turn pure noise into 80% CV accuracy. The fix is to put every fitted step in an sklearn <code>Pipeline</code> and pass the whole pipeline to <code>cross_val_score</code> or the search, so each step is refit on each training fold. The pipeline is also what I deploy, which removes train/serve skew.</p></div></details></div>
+
+<div class="q"><strong>2. When would you use GroupKFold?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>When rows aren't independent because the same entity appears many times, and production will see new entities. Examples: multiple loans per customer, many transactions per card, several emails in one support thread, multiple images per patient. With plain k-fold, the same customer lands in both train and validation, the model partly memorises that customer, and validation is optimistic. GroupKFold keeps each group entirely in one fold. With imbalanced labels I'd use <code>StratifiedGroupKFold</code>. I'd also check whether time matters more: if the model re-scores existing customers monthly, a time-based split may be the more realistic test, and sometimes you need both (group by customer and validate on a later period).</p></div></details></div>
+
+<div class="q"><strong>3. Grid vs random vs Bayesian search: how do you choose?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Grid search tries every combination. It's fine for one or two hyperparameters with a few values, but its cost multiplies with each dimension and it only tests a few distinct values of the hyperparameter that actually matters. Random search samples from distributions (log-uniform for things like C or learning rate). For the same budget it covers each important dimension much better, and 60 random trials give about a 95% chance of hitting the top 5% of the space. Bayesian optimization, e.g. Optuna's TPE, uses past trials to propose promising ones and can prune bad trials early, so it's best when each fit is expensive and there are several continuous hyperparameters, like XGBoost or a neural net. In practice: random search as a strong default, Optuna for GBMs and deep models, grid for small final refinements. And whatever the method, the tuned CV score is optimistic, so I confirm on a held-out test set or with nested CV.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) What is nested cross-validation and when is it worth the cost?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The best CV score from a hyperparameter search is biased upwards because the same folds chose the configuration and scored it. Nested CV adds an outer loop: on each outer training split you run the whole search with an inner CV, then score the selected model on the outer fold it never saw. The mean outer score estimates how the full "tune, then fit" procedure generalizes. It costs outer × (configs × inner + 1) fits. It's worth it on small datasets where you can't afford a separate test set, or when you're comparing model families that were each tuned. With a large untouched test set, one search plus a single test evaluation does the same job more cheaply.</p></div></details></div>
+
+<div class="q"><strong>5. (Extra) You're forecasting weekly demand. How do you validate, and why not k-fold?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Shuffled k-fold lets the model train on future weeks and predict past ones. That leaks trend and seasonality backwards and gives scores you'll never see in production. I'd use a rolling-origin backtest (<code>TimeSeriesSplit</code> or a hand-written loop): train up to week t, forecast the next h weeks, roll forward, repeat. I'd add a gap if features or labels have a lag, consider a sliding window if old regimes no longer apply, and always compare against a naive or seasonal-naive baseline. I'd report error per horizon, because one-week-ahead and eight-weeks-ahead errors are very different. Any lag or rolling features must be computed only from data available at the forecast origin.</p></div></details></div>
+
+<div class="q"><strong>6. (Your project) In Artemis, how did you split data for training and evaluation, and could the reported 80% precision / 80% recall be optimistic?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<p>Use your real details, but a strong answer covers:</p>
+<ul>
+<li>The split type (random, stratified, time-based) and <em>why</em> it matches how emails arrive in production.</li>
+<li>Whether the same customer, thread, or templated near-duplicate could appear in both train and test, and whether you grouped or de-duplicated to prevent it.</li>
+<li>Whether the embedding-based label merging and any other fitted preprocessing happened before or after the split, and whether that could leak.</li>
+<li>Whether hyperparameters were tuned on a validation set or CV, with the test set touched once.</li>
+<li>Stability: per-fold or bootstrap spread, and whether a later time period was checked for drift.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> k-fold with k = n is called what? What's the trade-off?
+<details><summary>Answer</summary><div class="answer">Leave-one-out CV (LOOCV). Each model trains on n−1 rows, so the estimate has very low bias (almost the full training size). But it needs n fits (1,000 fits for German Credit), the n training sets are nearly identical so the per-fold errors are highly correlated and the estimate can have high variance, and it can't be stratified (each validation fold is one row, so metrics like AUC can't be computed per fold). It's practical only for tiny data or models with a closed-form LOO shortcut. 5- or 10-fold is the usual compromise.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why shouldn't you shuffle time-series data before splitting?
+<details><summary>Answer</summary><div class="answer">Shuffling puts future rows in training and past rows in validation. The model learns from information that wouldn't exist at prediction time (future trend levels, seasonal patterns, a later fraud wave), so validation scores are optimistic and collapse after deployment. Neighbouring time points are also autocorrelated, so a random split puts near-copies on both sides. Use <code>TimeSeriesSplit</code> (expanding window), add a <code>gap</code> when labels mature late or features use rolling windows, and compute lag features only from data before each cutoff.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a <code>ColumnTransformer</code> for 3 numeric columns (<code>age</code>, <code>income</code>, <code>balance</code>) and 2 categorical columns (<code>region</code>, <code>product</code>), with imputation, scaling, and one-hot encoding, inside a pipeline with logistic regression.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.linear_model import LogisticRegression
+
+pre = ColumnTransformer([
+    ("num", Pipeline([("impute", SimpleImputer(strategy="median")),
+                      ("scale", StandardScaler())]),
+     ["age", "income", "balance"]),
+    ("cat", Pipeline([("impute", SimpleImputer(strategy="most_frequent")),
+                      ("onehot", OneHotEncoder(handle_unknown="ignore"))]),
+     ["region", "product"]),
+])
+model = Pipeline([("pre", pre), ("clf", LogisticRegression(max_iter=1000))])</code></pre>
+Key points: median imputation is robust to skewed income; <code>handle_unknown="ignore"</code> avoids crashes on unseen categories; columns not listed are dropped (<code>remainder="drop"</code>).</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> The same customer appears in train and test with multiple loans. What breaks, and how do you fix it?
+<details><summary>Answer</summary><div class="answer">The model sees some of a customer's loans in training and is tested on their other loans. Those loans share the customer's income, employer, history, and behaviour, so the model is partly recognising the customer rather than generalising. Test (and CV) scores are optimistic compared with performance on genuinely new applicants. Fix: split by customer ID with <code>GroupShuffleSplit</code> for train/test and <code>GroupKFold</code> / <code>StratifiedGroupKFold</code> for CV, so each customer is entirely on one side. Also check customer-level features (e.g. "number of prior loans") are computed only from information available at application time. If production mostly re-scores existing customers, add a time-based split too.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> GridSearchCV with C ∈ {0.01, 0.1, 1, 10}, l1_ratio ∈ {0, 0.5, 1}, cv=5, refit=True. How many model fits? If you wrap it in an outer 5-fold CV, how many?
+<details><summary>Answer</summary><div class="answer">
+Configurations = 4 × 3 = 12. Inner fits = 12 × 5 = 60, plus 1 refit on the full training data = <strong>61</strong>.<br>
+Nested: each outer fold runs the whole search: 5 × 61 = <strong>305</strong> fits. (The outer <code>cross_val_score</code> only scores the refit model on each outer fold; it doesn't add extra fits.)</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Five CV folds give ROC-AUC [0.81, 0.79, 0.84, 0.77, 0.80]. Compute the mean and the (population) std. A rival model scores 0.81 ± 0.02. Is it clearly better?
+<details><summary>Answer</summary><div class="answer">
+Mean = 4.01 / 5 = 0.802. Deviations: 0.008, −0.012, 0.038, −0.032, −0.002. Squares: 0.000064, 0.000144, 0.001444, 0.001024, 0.000004; sum = 0.00268; /5 = 0.000536; √ ≈ <strong>0.023</strong> (sample std with ddof=1 ≈ 0.026).<br>
+Not clearly better: the 0.008 gap is far smaller than the fold-to-fold spread. Compare per-fold differences on the same folds (a paired comparison), and prefer the simpler or more interpretable model when scores are this close.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Random search: how many trials do you need for a 95% chance that at least one lands in the top 5% of the search space?
+<details><summary>Answer</summary><div class="answer">P(at least one in top 5%) = 1 − 0.95ⁿ ≥ 0.95 → 0.95ⁿ ≤ 0.05 → n ≥ ln 0.05 / ln 0.95 = (−2.996) / (−0.0513) ≈ 58.4, so <strong>59 trials</strong> (60 is the usual rule of thumb; 1 − 0.95⁶⁰ ≈ 0.954). This doesn't depend on the number of hyperparameters, which is why random search scales well. "Top 5% of the space" isn't the same as "within 0.001 AUC of the optimum", though.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> RandomizedSearchCV reports <code>best_score_ = 0.784</code>. Why is that optimistic, and what are two ways to get an honest number?
+<details><summary>Answer</summary><div class="answer">It's the maximum of many noisy CV estimates computed on the same folds that were used to choose the winner, so it includes some lucky noise (a selection or "winner's curse" bias). Honest options: (1) evaluate the refit best model once on a held-out test set never used during tuning; (2) nested CV, where an outer loop scores the whole tune-then-fit procedure on folds the search never saw. In Task 5 the nested estimate was ~0.773, about 0.01 lower.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/modules/cross_validation.html">scikit-learn User Guide: Cross-validation</a> <span class="src">(read the "Cross validation iterators" section, especially the group and time-series sections with the fold diagrams)</span></li>
+<li><a href="https://scikit-learn.org/stable/common_pitfalls.html">scikit-learn: Common pitfalls and recommended practices</a> <span class="src">(the "Data leakage" section; short and directly about today)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/compose.html">scikit-learn User Guide: Pipelines and composite estimators</a> <span class="src">(Pipeline, nested parameters with <code>__</code>, and ColumnTransformer)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/grid_search.html">scikit-learn User Guide: Tuning hyperparameters</a> <span class="src">(randomized search and the successive-halving section)</span></li>
+<li><a href="https://optuna.readthedocs.io/en/stable/tutorial/index.html">Optuna tutorial</a> <span class="src">(the "Key Features" pages: define-by-run search spaces, samplers, pruning)</span></li>
+<li><a href="https://www.jmlr.org/papers/v13/bergstra12a.html">Bergstra &amp; Bengio (2012): Random Search for Hyper-Parameter Optimization</a> <span class="src">(Figure 1 is the whole argument for random over grid search)</span></li>
+</ul>
+
+<div class="pager"><a href="day-19.html">← Day 19: Classification metrics in depth</a><a href="day-21.html">Day 21: Project 2: Credit default baseline + SQL windows →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 20 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

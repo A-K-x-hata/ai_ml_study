@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 89 · Resume defense day</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-90.html">Day 90 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 4 · Capstone &amp; interview readiness · Week 13</p>
+<h1>Day 89: Resume defense day</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Resume defense</span><span class="pill">Links to: every resume project</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="89"> Mark Day 89 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#method">How to run the defense</a></li>
+<li><a href="#template">The 7-part template + defense sheet</a></li>
+<li><a href="#projects">The 7 projects: likely questions and what a strong answer contains</a>
+<br><span class="src"><a href="#artemis">Artemis</a> · <a href="#nesting">Auto-Nesting</a> · <a href="#smartsop">SmartSOP</a> · <a href="#marketing">Marketing</a> · <a href="#ratecard">Rate Card</a> · <a href="#adaptfiles">AdaptFiles</a> · <a href="#invoice">Invoice Quality</a></span></li>
+<li><a href="#versions">30-second, 2-minute and 10-minute versions</a></li>
+<li><a href="#cross">Cross-project questions</a></li>
+<li><a href="#quiz">Self-check quiz</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Read "How to run the defense" and the template. Open your 7 defense sheets (Artemis D28, Auto-Nesting D42, Rate Card D66, SmartSOP D75, Marketing D81; write the other two today).</td></tr>
+<tr><td>100 min</td><td>Rapid-fire on all 7 projects, about 12 minutes each. For every project: answer each question out loud with a timer (60-90 seconds), <em>then</em> open the "strong answer" box and mark gaps.</td></tr>
+<tr><td>10 min</td><td>Write the 30-second, 2-minute and 10-minute versions for your top 3 projects.</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can:</strong>
+<ul>
+<li>Explain each of your 7 projects in 3 minutes using the 7-part template, without notes.</li>
+<li>Name, for every project, the model or method you chose, the alternative you rejected and why, the baseline, the metric, and how the headline business number was measured.</li>
+<li>Answer "what would you do differently?" for each project with something specific.</li>
+<li>Say "I don't know that detail, here is how I'd find out" without losing composure.</li>
+</ul></div>
+
+<h2 id="method">How to run the defense</h2>
+<p>This page is a script for a hostile-but-fair interviewer. The questions come from the list in the <a href="../pages/gap-analysis.html#questions">gap analysis</a>, grouped by project. The resume shows strong delivery and impact; the interview risk is <em>depth</em>. The questions below go straight at depth: model choice, baseline, evaluation, trade-off, and how the headline number was measured.</p>
+<ol>
+<li><strong>Set a timer</strong> for 90 seconds per question. Speak out loud, or record yourself and listen back.</li>
+<li><strong>Answer with your real details.</strong> The "strong answer" boxes tell you <em>what a strong answer contains</em>. They do not tell you the facts of your projects, because only you know them. Where a box says <code>[your number]</code>, fill in the true value in your defense sheet.</li>
+<li><strong>Mark each answer</strong> green (specific, true, concise), amber (true but vague), or red (didn't know or guessed). Spend the last 20 minutes on reds.</li>
+<li><strong>If you truly don't know a detail</strong> (for example a number you never measured), say so, then say what you would measure and how. That is far better than inventing a figure that the next question exposes.</li>
+</ol>
+<div class="warn"><strong>Never invent numbers.</strong> If your resume says 80% precision and 80% recall but you can't say whether it's macro, micro or weighted, work out the truth from your code or notes <em>before</em> the interview. If it can't be recovered, say "I'd have to check which averaging the report used", and describe what you'd report today. Interviewers forgive gaps, not fabrications.</div>
+
+<h2 id="template">The 7-part template and the defense sheet</h2>
+<p>Use this structure for every project. It takes about 3 minutes spoken.</p>
+<div class="table-wrap"><table>
+<tr><th>#</th><th>Part</th><th>What to say</th></tr>
+<tr><td>1</td><td>Problem and why it mattered</td><td>One sentence and one number.</td></tr>
+<tr><td>2</td><td>Data</td><td>Source, size, labels, quality issues.</td></tr>
+<tr><td>3</td><td>Approach and architecture</td><td>Draw it as 4-6 boxes.</td></tr>
+<tr><td>4</td><td>Model choices and alternatives rejected</td><td>"I chose X over Y because..."</td></tr>
+<tr><td>5</td><td>Evaluation</td><td>Metric, baseline, result, how it was validated.</td></tr>
+<tr><td>6</td><td>Limitations and next steps</td><td>What breaks, what you'd do with another month.</td></tr>
+<tr><td>7</td><td>Impact</td><td>How the headline number was measured (and the counterfactual).</td></tr>
+</table></div>
+<p>Copy this one-page defense sheet into <code>defense/&lt;project&gt;.md</code> for each project and fill it in with true details only:</p>
+<pre><code># Defense sheet: &lt;project name&gt;
+Headline claim (from resume): [exact wording and number]
+
+1. Problem / why it mattered: [one sentence + one number]
+2. Data: [source] [rows / docs / files] [labels? who made them?] [quality issues]
+3. Architecture (4-6 boxes): [box] -> [box] -> [box] -> ...
+4. Choices and rejected alternatives:
+   - I chose [X] over [Y] because [reason]. Evidence: [measurement or reasoning]
+   - I chose [X] over [Z] because [reason].
+5. Evaluation: metric [name, averaging] | baseline [what] | result [number +/- spread]
+   validated by [holdout / backtest / human review / golden set of N]
+6. Limitations: [1] [2] [3]   Next step if I had a month: [specific]
+7. Impact: [number] measured as [before vs after / counterfactual / who verified it]
+
+Numbers I do NOT know and must not guess: [list]
+Hard follow-ups I expect: [list]
+30-second version: [text]</code></pre>
+
+<h2 id="projects">The 7 projects</h2>
+<div class="note">Rate Card and AdaptFiles share one question set (LLM transformation). They are listed separately so that each gets its own rehearsal slot; match the split to how your resume actually lists your projects. The Invoice Quality project only has two source questions, so extra practice prompts are added.</div>
+<h3 id="artemis">1. Artemis: LLM cleaning + embeddings + XGBoost</h3>
+<p class="src">Resume claim: hybrid ML + LLM email classification, about 80% precision and 80% recall. Your best &quot;scientist&quot; story, so make it airtight.</p>
+<p><strong>Where the plan prepared you:</strong> <a href="../days/day-28.html">Day 28</a> (Fraud + Artemis defense sheet), <a href="../days/day-15.html">Days 15-36</a> on ML fundamentals, <a href="../days/day-19.html">Day 19</a> (metrics), <a href="../days/day-27.html">Day 27</a> (imbalance), <a href="../days/day-52.html">Day 52</a>-<a href="../days/day-55.html">55</a> (NLP), <a href="../pages/projects.html#p3">P3</a> and <a href="../pages/projects.html#p7">P7</a>.</p>
+<div class="q"><span class="tag">Q1</span> How many classes? What was the class distribution? Is the 80% micro, macro, or weighted?
+<details><summary>What a strong answer contains</summary><div class="answer">The exact number of classes and a rough picture of the distribution (head classes, long tail). The <em>averaging</em>: macro treats every class equally and exposes rare-class failure; weighted follows the class mix; micro precision equals accuracy for single-label problems. State which one your resume number is, and what the other two would be if you know them. Mention per-class results for the worst classes. <code>[your class count / averaging]</code></div></details></div>
+<div class="q"><span class="tag">Q2</span> Why XGBoost on embeddings instead of logistic regression, fine-tuned BERT, or zero-shot LLM classification?
+<details><summary>What a strong answer contains</summary><div class="answer">A comparison, not a preference. Strong answers: logistic regression on embeddings is the natural baseline and is often close; boosted trees can capture non-linear interactions and mix in other features; fine-tuning a transformer costs more compute and MLOps; zero-shot LLM classification has per-call cost, latency, and unstable outputs at volume. Say what you actually compared. If you did not run the baseline, say so, and describe how you would (this is exactly what <a href="../pages/projects.html#p7">P7</a> does). <code>[what you actually tried]</code></div></details></div>
+<div class="q"><span class="tag">Q3</span> How did you choose the cosine-similarity threshold for merging labels? How did you validate the merges?
+<details><summary>What a strong answer contains</summary><div class="answer">How the threshold was picked (inspect pairs at several thresholds, check downstream metric, subject-matter expert review). The key risk from <a href="../days/day-01.html">Day 1</a>: cosine similarity proposes, but near-opposites (&quot;payment failed&quot; vs &quot;payment successful&quot;) can score high. A strong answer names a validation step: sample review, per-merge metric before and after, or action-equivalence check. <code>[your threshold and how you chose it]</code></div></details></div>
+<div class="q"><span class="tag">Q4</span> Which embedding model? Dimensionality? Did you reduce dimensions?
+<details><summary>What a strong answer contains</summary><div class="answer">Model name and dimension (only what's true), why (language coverage, cost, latency, hosted vs local). Whether you tried PCA or not, and the trade-off: fewer dimensions speed up trees and reduce overfit, at a risk of dropping signal. If you didn't reduce, say why that was fine (tree models handle it, data size). <code>[your embedding model and dims]</code></div></details></div>
+<div class="q"><span class="tag">Q5</span> How did you handle class imbalance and rare classes?
+<details><summary>What a strong answer contains</summary><div class="answer">Pick the techniques you truly used from: class weights / sample weights, merging near-duplicate labels (which also helps rare classes), stratified splits, per-class reporting, thresholding. Explain why the rare-class results matter to the business, and what happens to classes with too few examples (merge, rule-based, human route). Connect to <a href="../days/day-27.html">Day 27</a>.</div></details></div>
+<div class="q"><span class="tag">Q6</span> What happens to low-confidence predictions? (threshold, abstain, human routing)
+<details><summary>What a strong answer contains</summary><div class="answer">A defined policy: predicted probability below a threshold goes to a human or a fallback. Say how the threshold trades coverage against precision, and whether probabilities were calibrated (<a href="../days/day-19.html">Day 19</a>). If you had no abstain path, say that's a limitation and describe the design.</div></details></div>
+<div class="q"><span class="tag">Q7</span> LLM cleaning and translation adds cost and latency. How did you justify it? Did you measure the accuracy gain?
+<details><summary>What a strong answer contains</summary><div class="answer">The ablation: with vs without LLM cleaning, same model, same split. If you measured it, give the delta. If not, say so and describe it, plus a cost-per-email estimate and which emails actually need cleaning (a cheap language-detect gate before the LLM). Trade-off: LLM at the front, cheap supervised model on the volume path.</div></details></div>
+<div class="q"><span class="tag">Q8</span> How would you monitor drift once it's deployed?
+<details><summary>What a strong answer contains</summary><div class="answer">Input drift (embedding or feature distributions, PSI/KS), label/prediction drift (class mix, confidence histogram), outcome metrics from sampled human review, alerts and a retraining trigger. See <a href="../days/day-83.html">Day 83</a>.</div></details></div>
+<h3 id="nesting">2. Auto-Nesting: forecasting + LP, $21M</h3>
+<p class="src">Resume claim: forecasting feeding an optimization model with about $21M impact. Very high risk because of the number and because OR is thinly described.</p>
+<p><strong>Where the plan prepared you:</strong> <a href="../days/day-37.html">Day 37</a> (forecasting), <a href="../days/day-38.html">Days 38</a>-<a href="../days/day-42.html">42</a> (LP, duals, defense sheet), <a href="../pages/projects.html#p5">P5</a>.</p>
+<div class="q"><span class="tag">Q1</span> Write the LP on the whiteboard: decision variables, objective, constraints.
+<details><summary>What a strong answer contains</summary><div class="answer">Be able to write it in 90 seconds, in symbols, for <em>your</em> problem: variables (what you decide), objective (maximize margin or minimize cost), constraints (capacity, limits, minimums, demand upper bounds), variable domain (continuous or integer). Then say what each constraint means in business words. Practise with the public version in <a href="../pages/projects.html#p5">P5</a>: maximize Σ margin·x subject to capacity, special-equipment limit, x ≤ forecast, x ≥ contract minimum. <code>[your actual formulation]</code></div></details></div>
+<div class="q"><span class="tag">Q2</span> What did you forecast, at what granularity and horizon? Which model, and how did you backtest it?
+<details><summary>What a strong answer contains</summary><div class="answer">Target, granularity (per product/week?), horizon. Model and why against a seasonal-naive baseline. Backtest: rolling-origin (expanding window), never a random split. Metric (MAPE/WAPE/MAE) and what a wrong forecast costs. See <a href="../days/day-37.html">Day 37</a>. <code>[your model, horizon, metric]</code></div></details></div>
+<div class="q"><span class="tag">Q3</span> How does forecast uncertainty enter the LP? (point forecast, buffers, scenarios, chance constraints)
+<details><summary>What a strong answer contains</summary><div class="answer">Name where you are on the ladder: point forecast only; safety buffer; scenarios (low/base/high); or chance constraints. Say what you do (or would do) and why. Be honest: a point forecast in the constraint means the plan is optimal only if the forecast is right, so you should mention scenarios or re-solve cadence.</div></details></div>
+<div class="q"><span class="tag">Q4</span> LP or MILP? Which solver? How long does one solve take?
+<details><summary>What a strong answer contains</summary><div class="answer">Whether any variable had to be integer (containers, yes/no choices) and the consequence: MILP is NP-hard in general, LP is polynomial. Solver name and approximate solve time from your logs. If you only ever solved small instances, say that. <code>[solver, size, solve time]</code></div></details></div>
+<div class="q"><span class="tag">Q5</span> What do shadow prices tell the business here?
+<details><summary>What a strong answer contains</summary><div class="answer">A shadow price (dual value) is the extra objective per extra unit of a binding constraint: the value of one more unit of capacity. Strong answer: give an example (&quot;one more unit of the scarce resource is worth X, so a spot purchase below X is profitable&quot;), and the validity range of the dual. See <a href="../days/day-41.html">Day 41</a>.</div></details></div>
+<div class="q"><span class="tag">Q6</span> How was the $21M attributed? What was the counterfactual?
+<details><summary>What a strong answer contains</summary><div class="answer">The most dangerous question. Say precisely: compared with what (previous manual plan? simple rule?), over what period, who validated it, whether it's realised or projected, and whether it's annual. Never defend a number you can't decompose. <code>[how $21M was computed]</code></div></details></div>
+<div class="q"><span class="tag">Q7</span> What happens when the LP is infeasible?
+<details><summary>What a strong answer contains</summary><div class="answer">Causes: contradictory constraints (minimum commitments exceed capacity). Remedies: diagnose which constraints conflict, add slack variables with a penalty (elastic constraints), report to a planner, fall back to a previous plan. See <a href="../days/day-40.html">Day 40</a> and <a href="../days/day-41.html">Day 41</a>.</div></details></div>
+<h3 id="smartsop">3. SmartSOP: RAG, 6 weeks to under 1 hour</h3>
+<p class="src">Resume claim: RAG assistant, time-to-answer cut from 6 weeks to under an hour.</p>
+<p><strong>Where the plan prepared you:</strong> <a href="../days/day-71.html">Day 71</a>-<a href="../days/day-75.html">75</a> (RAG, eval, SmartSOP defense sheet), <a href="../days/day-67.html">Day 67</a>-<a href="../days/day-68.html">68</a>, <a href="../pages/projects.html#p9">P9</a> and <a href="../pages/projects.html#p10">P10</a>.</p>
+<div class="q"><span class="tag">Q1</span> Walk through ingestion, chunking, embedding, retrieval, generation.
+<details><summary>What a strong answer contains</summary><div class="answer">A clean pipeline drawn in 5-6 boxes with a concrete choice at each one: parsers, chunking strategy, embedding model, vector store, retriever (dense/hybrid/rerank), prompt and model. Only name what you used. See <a href="../days/day-71.html">Day 71</a>. <code>[your stack]</code></div></details></div>
+<div class="q"><span class="tag">Q2</span> Chunk size and overlap: why? What about tables in PDFs?
+<details><summary>What a strong answer contains</summary><div class="answer">Trade-off: small chunks are precise but lose context; big chunks add noise and cost. Say what you picked and how you tested it (retrieval recall on a question set). Tables: layout-aware parsing, keep tables as units or convert to text/markdown with caption, otherwise rows lose headers. <code>[your chunk size / overlap]</code></div></details></div>
+<div class="q"><span class="tag">Q3</span> How did you evaluate retrieval and answer quality? Was there a golden set?
+<details><summary>What a strong answer contains</summary><div class="answer">Separate retrieval metrics (recall@k, MRR) from generation metrics (faithfulness, answer correctness). A golden set of real questions with known source passages. If you had none, say so and describe how you would build it (SME-written questions, 50-100 to start). See <a href="../days/day-73.html">Day 73</a>.</div></details></div>
+<div class="q"><span class="tag">Q4</span> How did you prevent hallucination? Citations?
+<details><summary>What a strong answer contains</summary><div class="answer">Layers: retrieval quality, instruction to answer only from context and say &quot;I don't know&quot;, citations to source passages, refusal thresholds on low retrieval score, human review where stakes are high. Be honest that this reduces rather than removes hallucination.</div></details></div>
+<div class="q"><span class="tag">Q5</span> How was &quot;6 weeks&quot; measured?
+<details><summary>What a strong answer contains</summary><div class="answer">Define the before and after: what took 6 weeks (a human process?), what takes under an hour, who measured it, and what the baseline process included. Beware of comparing a full human workflow with the tool's compute time alone. <code>[how 6 weeks was measured]</code></div></details></div>
+<h3 id="marketing">4. Marketing: agentic RAG, about $4M</h3>
+<p class="src">Resume claim: agentic AI with RAG for competitive intelligence, about $4M impact.</p>
+<p><strong>Where the plan prepared you:</strong> <a href="../days/day-76.html">Day 76</a>-<a href="../days/day-81.html">81</a> (agents, LangGraph, defense sheet), <a href="../days/day-80.html">Day 80</a> (guardrails, eval), <a href="../pages/projects.html#p11">P11</a>.</p>
+<div class="q"><span class="tag">Q1</span> What made it an agent and not a fixed pipeline? What tools did it have?
+<details><summary>What a strong answer contains</summary><div class="answer">A real definition: the LLM decides which tool to call next, based on intermediate results, in a loop. List the tools it truly had. If the steps were mostly fixed, say so: it is a workflow with some agentic steps, and that is fine. See <a href="../days/day-76.html">Day 76</a>. <code>[tools and control flow]</code></div></details></div>
+<div class="q"><span class="tag">Q2</span> How did it plan? What stops it from looping forever?
+<details><summary>What a strong answer contains</summary><div class="answer">Planning style (ReAct, plan-and-execute, graph with conditional edges). Guards: max steps, timeouts, repeated-call detection, budget limits, a final fallback answer. See <a href="../days/day-80.html">Day 80</a>.</div></details></div>
+<div class="q"><span class="tag">Q3</span> How did you evaluate the quality of the competitive intelligence?
+<details><summary>What a strong answer contains</summary><div class="answer">Without a golden set it's hard, so show what you did: SME review of a sample, checklist rubric (coverage, accuracy, recency, source quality), LLM-as-judge calibrated against human labels, tracking edits users made. Say what you would add.</div></details></div>
+<div class="q"><span class="tag">Q4</span> Public web data: how did you handle reliability, recency, and prompt injection?
+<details><summary>What a strong answer contains</summary><div class="answer">Reliability: source allow-lists, cross-source checks, citation of URLs and dates. Recency: timestamps and freshness filters. Injection: treat retrieved text as untrusted data, never instructions; tools with least privilege; no secrets in the prompt; output filtering. See <a href="../days/day-84.html">Day 84</a>.</div></details></div>
+<div class="q"><span class="tag">Q5</span> Would a workflow have been enough? (Have a good answer ready.)
+<details><summary>What a strong answer contains</summary><div class="answer">Prepare a genuine answer. A strong one: &quot;for the fixed parts yes, and I kept those as plain steps; agentic behaviour was only worth it where the next step depends on what was found&quot;. Show you know the cost of agents: latency, tokens, non-determinism, harder evaluation. If a workflow would have worked, say you'd now start there.</div></details></div>
+<h3 id="ratecard">5. Rate Card: LLM transformation</h3>
+<p class="src">Resume claim: LLM-based conversion of rate-card files, leveraging historical examples, with an FTE saving of about 7.</p>
+<p><strong>Where the plan prepared you:</strong> <a href="../days/day-61.html">Day 61</a> (decoding, hallucination), <a href="../days/day-66.html">Day 66</a> (LLM evaluation + Rate Card defense), <a href="../days/day-65.html">Day 65</a> and <a href="../pages/projects.html#p8">P8</a>.</p>
+<div class="q"><span class="tag">Q1</span> How do historical examples get used? Few-shot retrieval? Fine-tuning?
+<details><summary>What a strong answer contains</summary><div class="answer">The actual mechanism: static few-shot, retrieved few-shot (nearest examples to the new input), or fine-tuning. Say why: few-shot is quick to adapt to new formats; fine-tuning pays off at volume and with stable schemas. <a href="../pages/projects.html#p8">P8</a> measures zero-shot vs few-shot vs LoRA. <code>[how examples were used]</code></div></details></div>
+<div class="q"><span class="tag">Q2</span> How do you guarantee schema-valid output? (structured output, validators, retries)
+<details><summary>What a strong answer contains</summary><div class="answer">Constrained decoding or JSON-schema structured output, a validator (Pydantic/jsonschema), retry with the error message, fall back to a human. &quot;Guarantee&quot; is strong: say schema validity can be enforced but <em>correctness of values</em> cannot, so you validate the values too (ranges, totals, cross-checks).</div></details></div>
+<div class="q"><span class="tag">Q3</span> What's the field-level accuracy? Is there a human-review step?
+<details><summary>What a strong answer contains</summary><div class="answer">Per-field exact match (not only whole-file), on a sample checked by a person. What goes to human review (low confidence, failed validator, high value). If you never measured it, say how you would. <code>[field accuracy / review rate]</code></div></details></div>
+<div class="q"><span class="tag">Q4</span> How do you handle very large files and context limits?
+<details><summary>What a strong answer contains</summary><div class="answer">Chunk by logical unit (sheet, section, row blocks), process independently with a shared header/schema, merge and deduplicate, check totals at the end. Mention cost and lost-in-the-middle risk.</div></details></div>
+<div class="q"><span class="tag">Q5</span> How did you compute 7 FTE?
+<details><summary>What a strong answer contains</summary><div class="answer">Hours of manual work per file x files per period, divided by hours per FTE, minus residual review time. State the assumptions and who confirmed them. <code>[how 7 FTE was computed]</code></div></details></div>
+<h3 id="adaptfiles">6. AdaptFiles: LLM-based file transformation</h3>
+<p class="src">Resume claim: an LLM-powered product converting files to target formats. Note the resume bug from the gap analysis: &quot;AdaptFiles (Product-5)&quot; in the Innovation section but listed as Product 1; fix it on Day 87.</p>
+<p><strong>Where the plan prepared you:</strong> Same days as Rate Card: <a href="../days/day-61.html">Day 61</a>, <a href="../days/day-65.html">Day 65</a>, <a href="../days/day-66.html">Day 66</a>, <a href="../pages/projects.html#p8">P8</a>.</p>
+<div class="q"><span class="tag">Q1</span> What is the difference between the Rate Card project and AdaptFiles?
+<details><summary>What a strong answer contains</summary><div class="answer">Be crisp about scope: who the user is, what the inputs and outputs are, and what is shared (the transformation approach). If they share an engine, say so and describe what is different. <code>[your honest comparison]</code></div></details></div>
+<div class="q"><span class="tag">Q2</span> How do you validate that a converted file is correct?
+<details><summary>What a strong answer contains</summary><div class="answer">Schema validation, row-count and total reconciliation between input and output, sample review, regression test files that must convert identically after prompt changes. See <a href="../days/day-66.html">Day 66</a>.</div></details></div>
+<div class="q"><span class="tag">Q3</span> What do you do when the LLM is wrong for one row in a thousand?
+<details><summary>What a strong answer contains</summary><div class="answer">Detection (validators, reconciliation), containment (human-review queue, no silent writes), feedback (add the failure to the example set and the test set). Say what the cost of one wrong row is, which sets the review policy.</div></details></div>
+<div class="q"><span class="tag">Q4</span> How do you control cost and latency at scale?
+<details><summary>What a strong answer contains</summary><div class="answer">Cheaper model for easy files, caching, batching, deterministic code for the parts that don't need an LLM. Mention the fine-tune-a-small-model option, <a href="../pages/projects.html#p8">P8</a>.</div></details></div>
+<h3 id="invoice">7. Invoice Quality: PySpark</h3>
+<p class="src">Resume claim: invoice quality / leakage checks in PySpark, with a metric of &quot;0.3% vs 0.03% target&quot; that needs a unit.</p>
+<p><strong>Where the plan prepared you:</strong> <a href="../days/day-33.html">Day 33</a> (feature engineering), <a href="../days/day-36.html">Day 36</a> (leakage, error analysis), <a href="../days/day-07.html">Day 7</a> and review days for SQL; plus Spark knowledge from your own work.</p>
+<div class="q"><span class="tag">Q1</span> Data volume? Partitioning? Joins with skew?
+<details><summary>What a strong answer contains</summary><div class="answer">Rows per run and size, how data was partitioned (by date? by customer?), and how you dealt with skew: broadcast the small side, salting hot keys, repartition before the join, avoiding wide shuffles. Only describe what you actually did. <code>[volume, partition keys]</code></div></details></div>
+<div class="q"><span class="tag">Q2</span> Rules vs. ML: could ML have found leakage the rules missed?
+<details><summary>What a strong answer contains</summary><div class="answer">Rules are transparent, auditable, and exact for known patterns. ML (anomaly detection, <a href="../days/day-31.html">Day 31</a>, or a supervised model if you have confirmed cases) can surface unknown patterns, but needs labels or review capacity and produces false positives. A strong answer proposes using the rules as a baseline and ML as a second layer, and says how to evaluate (precision of the top-N alerts reviewed).</div></details></div>
+<div class="q"><span class="tag">Q3</span> What does &quot;0.3% vs 0.03% target&quot; measure?
+<details><summary>What a strong answer contains</summary><div class="answer">State the unit (share of invoices? of value? percentage points of accuracy?) and the denominator. This is a known ambiguity on your resume, so decide the answer now and fix the line on Day 87. <code>[your definition]</code></div></details></div>
+<div class="q"><span class="tag">Q4</span> How would you make the checks reliable and testable?
+<details><summary>What a strong answer contains</summary><div class="answer">Unit tests on rule logic with tiny DataFrames, data-quality expectations, a regression set of known-bad invoices, and monitoring of the rule hit-rate over time.</div></details></div>
+
+<h2 id="versions">30-second, 2-minute and 10-minute versions</h2>
+<p>For your top 3 projects (usually Artemis, Auto-Nesting, SmartSOP, but pick the 3 you are asked about most), write three versions, each a strict subset of the next:</p>
+<div class="table-wrap"><table>
+<tr><th>Length</th><th>Contains</th><th>Use when</th></tr>
+<tr><td>30 seconds</td><td>Parts 1, 4 (one choice), 7: problem plus number, the key design choice, impact.</td><td>"Tell me about yourself" / "walk me through your resume".</td></tr>
+<tr><td>2 minutes</td><td>All 7 parts, one sentence each.</td><td>"Tell me about a project you're proud of."</td></tr>
+<tr><td>10 minutes</td><td>All 7 parts with the whiteboard diagram, the rejected alternatives with evidence, and two limitations.</td><td>A deep-dive round. The interviewer will interrupt; stop and answer, then return to the thread.</td></tr>
+</table></div>
+<div class="tip"><strong>Skeleton for the 30-second version:</strong> "<code>[Team] needed [problem], costing [number]. I built [approach in one phrase] and chose [X] over [Y] because [reason]. It [impact, measured how].</code>"</div>
+
+<h2 id="cross">Cross-project questions</h2>
+<p>Interviewers often ask questions that cut across projects. Prepare a one-minute answer to each.</p>
+<div class="q"><span class="tag">Scenario</span> Which of these projects would you do differently today, and what exactly would you change?
+<details><summary>Model answer</summary><div class="answer">Pick one and be specific: add the baseline you skipped, build the golden set first, add the ablation for the LLM step, replace the point forecast with scenarios. Name the cost of the change. Interviewers are checking self-awareness and judgement, not perfection.</div></details></div>
+<div class="q"><span class="tag">Scenario</span> Where did you use an LLM where something simpler would have worked, and where did you correctly avoid one?
+<details><summary>Model answer</summary><div class="answer">A strong answer shows both sides. Artemis is a good example of using a cheap supervised model on the volume path and an LLM only where it helps; use your own project examples. The principle: LLM for ambiguity and language, classical code for determinism and cost.</div></details></div>
+<div class="q"><span class="tag">Concept</span> Pick one project and tell me how you would productionize it end to end.
+<details><summary>Model answer</summary><div class="answer">Service boundary and API, model and prompt versioning, evaluation gate in CI, monitoring (input drift, output quality, cost, latency), rollback, human-in-the-loop, security and PII. See <a href="../days/day-82.html">Day 82</a>, <a href="../days/day-83.html">Day 83</a> and <a href="../days/day-88.html">Day 88</a>.</div></details></div>
+<div class="q"><span class="tag">Scenario</span> Tell me about a time a project result was wrong or a number was challenged.
+<details><summary>Model answer</summary><div class="answer">STAR format with the learning at the end: how it was found, what you changed in the process (e.g. added a validation step or a golden set). Pick a true story from your own work. <code>[your story]</code></div></details></div>
+
+<h2 id="quiz">Self-check quiz</h2>
+<div class="q"><span class="tag">Concept</span> List the 7 parts of the project template in order.
+<details><summary>Model answer</summary><div class="answer">Problem and why it mattered; data; approach and architecture; model choices and rejected alternatives; evaluation; limitations and next steps; impact.</div></details></div>
+<div class="q"><span class="tag">Concept</span> Why is &quot;80% precision and 80% recall&quot; an incomplete statement?
+<details><summary>Model answer</summary><div class="answer">It doesn't say which averaging (micro, macro, weighted), which classes, which threshold, on which split, or against which baseline. Macro and weighted can differ a lot with imbalanced classes.</div></details></div>
+<div class="q"><span class="tag">Scenario</span> An interviewer asks &quot;how was the $21M measured?&quot; and you don't remember. What do you do?
+<details><summary>Model answer</summary><div class="answer">Don't guess. Say what you do remember about the method (the comparison and period), what you're unsure of, and offer to follow up. Then, as homework, reconstruct the calculation so that next time you can state it.</div></details></div>
+<div class="q"><span class="tag">Concept</span> Name three cheap guards that stop an agent from looping.
+<details><summary>Model answer</summary><div class="answer">Maximum step count, timeout or token budget, detection of repeated identical tool calls (and a defined fallback response when a limit is hit).</div></details></div>
+<div class="q"><span class="tag">Concept</span> What is the difference between schema-valid and correct output from an LLM extraction system?
+<details><summary>Model answer</summary><div class="answer">Schema validity means the output parses and has the right fields and types. Correctness means the values are right. You can force validity with structured output and validators; correctness needs value checks, reconciliation and human review.</div></details></div>
+<div class="q"><span class="tag">Scenario</span> You can only improve one thing before the interview: a project's evaluation story or its code. Which one, and why?
+<details><summary>Model answer</summary><div class="answer">The evaluation story. Interviewers probe metric, baseline, validation, and impact measurement; the code is rarely seen.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="../pages/gap-analysis.html">Gap analysis (this site)</a> <span class="src">(the full risk table and the question list this day is built from)</span></li>
+<li><a href="../pages/interview-bank.html#behavioral">Interview bank: behavioral (STAR)</a> <span class="src">(the STAR method and 10 prompts)</span></li>
+<li><a href="https://huyenchip.com/ml-interviews-book/">Chip Huyen: Introduction to Machine Learning Interviews</a> <span class="src">(the chapters on what interviewers look for and how to answer)</span></li>
+</ul>
+<div class="pager"><a href="day-88.html">← Day 88: ML &amp; LLM system design</a><a href="day-90.html">Day 90: Final mock loop + next steps →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 89 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

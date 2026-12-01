@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 44 · Loss functions &amp; backpropagation</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-45.html">Day 45 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 7 · Deep learning · Week 7</p>
+<h1>Day 44: Loss functions &amp; backpropagation</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Deep learning</span><span class="pill">Calculus: chain rule</span><span class="pill">Links to: every neural model you'll train</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="44"> Mark Day 44 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: loss functions, computational graphs, backprop by hand, softmax + CE gradient, autograd</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's forward pass, activation derivatives</td></tr>
+<tr><td>50 min</td><td>Read sections 1–6. Do the full walkthrough in section 4 on paper, writing every number yourself before checking.</td></tr>
+<tr><td>30 min</td><td>Practice tasks 1–4: verify your hand gradients with <code>torch.autograd</code>, break <code>zero_grad()</code> on purpose, gradient check</td></tr>
+<tr><td>15 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>MSE, Huber, binary cross-entropy and cross-entropy: what each assumes and when to use it.</li>
+<li>Backpropagation with a complete numeric example: forward pass, every gradient, an update, and the new (lower) loss.</li>
+<li>Why softmax + cross-entropy gives the clean gradient ŷ − y, and why that beats MSE for classification.</li>
+<li>Why backprop is efficient: one backward pass gives the gradient for every parameter.</li>
+<li>What <code>requires_grad</code>, <code>.backward()</code>, <code>.grad</code> and <code>zero_grad()</code> do in PyTorch, and why gradients accumulate.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Loss functions: what "wrong" means</h3>
+<p>A loss function turns "how wrong is this prediction" into one number that gradient descent can push down. The choice isn't cosmetic: it encodes what kind of error you care about and, statistically, what you assume about the noise. Most standard losses are <strong>negative log-likelihoods</strong>: minimizing the loss is the same as finding the parameters that make the observed data most probable (Day 9's MLE).</p>
+
+<p><strong>Mean squared error (regression).</strong></p>
+<div class="formula">MSE = (1/n) Σ (ŷᵢ − yᵢ)²        ∂/∂ŷᵢ = (2/n)(ŷᵢ − yᵢ)</div>
+<p>Equivalent to MLE under Gaussian noise. The square means big errors dominate: an error of 10 costs 100 times an error of 1. Example: y = [3, 5, 2], ŷ = [2.5, 5.5, 4]. Squared errors 0.25, 0.25, 4 → MSE = 1.5. The single bad prediction contributes 89% of the loss. MAE on the same numbers is (0.5 + 0.5 + 2)/3 = 1.0.</p>
+
+<p><strong>Huber loss (robust regression).</strong> Quadratic for small errors, linear for large ones, with a threshold δ:</p>
+<div class="formula">Huber_δ(e) = ½ e²               if |e| ≤ δ
+           = δ (|e| − ½ δ)      otherwise
+
+δ = 1:  e = 0.5 → 0.125     (½MSE would also give 0.125)
+        e = 3   → 2.5       (½MSE: 4.5)
+        e = 10  → 9.5       (½MSE: 50)</div>
+<p>Its gradient is capped at ±δ, so one outlier (a mis-keyed ₹10 crore transaction) can't dominate an update. Use it for transaction-amount or forecasting targets with occasional extreme values. δ is a hyperparameter in the units of your target.</p>
+
+<p><strong>Binary cross-entropy (binary classification).</strong> With predicted probability p = σ(z) and label y ∈ {0, 1}:</p>
+<div class="formula">BCE = −[ y log p + (1 − y) log(1 − p) ]
+
+y = 1, p = 0.9 → −ln 0.9 ≈ 0.105    (confident and right: small loss)
+y = 1, p = 0.5 → −ln 0.5 ≈ 0.693    (a coin flip)
+y = 1, p = 0.1 → −ln 0.1 ≈ 2.303    (confident and wrong: big loss)
+y = 1, p = 0.01 → ≈ 4.605           (grows without bound as p → 0)</div>
+<p>It's the negative log-likelihood of a Bernoulli outcome, the same log-loss as logistic regression.</p>
+
+<p><strong>Cross-entropy (multi-class).</strong> With softmax probabilities p and a one-hot label y, only the true class's term survives:</p>
+<div class="formula">CE = −Σₖ yₖ log pₖ = −log p_true</div>
+<p>Logits [2, 1, 0.1], true class 0: p ≈ [0.659, 0.242, 0.099], CE = −ln 0.659 ≈ 0.417.</p>
+
+<div class="table-wrap"><table>
+<tr><th>Loss</th><th>Task</th><th>Assumes / behaves like</th><th>Watch out for</th></tr>
+<tr><td>MSE</td><td>Regression</td><td>Gaussian noise; predicts the conditional mean</td><td>Outliers dominate</td></tr>
+<tr><td>MAE</td><td>Regression</td><td>Laplace noise; predicts the conditional median</td><td>Gradient doesn't shrink near the optimum; kink at 0</td></tr>
+<tr><td>Huber</td><td>Regression</td><td>MSE near 0, MAE in the tails</td><td>Choosing δ</td></tr>
+<tr><td>BCE</td><td>Binary / multi-label</td><td>Bernoulli likelihood</td><td>Use the logits version for stability</td></tr>
+<tr><td>Cross-entropy</td><td>Multi-class</td><td>Categorical likelihood</td><td>Imbalance: consider class weights or focal loss</td></tr>
+</table></div>
+
+<p><strong>Why cross-entropy and not MSE for classification?</strong> Look at the gradient with respect to the logit z for a sigmoid output when the model is confidently wrong: y = 1, z = −5, so p = σ(−5) ≈ 0.0067.</p>
+<div class="formula">MSE on p:  ∂L/∂z = 2(p − y) · p(1 − p) = 2(−0.993)(0.0066) ≈ −0.013
+BCE:       ∂L/∂z = p − y ≈ −0.993</div>
+<p>With MSE, the sigmoid's tiny derivative multiplies the gradient, so the more wrong the model is, the <em>less</em> it learns: the opposite of what you want. With BCE, the log in the loss exactly cancels the sigmoid's saturation, and the gradient is just the error. Section 5 shows the same thing for softmax. Cross-entropy is also the right likelihood for categorical labels, and its outputs behave like probabilities.</p>
+
+<h3>2. The computational graph</h3>
+<p><strong>Intuition.</strong> Any formula can be drawn as a flowchart: nodes are simple operations (multiply, add, ReLU, log), edges carry values. The forward pass pushes numbers left to right. The backward pass pushes <em>sensitivities</em> (gradients) right to left. Each node only needs to know its own local derivative. It never needs to know the whole formula.</p>
+<p>For a single linear neuron with squared error, L = (wx + b − y)², the graph is:</p>
+<div class="formula">w ──┐
+     (×) ── u = w·x ──┐
+x ──┘                 (+) ── ŷ = u + b ── (−y) ── e = ŷ − y ── (²) ── L = e²
+b ────────────────────┘</div>
+<p>Local derivatives: ∂L/∂e = 2e, ∂e/∂ŷ = 1, ∂ŷ/∂u = 1, ∂ŷ/∂b = 1, ∂u/∂w = x. The chain rule says the gradient for any input is the product of the local derivatives along the path back from L.</p>
+<p>PyTorch builds this graph automatically as your code runs (a "define-by-run" or dynamic graph). Every tensor produced by an operation remembers its <code>grad_fn</code>, which is the node that created it.</p>
+
+<h3>3. Backprop is the chain rule, run backward, reusing work</h3>
+<p>The chain rule: if L depends on w through a chain w → u → ŷ → L, then</p>
+<div class="formula">∂L/∂w = (∂L/∂ŷ) · (∂ŷ/∂u) · (∂u/∂w)</div>
+<p><strong>The key idea is the order of evaluation.</strong> Backprop starts at the loss and computes ∂L/∂(node) for each node, moving backward. Each node's gradient is computed once and then <em>reused</em> by everything upstream of it. In a network, ∂L/∂(hidden layer output) is needed by every weight in every earlier layer. Backprop computes it once and passes it down.</p>
+<p>The general recipe for a dense layer z = Wa + b, a_next = g(z), given the upstream gradient δ = ∂L/∂z:</p>
+<div class="formula">∂L/∂W      = δ · aᵀ          (outer product: gradient × the layer's input)
+∂L/∂b      = δ
+∂L/∂a      = Wᵀ δ            (send the gradient to the previous layer)
+∂L/∂z_prev = (Wᵀ δ) ⊙ g'(z_prev)    (⊙ = element-wise; through the previous activation)</div>
+<p>Three facts fall straight out of these formulas and come up in interviews:</p>
+<ul>
+<li>A weight's gradient is proportional to its <strong>input</strong>. If the input is 0 (e.g. a dead ReLU upstream), that weight gets no gradient this step.</li>
+<li>The gradient sent backward is multiplied by <strong>Wᵀ</strong> and by <strong>g'</strong> at every layer. Many small factors → vanishing; many large factors → exploding (Day 47).</li>
+<li>You need the forward activations to compute backward gradients, so training stores them. That's why training uses far more memory than inference, and why "activation checkpointing" trades recomputation for memory.</li>
+</ul>
+<p><strong>Why it's efficient.</strong> A network with P parameters needs one forward pass and one backward pass (costing roughly 2× the forward) to get all P gradients. The naive alternative, finite differences (nudge each parameter and re-run the forward pass), needs P+1 forward passes. For a 100-million-parameter model that's the difference between "a few forward passes" and "a hundred million forward passes" per step. In calculus terms this is <strong>reverse-mode automatic differentiation</strong>, which is efficient when there are many inputs (parameters) and one output (the scalar loss).</p>
+
+<h3>4. The complete by-hand walkthrough</h3>
+<p>Do all three parts with a pen. Keep 4–6 decimal places. Every number below was computed and checked with PyTorch.</p>
+
+<h4>Part A: one linear neuron, MSE (the quiz question)</h4>
+<div class="formula">Model ŷ = wx + b,  loss L = (ŷ − y)²
+w = 2, b = 0, x = 3, y = 5, learning rate η = 0.01
+
+Forward:   ŷ = 2·3 + 0 = 6
+           L = (6 − 5)² = 1
+Backward:  ∂L/∂ŷ = 2(ŷ − y) = 2
+           ∂L/∂w = ∂L/∂ŷ · ∂ŷ/∂w = 2 · x = 2 · 3 = 6
+           ∂L/∂b = ∂L/∂ŷ · ∂ŷ/∂b = 2 · 1 = 2
+Update:    w ← 2 − 0.01·6 = 1.94
+           b ← 0 − 0.01·2 = −0.02
+Check:     new ŷ = 1.94·3 − 0.02 = 5.80,  new L = 0.64   (down from 1)</div>
+
+<h4>Part B: one sigmoid neuron, MSE (today's practice task)</h4>
+<div class="formula">Model a = σ(wx + b),  L = (a − y)²
+x = 2, y = 1, w = 0.5, b = −0.5, η = 1
+
+Forward:   z = 0.5·2 − 0.5 = 0.5
+           a = σ(0.5) = 0.622459
+           L = (0.622459 − 1)² = 0.142537
+Backward:  ∂L/∂a = 2(a − y)          = −0.755081
+           ∂a/∂z = a(1 − a)           =  0.235004
+           ∂L/∂z = −0.755081 · 0.235004 = −0.177447
+           ∂L/∂w = ∂L/∂z · x = −0.354894
+           ∂L/∂b = ∂L/∂z     = −0.177447
+Update:    w ← 0.5 − 1·(−0.354894)  = 0.854894
+           b ← −0.5 − 1·(−0.177447) = −0.322553
+Check:     z = 0.854894·2 − 0.322553 = 1.387235,  a = 0.800150
+           L = (0.800150 − 1)² = 0.039940     (down from 0.142537)</div>
+<p>The negative gradients mean "increasing w and b would lower the loss", so the update increases them, pushing the output toward the target 1.</p>
+
+<h4>Part C: a 2-layer network with BCE (every parameter)</h4>
+<p>Network: 2 inputs → 2 ReLU hidden units → 1 sigmoid output, binary cross-entropy, one training example with label y = 1.</p>
+<div class="formula">x  = [1, 2],  y = 1
+W1 = [[0.1,  0.2],     b1 = [0.0, 0.1]
+      [0.3, −0.1]]
+W2 = [0.7, −0.6]       b2 = 0.05
+
+FORWARD
+z1 = W1x + b1 = [0.1·1 + 0.2·2 + 0.0,  0.3·1 − 0.1·2 + 0.1] = [0.5, 0.2]
+h  = ReLU(z1) = [0.5, 0.2]          (both units active)
+z2 = W2·h + b2 = 0.7·0.5 − 0.6·0.2 + 0.05 = 0.35 − 0.12 + 0.05 = 0.28
+p  = σ(0.28) = 0.569546
+L  = −ln(0.569546) = 0.562915
+
+BACKWARD (start at the loss and go left)
+Step 1, output logit. For sigmoid + BCE, ∂L/∂z2 = p − y:
+  δ2 = 0.569546 − 1 = −0.430454
+Step 2, output layer parameters (gradient × input to that layer):
+  ∂L/∂W2 = δ2 · h = −0.430454 · [0.5, 0.2] = [−0.215227, −0.086091]
+  ∂L/∂b2 = δ2     = −0.430454
+Step 3, send the gradient back to the hidden outputs:
+  ∂L/∂h = δ2 · W2 = −0.430454 · [0.7, −0.6] = [−0.301318, 0.258272]
+Step 4, through the ReLU (derivative 1 where z1 &gt; 0, else 0):
+  δ1 = ∂L/∂h ⊙ [1, 1] = [−0.301318, 0.258272]
+Step 5, first layer parameters (outer product δ1 · xᵀ):
+  ∂L/∂W1 = [[−0.301318·1, −0.301318·2],    = [[−0.301318, −0.602635],
+            [ 0.258272·1,  0.258272·2]]       [ 0.258272,  0.516545]]
+  ∂L/∂b1 = δ1 = [−0.301318, 0.258272]
+
+UPDATE (plain gradient descent, η = 0.1: θ ← θ − η·∂L/∂θ)
+  W1 = [[0.130132,  0.260264],      b1 = [0.030132, 0.074173]
+        [0.274173, −0.151654]]
+  W2 = [0.721523, −0.591391]        b2 = 0.093045
+
+CHECK: forward again with the new weights
+  z1 = [0.680791, 0.045037],  z2 = 0.557617,  p = 0.635901
+  L  = 0.452712      (down from 0.562915) ✓</div>
+<p>Read the signs and they make sense. The output should go up (y = 1). Hidden unit 1 has a positive outgoing weight, so the network increases its activation (W1 row 1 goes up). Hidden unit 2 has a <em>negative</em> outgoing weight, so the network decreases its activation (W1 row 2 goes down), and also makes that outgoing weight less negative.</p>
+<div class="warn"><strong>Watch a ReLU die.</strong> Repeat the update with η = 0.5 instead. The loss drops further, to 0.2206, but the new z1 for hidden unit 2 is −0.5748: the unit is now off for this input, and its gradient will be zero next step. With a single training example, it would stay dead forever. That's the dying-ReLU mechanism from Day 43, caused by one over-large step.</div>
+<div class="tip"><strong>Sanity tricks for hand backprop:</strong> (1) a gradient's shape always equals its parameter's shape; (2) ∂L/∂W for a layer is always "upstream gradient × that layer's input"; (3) check one entry with a finite difference: nudge W1[0,0] by ±0.00001 and the loss changes at a rate of −0.30132, matching the analytic −0.301318.</div>
+
+<h3>5. Why softmax + cross-entropy gives ŷ − y</h3>
+<p>This is the multi-class version of Part C's step 1, and a classic interview derivation. Let p = softmax(z), L = −Σₖ yₖ log pₖ, with y one-hot.</p>
+<p><strong>Softmax derivative:</strong> ∂pₖ/∂zⱼ = pₖ(1[k=j] − pⱼ). (Increasing logit j raises its own probability and lowers all the others.)</p>
+<div class="formula">∂L/∂zⱼ = −Σₖ yₖ · (1/pₖ) · ∂pₖ/∂zⱼ
+       = −Σₖ yₖ (1[k=j] − pⱼ)
+       = −yⱼ + pⱼ Σₖ yₖ
+       = pⱼ − yⱼ                 (because Σₖ yₖ = 1)</div>
+<p><strong>Numeric check:</strong> logits [2, 1, 0.1], true class 0.</p>
+<div class="formula">p  ≈ [0.659,  0.242, 0.099]
+y  =  [1,      0,     0    ]
+∂L/∂z = p − y ≈ [−0.341, 0.242, 0.099]</div>
+<p>Interpretation: push the true class's logit up by an amount proportional to how much probability it's <em>missing</em>, and push every wrong class down by exactly the probability it wrongly received. The gradient is bounded in [−1, 1], never vanishes while the model is wrong, and costs nothing extra to compute. The log in cross-entropy cancels the exponential in softmax. That cancellation is also why frameworks fuse them (<code>nn.CrossEntropyLoss</code> takes logits and uses log-softmax internally): computing log(softmax(z)) as two separate steps can produce log(0) = −∞ for very negative logits.</p>
+<div class="note">The same "prediction minus target" gradient appears for linear regression with MSE (up to a factor 2) and logistic regression with BCE. These are all "canonical link" pairings from generalized linear models. That's no coincidence, and saying so in an interview signals depth.</div>
+
+<h3>6. Autograd in PyTorch</h3>
+<p>PyTorch does section 4 for you. You only need to understand four things precisely.</p>
+<pre><code>import torch
+
+w = torch.tensor(2.0, requires_grad=True)   # 1. track operations on this leaf tensor
+b = torch.tensor(0.0, requires_grad=True)
+x, y = torch.tensor(3.0), torch.tensor(5.0)
+
+loss = (w * x + b - y) ** 2                  # forward: builds the graph as it runs
+print(loss.grad_fn)                          # &lt;PowBackward0 ...&gt;: the node that made it
+
+loss.backward()                              # 2. backward pass: fills .grad of every leaf
+print(w.grad, b.grad)                        # 3. tensor(6.) tensor(2.)  (matches Part A)
+
+with torch.no_grad():                        # updates must not be recorded in the graph
+    w -= 0.01 * w.grad
+    b -= 0.01 * b.grad
+w.grad.zero_(); b.grad.zero_()               # 4. reset, or the next backward ADDS to these</code></pre>
+<ul>
+<li><strong><code>requires_grad=True</code></strong> marks a leaf tensor whose gradient you want. <code>nn.Module</code> parameters have it set automatically.</li>
+<li><strong><code>loss.backward()</code></strong> walks the recorded graph from <code>loss</code> back to the leaves, applying each node's local derivative (the chain rule), and <em>adds</em> the result into each leaf's <code>.grad</code>. Then it frees the graph's saved activations (call it twice on the same graph and you get an error unless you pass <code>retain_graph=True</code>). It only works on a scalar; for a vector output you must pass a gradient argument or reduce to a scalar first.</li>
+<li><strong><code>.grad</code></strong> holds ∂loss/∂tensor, with the same shape as the tensor.</li>
+<li><strong><code>optimizer.zero_grad()</code></strong> resets the gradients (to <code>None</code> by default in PyTorch 2.x, which is slightly faster than filling zeros).</li>
+</ul>
+<p><strong>Why do gradients accumulate by default?</strong> Because it's useful. (1) <strong>Gradient accumulation:</strong> if a batch of 256 doesn't fit in GPU memory, run 4 micro-batches of 64, call <code>backward()</code> on each (with the loss divided by 4), then take one optimizer step. The summed gradients equal the gradient of the full batch. (2) A parameter used in several places in a graph (shared weights, RNNs) needs the sum of the gradients from every use. The cost of this design is that <em>you</em> must zero the gradients every step. Forget it and every step uses the sum of all previous gradients, so the updates keep overshooting: training oscillates or diverges.</p>
+<div class="formula">Part A, without zeroing:   1st backward → w.grad = 6
+                           2nd backward (same w) → w.grad = 12</div>
+<p><strong>Other things you'll see:</strong> <code>tensor.detach()</code> returns a tensor cut off from the graph (use it to log values or to stop gradients flowing into part of a model). <code>torch.no_grad()</code> disables graph building for evaluation, which saves memory and time. <code>torch.autograd.grad(outputs, inputs)</code> returns gradients without touching <code>.grad</code>.</p>
+<div class="warn"><strong>Interview trap: "Have you implemented backprop?"</strong> Your resume lists Deep Learning but your projects are LLM APIs, embeddings and XGBoost. Expect "Walk me through backprop for a 2-layer network" on a whiteboard. Practise Part C until you can do it in 5 minutes with the general recipe from section 3 (δ, outer product with the input, multiply by Wᵀ, multiply by g'). Then say how you'd verify it: a finite-difference gradient check.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Notebook: <code>week07/day44_backprop.ipynb</code>. Install PyTorch if you haven't: <code>pip install torch</code> (the CPU build is fine today).</p>
+
+<div class="card"><h4>Task 1: By hand, then verify with autograd (15 min)</h4>
+<p>On paper, do Part B (sigmoid neuron, MSE, x = 2, y = 1, w = 0.5, b = −0.5, η = 1) without looking at the numbers above: forward, the three backward factors, the update, and the new loss. Then check every number:</p>
+<pre><code>import torch
+w = torch.tensor(0.5, requires_grad=True)
+b = torch.tensor(-0.5, requires_grad=True)
+x, y = torch.tensor(2.0), torch.tensor(1.0)
+
+# TODO: forward (z, a, loss), backward, print grads, update with lr=1, recompute loss</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>z = w * x + b
+a = torch.sigmoid(z)
+loss = (a - y) ** 2
+loss.backward()
+print(f"z={z.item():.4f} a={a.item():.6f} loss={loss.item():.6f}")
+print(f"dL/dw={w.grad.item():.6f} dL/db={b.grad.item():.6f}")   # -0.354894, -0.177447
+
+with torch.no_grad():
+    w -= 1.0 * w.grad
+    b -= 1.0 * b.grad
+    new_loss = (torch.sigmoid(w * x + b) - y) ** 2
+print(w.item(), b.item(), new_loss.item())   # 0.854894 -0.322553 0.039940</code></pre></div></details></div>
+
+<div class="card"><h4>Task 2: Verify the 2-layer walkthrough (Part C) (10 min)</h4>
+<pre><code>x = torch.tensor([1., 2.]); y = torch.tensor(1.)
+W1 = torch.tensor([[0.1, 0.2], [0.3, -0.1]], requires_grad=True)
+b1 = torch.tensor([0.0, 0.1], requires_grad=True)
+W2 = torch.tensor([0.7, -0.6], requires_grad=True)
+b2 = torch.tensor(0.05, requires_grad=True)
+params = [W1, b1, W2, b2]
+
+def loss_fn():
+    h = torch.relu(W1 @ x + b1)
+    z2 = W2 @ h + b2
+    return torch.nn.functional.binary_cross_entropy_with_logits(z2, y)
+
+# TODO: backward, print every .grad, do one SGD step with lr=0.1, print the new loss
+# expect W1.grad = [[-0.3013, -0.6026], [0.2583, 0.5165]], new loss ≈ 0.4527</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>L = loss_fn(); L.backward()
+for name, p in zip(["W1", "b1", "W2", "b2"], params):
+    print(name, p.grad)
+
+opt = torch.optim.SGD(params, lr=0.1)
+opt.step(); opt.zero_grad()
+print("loss before", L.item(), "after", loss_fn().item())   # 0.5629 → 0.4527</code></pre>
+<p>Using <code>torch.optim.SGD</code> does exactly the manual <code>θ −= lr·grad</code> update. Re-run with <code>lr=0.5</code> from fresh weights and print <code>W1 @ x + b1</code> after the step: the second entry is negative (−0.5748). The unit has died.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Forget zero_grad() on purpose (5 min)</h4>
+<pre><code>torch.manual_seed(0)
+X = torch.randn(100, 1); Y = 3 * X + 1 + 0.1 * torch.randn(100, 1)
+
+def train(zero_grad, steps=50, lr=0.05):
+    model = torch.nn.Linear(1, 1)
+    opt = torch.optim.SGD(model.parameters(), lr=lr)
+    losses = []
+    for _ in range(steps):
+        loss = ((model(X) - Y) ** 2).mean()
+        if zero_grad: opt.zero_grad()
+        loss.backward(); opt.step()
+        losses.append(loss.item())
+    return losses
+
+good, bad = train(True), train(False)
+print("with zero_grad   :", [round(l, 3) for l in good[::10]])
+print("without zero_grad:", [round(l, 3) for l in bad[::10]])</code></pre>
+<p><strong>Observe:</strong> with <code>zero_grad</code> the loss falls smoothly to about 0.01. Without it, each step uses the running <em>sum</em> of all past gradients. That acts like momentum with no decay: the parameters overshoot, swing back, and never settle, so after 50 steps the loss is still around 5–7 instead of 0.01. Write one sentence explaining the symptom you'd see in a real training log.</p></div>
+
+<div class="card"><h4>Task 4: Gradient check with finite differences (10 min)</h4>
+<p>Write <code>numerical_grad(f, params, eps=1e-5)</code> that nudges each entry by ±eps and uses the central difference (f(θ+ε) − f(θ−ε)) / 2ε. Compare it with autograd on the Task 2 network. Use <code>torch.float64</code> for this so rounding doesn't swamp the difference.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def numerical_grad(f, params, eps=1e-5):
+    grads = []
+    with torch.no_grad():
+        for p in params:
+            g = torch.zeros_like(p)
+            for idx in range(p.numel()):
+                flat = p.view(-1)
+                old = flat[idx].item()
+                flat[idx] = old + eps; f_plus = f().item()
+                flat[idx] = old - eps; f_minus = f().item()
+                flat[idx] = old
+                g.view(-1)[idx] = (f_plus - f_minus) / (2 * eps)
+            grads.append(g)
+    return grads
+
+# rebuild W1, b1, W2, b2, x, y with dtype=torch.float64 (and requires_grad=True), then:
+for p in params: p.grad = None
+loss_fn().backward()
+num = numerical_grad(loss_fn, params)
+for p, g in zip(params, num):
+    print(torch.max(torch.abs(p.grad - g)).item())   # ~1e-10 or smaller</code></pre>
+<p>A relative error below ~1e-7 in float64 means your gradients are right. Gradient checking is how you'd test a custom loss or layer before trusting it. Don't use it on ReLU inputs that sit exactly at 0 (the kink).</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards, for example: "Gradient of softmax + CE w.r.t. logits (and why)", "∂L/∂W for a dense layer = ?", "Why does PyTorch accumulate gradients, and what breaks if you forget zero_grad?"</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Explain backpropagation intuitively.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Training needs the gradient of the loss with respect to every weight. A network is a long chain of simple operations, so by the chain rule each gradient is a product of local derivatives along the path from that weight to the loss. Backprop computes these products efficiently by going backward: it starts at the loss, computes how sensitive the loss is to the output layer, then reuses that to get the sensitivity to the previous layer, and so on. At each layer, the weight gradient is the upstream gradient times the layer's input, and the gradient passed further back is multiplied by the transposed weights and the activation derivative. Because each intermediate gradient is computed once and reused, one backward pass, costing about twice a forward pass, gives the gradient for all parameters. That's reverse-mode automatic differentiation. It requires storing the forward activations, which is why training uses much more memory than inference.</p></div></details></div>
+
+<div class="q"><strong>2. Why does softmax + cross-entropy give the gradient ŷ − y?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>With one-hot y, the loss is −log p_true where p = softmax(z). The softmax Jacobian is ∂pₖ/∂zⱼ = pₖ(δₖⱼ − pⱼ). Plugging in: ∂L/∂zⱼ = −Σₖ yₖ(δₖⱼ − pⱼ) = −yⱼ + pⱼΣyₖ = pⱼ − yⱼ. The log in the loss cancels the exponential in the softmax. Practically, the gradient is bounded, doesn't vanish when the model is confidently wrong (unlike MSE on a sigmoid, where the sigmoid derivative shrinks the signal), and is cheap. It's also why frameworks fuse the two into one numerically stable op that takes raw logits, via log-sum-exp.</p></div></details></div>
+
+<div class="q"><strong>3. What does <code>loss.backward()</code> actually do?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>During the forward pass, PyTorch records every operation on tensors that require gradients as a node in a dynamic graph, saving whatever it needs for the derivative (e.g. inputs to a multiply, the output of a sigmoid). <code>loss.backward()</code> starts from the scalar loss with gradient 1, traverses that graph in reverse topological order, calls each node's backward function to apply the chain rule, and <em>accumulates</em> the results into the <code>.grad</code> attribute of every leaf tensor with <code>requires_grad=True</code>, typically the model's parameters. It then frees the saved buffers unless <code>retain_graph=True</code>. It doesn't update any weights; that's <code>optimizer.step()</code>. And because it accumulates, you call <code>optimizer.zero_grad()</code> each iteration, unless you're deliberately doing gradient accumulation across micro-batches.</p></div></details></div>
+
+<div class="q"><strong>4. When would you use Huber loss instead of MSE, and what does the choice of δ do?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>When the target has outliers or heavy tails that you don't want to dominate training, e.g. transaction amounts, claim sizes, or demand with occasional spikes. Huber is quadratic for errors smaller than δ (so it behaves like MSE and is smooth near the optimum) and linear beyond δ (so the gradient is capped at ±δ, like MAE). Small δ makes it close to MAE (robust, predicts something closer to the median); large δ makes it close to MSE (efficient under Gaussian noise, predicts the mean). Choose δ in target units, e.g. around the typical "normal" error size, or tune it on validation. If the business cost really is quadratic in error, MSE is still the right choice: the loss should match the cost.</p></div></details></div>
+
+<div class="q"><strong>5. Your loss decreases but your hand-written custom loss gives strange results. How do you check your gradients?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Do a numerical gradient check: in float64, nudge each parameter by ±ε and compare (f(θ+ε) − f(θ−ε))/2ε with the autograd gradient, using relative error. PyTorch has <code>torch.autograd.gradcheck</code> for exactly this. Avoid non-differentiable points like ReLU at 0. Also test the loss on cases where you know the answer (perfect prediction gives 0 loss and 0 gradient; flipping the sign of an error flips the gradient), check for NaNs from log(0) by clamping or working in logit space, and overfit a single small batch to confirm the model can drive the loss near zero.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> ŷ = wx + b, L = (ŷ − y)², with w = 2, b = 0, x = 3, y = 5. Compute L, ∂L/∂w, ∂L/∂b, and the new w with η = 0.01.
+<details><summary>Answer</summary><div class="answer">ŷ = 6, so L = (6 − 5)² = 1. ∂L/∂ŷ = 2(ŷ − y) = 2. ∂L/∂w = 2·x = 6. ∂L/∂b = 2. New w = 2 − 0.01·6 = 1.94 (and new b = −0.02; the new loss is (5.80 − 5)² = 0.64).</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why do gradients accumulate in PyTorch by default?
+<details><summary>Answer</summary><div class="answer">Because <code>backward()</code> adds into <code>.grad</code> instead of overwriting it. This supports gradient accumulation (several micro-batches summed before one optimizer step, to simulate a larger batch on limited memory) and parameters used in several places in the graph (shared weights, RNN time steps), whose total gradient is the sum over uses. The price is that you must call <code>optimizer.zero_grad()</code> every training step.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Huber vs MSE?
+<details><summary>Answer</summary><div class="answer">MSE squares every error, so large errors dominate and its gradient grows without bound; it estimates the conditional mean and is optimal under Gaussian noise. Huber is ½e² for |e| ≤ δ and δ(|e| − ½δ) beyond, so it's MSE-like near zero (smooth) and MAE-like in the tails (gradient capped at δ). Use Huber when outliers would otherwise hijack training. Example with δ = 1: an error of 10 costs 9.5 under Huber vs 50 under ½MSE.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Use autograd to get the gradient of f(x) = x³ + 2x at x = 2.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>x = torch.tensor(2.0, requires_grad=True)
+f = x**3 + 2*x
+f.backward()
+print(x.grad)   # tensor(14.)</code></pre>
+Check: f'(x) = 3x² + 2 = 3·4 + 2 = 14. The tensor must be floating point; <code>requires_grad</code> doesn't work on integer tensors.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Logits [1, 2, 3], true class is the third. What's the gradient of the cross-entropy loss with respect to the logits?
+<details><summary>Answer</summary><div class="answer">softmax([1, 2, 3]) ≈ [0.090, 0.245, 0.665]. Gradient = p − y = [0.090, 0.245, 0.665 − 1] = [0.090, 0.245, −0.335]. (Loss = −ln 0.665 ≈ 0.408.)</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A sigmoid output with BCE: label y = 0, logit z = 2. What are p, the loss, and ∂L/∂z?
+<details><summary>Answer</summary><div class="answer">p = σ(2) ≈ 0.881. Loss = −ln(1 − 0.881) = −ln(0.119) ≈ 2.127. ∂L/∂z = p − y ≈ 0.881, a large positive gradient, so gradient descent will lower the logit.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> You train with 4 micro-batches of 64 and gradient accumulation to emulate a batch of 256, calling <code>loss.backward()</code> on each micro-batch's mean loss and stepping once. The model trains noticeably worse than true batch-256 with the same learning rate. Why?
+<details><summary>Answer</summary><div class="answer">Summing the gradients of four <em>mean</em> losses gives 4× the gradient of the batch-256 mean loss, so the effective learning rate is 4× larger. Divide each micro-batch loss by the number of accumulation steps (<code>(loss / 4).backward()</code>). Also note that BatchNorm still sees batches of 64, so its statistics are noisier than with real batch-256; that difference can't be fixed by accumulation.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://cs231n.github.io/optimization-2/">CS231n notes: Backpropagation, intuitions</a> <span class="src">(the circuit diagrams and "patterns in backward flow" section; the best written intuition)</span></li>
+<li><a href="https://colah.github.io/posts/2015-08-Backprop/">Chris Olah: Calculus on Computational Graphs</a> <span class="src">(why reverse mode beats forward mode, with pictures)</span></li>
+<li><a href="https://www.3blue1brown.com/lessons/backpropagation-calculus">3Blue1Brown: Backpropagation calculus</a> <span class="src">(the chain-rule derivation for one neuron per layer)</span></li>
+<li><a href="https://pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html">PyTorch tutorial: Automatic differentiation with torch.autograd</a> <span class="src">(computational graph, disabling gradient tracking, the note on accumulation)</span></li>
+<li><a href="https://d2l.ai/chapter_multilayer-perceptrons/backprop.html">Dive into Deep Learning §5.3: Forward propagation, backward propagation, and computational graphs</a> <span class="src">(the matrix-form derivation and the memory discussion)</span></li>
+</ul>
+
+<div class="pager"><a href="day-43.html">← Day 43: Neural network fundamentals</a><a href="day-45.html">Day 45: PyTorch &amp; the training loop →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 44 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 70 · Review + mock #2 + coding drills</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-71.html">Day 71 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 10 · Fine-tuning, evaluation, retrieval · Week 10</p>
+<h1>Day 70: Review + mock #2 + coding drills</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Review day</span><span class="pill">Mock interview #2</span><span class="pill">Python coding</span><span class="pill">Links to: Rate Card, P8, P9</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="70"> Mark Day 70 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#recall">Recall quiz: Days 57–69 (12 questions)</a></li>
+<li><a href="#mock">Mock interview #2: LLMs, fine-tuning, embeddings, retrieval</a></li>
+<li><a href="#deepdive">Project deep-dive: Rate Card, P8, P9</a></li>
+<li><a href="#explain">Explain out loud</a></li>
+<li><a href="#coding">Python coding: 3 problems</a></li>
+<li><a href="#weak">Weak-spot log</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>20 min</td><td>Recall quiz (12 questions). Closed book, pen and paper, then check.</td></tr>
+<tr><td>45 min</td><td>Mock interview #2: 8 technical questions (~4 min each) + the project deep-dive set (~13 min). Answer out loud or typed, <em>then</em> open the model answer.</td></tr>
+<tr><td>40 min</td><td>Python coding: 3 problems, ~13 min each. Write the code before opening the solution.</td></tr>
+<tr><td>15 min</td><td>Weak-spot log: record every question you missed or answered vaguely, with the day to revisit</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can:</strong>
+<ul>
+<li>Do the week's numbers from memory: LoRA parameter counts, training memory, quantized model size, IR metrics, RRF, Cohen's kappa.</li>
+<li>Answer the standard LLM / fine-tuning / embeddings / retrieval interview questions in 60–120 seconds with trade-offs.</li>
+<li>Defend the Rate Card conversion, P8 and P9 with numbers and limitations.</li>
+<li>Write vectorized top-k cosine, K-Means, and validated LLM-JSON parsing in plain Python/NumPy under time pressure.</li>
+</ul></div>
+
+<h2 id="recall">Recall quiz (20 min)</h2>
+<p>Closed book. Write every answer, including working, before opening it. Score yourself: 1 for fully right, ½ for right idea with a slip, 0 otherwise. Anything under 1 goes in the weak-spot log.</p>
+
+<div class="q"><span class="tag">Numerical</span> 1. A 2048×8192 projection matrix gets LoRA with r = 16. How many trainable parameters, and what % of the full matrix? (Day 64)
+<details><summary>Answer</summary><div class="answer">A is r×k = 16×8192 and B is d×r = 2048×16, so trainable = r(d + k) = 16 × (2048 + 8192) = 16 × 10,240 = <strong>163,840</strong>. Full = 2048 × 8192 = 16,777,216. Ratio = 163,840 / 16,777,216 = <strong>0.977%</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 2. A 13B model. Weight memory in fp16? In NF4 with double quantization (≈4.127 bits/param)? Memory for full fine-tuning with mixed-precision Adam (before activations)? (Day 64)
+<details><summary>Answer</summary><div class="answer">fp16: 13×10⁹ × 2 B = <strong>26 GB</strong>. NF4: 13×10⁹ × 4.127 / 8 ≈ <strong>6.7 GB</strong>. Full fine-tuning: 16 B/param (2 weights + 2 grads + 4 fp32 master + 8 Adam m and v) × 13×10⁹ = <strong>208 GB</strong>, so multi-GPU with ZeRO/FSDP. QLoRA would need ≈6.7 GB + a few hundred MB for adapters and their optimizer states, plus activations: one 24 GB GPU.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> 3. A config has <code>r=32, lora_alpha=16</code>. What's the scale on the update, and what happens if you double r to 64 and leave alpha alone? (Day 64)
+<details><summary>Answer</summary><div class="answer">Scale = α/r = 16/32 = <strong>0.5</strong>. Doubling r to 64 halves it to 0.25: more capacity, but each update is scaled down, so the adapter effectively learns more slowly at the same learning rate. If you change r, change α with it (e.g. keep α = 2r) or re-tune the learning rate. rsLoRA (α/√r) reduces this sensitivity.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 4. SFT on 2,400 examples, per-device batch 4, gradient accumulation 4, 3 epochs, one GPU. How many optimizer steps? (Day 65)
+<details><summary>Answer</summary><div class="answer">Effective batch = 4 × 4 = 16. Steps per epoch = 2,400 / 16 = 150. Total = 3 × 150 = <strong>450</strong> steps.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> 5. In TRL, what decides whether the loss is computed only on the answer, and what breaks if you train on the whole sequence and forget the end-of-turn token? (Day 65)
+<details><summary>Answer</summary><div class="answer">With a <strong>prompt-completion</strong> dataset, <code>SFTTrainer</code> masks the prompt tokens (label −100) by default (<code>completion_only_loss=None</code> → on). With a single <code>messages</code> column you set <code>assistant_only_loss=True</code>. Training on the whole sequence wastes capacity on predicting the system prompt and input. If the end-of-turn token (<code>&lt;|im_end|&gt;</code> for Qwen) isn't in the trained target, the model never learns to stop and generates until <code>max_new_tokens</code>, which also breaks strict JSON parsing.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 6. You label 20 extraction outputs as pass/fail and compare with an LLM judge. Both pass: 12. Both fail: 4. Judge pass, you fail: 3. Judge fail, you pass: 1. Compute raw agreement and Cohen's kappa. Is the judge trustworthy? (Day 66)
+<details><summary>Answer</summary><div class="answer">
+<div class="formula">p_o = (12 + 4) / 20 = 0.80
+Judge pass rate = (12 + 3)/20 = 0.75     Human pass rate = (12 + 1)/20 = 0.65
+p_e = 0.75·0.65 + 0.25·0.35 = 0.4875 + 0.0875 = 0.575
+κ   = (0.80 − 0.575) / (1 − 0.575) = 0.225 / 0.425 ≈ 0.53</div>
+<p>κ ≈ 0.53 is "moderate" agreement. 80% raw agreement looks good, but half of it is expected by chance because both raters pass most items. The errors are also lopsided: the judge passes 3 outputs you failed (leniency bias) and fails only 1 you passed. For a correctness gate that's the dangerous direction. Tighten the rubric (per-field checks, reference answers), use a stronger judge, and re-measure on more than 20 items before trusting it.</p></div></details></div>
+
+<div class="q"><span class="tag">Concept</span> 7. Name three LLM-judge biases and one mitigation for each. (Day 66)
+<details><summary>Answer</summary><div class="answer"><strong>Position bias</strong> (prefers the first or second answer in pairwise): run both orders and only count consistent verdicts. <strong>Verbosity bias</strong> (prefers longer answers): rubric explicitly rewards concision/correctness, length-match or penalise padding, check judge preference vs length. <strong>Self-preference</strong> (prefers outputs from its own model family): use a judge from a different family, or several judges. Also: leniency, sensitivity to formatting, and inconsistency across runs (use temperature 0, fixed prompt version). Always calibrate the judge against a human-labelled sample.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 8. Contrastive training: an anchor has cosine 0.9 with its positive and 0.5 and 0.3 with two in-batch negatives. Temperature τ = 0.1. Compute the InfoNCE loss. (Day 67)
+<details><summary>Answer</summary><div class="answer">
+<div class="formula">logits = cos / τ = [9, 5, 3]          (positive first)
+loss = −log( e⁹ / (e⁹ + e⁵ + e³) )
+     = −log( 8103.1 / (8103.1 + 148.4 + 20.1) ) = −log(0.9797) ≈ 0.0206</div>
+<p>Loss is small because the positive already wins clearly. If a negative had cosine 0.85 (a "hard negative") its logit would be 8.5 and the loss would jump, which is why hard negatives teach the model the most.</p></div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 9. 2 million chunks embedded with a 768-dim model. Raw vector memory in float32? In int8? (Day 67)
+<details><summary>Answer</summary><div class="answer">float32: 2×10⁶ × 768 × 4 B = <strong>6.14 GB</strong>. int8: 2×10⁶ × 768 × 1 B = <strong>1.54 GB</strong>. Index overhead comes on top (HNSW adds graph links, roughly M × 2 × 4 bytes per vector at the base layer for 32-bit ids).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 10. Two queries. Q1: relevant {d2, d5}; retrieved [d5, d8, d1, d2, d7]. Q2: relevant {d3}; retrieved [d4, d6, d3, d9, d1]. Compute Recall@5 and nDCG@5 for Q1 (binary relevance), and MRR over both queries. (Days 68–69)
+<details><summary>Answer</summary><div class="answer">
+<div class="formula">Q1 Recall@5 = 2/2 = 1.0
+Q1 DCG@5  = 1/log₂(1+1) + 1/log₂(4+1) = 1 + 0.4307 = 1.4307     (hits at ranks 1 and 4)
+Q1 IDCG@5 = 1/log₂2 + 1/log₂3        = 1 + 0.6309 = 1.6309     (ideal: hits at ranks 1 and 2)
+Q1 nDCG@5 = 1.4307 / 1.6309 ≈ 0.877
+RR(Q1) = 1/1 = 1     RR(Q2) = 1/3     MRR = (1 + 1/3)/2 ≈ 0.667</div>
+<p>Recall says "everything was found", nDCG says "but the second relevant doc was lower than ideal", MRR only looks at the first hit.</p></div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 11. Hybrid search with RRF, k = 60. Doc A is 2nd in BM25 and 5th in dense. Doc B is 1st in BM25 and absent from the dense top-100. Which ranks higher? (Day 68)
+<details><summary>Answer</summary><div class="answer">A: 1/62 + 1/65 = 0.016129 + 0.015385 = <strong>0.03151</strong>. B: 1/61 = <strong>0.01639</strong> (a missing list contributes 0). A wins clearly: RRF rewards agreement between retrievers over a single top rank. That's usually right, but it's why an exact-ID query found only by BM25 can be buried; some systems add a rule (exact ID match → pin to top) for that case.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 12. (Days 57–63 refresher) Logits [2, 1, 0]. Softmax at temperature 1 and at temperature 0.5? Which setting would you use for rate-card extraction, and why? Also: why does attention divide QKᵀ by √d_k?
+<details><summary>Answer</summary><div class="answer">
+<div class="formula">T = 1:   softmax([2, 1, 0]) = [0.665, 0.245, 0.090]
+T = 0.5: softmax([4, 2, 0]) = [0.867, 0.117, 0.016]   (sharper)</div>
+<p>For extraction use greedy decoding (temperature 0 / <code>do_sample=False</code>): you want the single most likely, reproducible answer, not diversity. On attention: the dot product of two random d_k-dim vectors has variance ∝ d_k, so without scaling the logits grow with dimension, softmax saturates to near one-hot and gradients vanish. Dividing by √d_k keeps the variance around 1.</p></div></details></div>
+
+<h2 id="mock">Mock interview #2 (45 min)</h2>
+<div class="note"><strong>How to run it.</strong> Set a 3–4 minute timer per question. Answer out loud (record yourself if you can) or type your answer in full. Only then open the model answer and mark what you missed: the trade-off, the number, the failure mode, or the structure. If you're running this with Claude as the interviewer, type <strong>"submit"</strong> after each answer before asking for feedback.</div>
+
+<div class="q"><strong>M1. Walk me through how an LLM like the one you'd fine-tune is trained, from pretraining to the chat model.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Three stages. <strong>Pretraining:</strong> a decoder-only transformer is trained on trillions of tokens with next-token prediction. It's self-supervised, so no labels are needed; the model learns grammar, facts and some reasoning patterns. The result completes text but doesn't follow instructions reliably. <strong>Supervised fine-tuning (SFT):</strong> train on curated instruction → response pairs rendered with a chat template, usually with loss only on the response. This teaches the assistant format and instruction following. <strong>Preference alignment:</strong> collect pairs of responses where humans (or a model) preferred one. RLHF trains a reward model and optimizes the policy with PPO, with a KL penalty to stay close to the SFT model; DPO skips the reward model and optimizes directly on preference pairs, which is simpler and more stable. Each stage needs much less data than the one before. My own LoRA fine-tune in P8 is a small, task-specific SFT step on top of an already aligned instruct model.</p></div></details></div>
+
+<div class="q"><strong>M2. Explain LoRA and QLoRA. Why does QLoRA let you fine-tune a 7B model on one GPU?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>LoRA freezes W and learns ΔW = BA with B d×r, A r×k and r around 8–16, so the forward pass is Wx + (α/r)BAx. B starts at zero, so training starts from the pretrained model. Trainable parameters drop to ~0.1–2%, so gradients and Adam states, which cost ~14 of the 16 bytes per parameter in full fine-tuning, only exist for the adapter. QLoRA also stores the frozen base in 4-bit NF4 with double quantization (~4.1 bits/param), dequantizing on the fly for each matmul, and uses paged optimizers to survive memory spikes. For 7B: full fine-tuning is ~112 GB before activations, LoRA on an fp16 base is ~14 GB, QLoRA is ~4 GB, so it fits on a 16–24 GB card. Costs: slower steps from dequantization, and you must re-evaluate after merging, ideally merging into an fp16 copy of the base rather than the 4-bit one.</p></div></details></div>
+
+<div class="q"><strong>M3. A product team wants to "fine-tune the model on our policy documents" so the assistant answers policy questions. What do you recommend?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Usually RAG, not fine-tuning. Policies change; with RAG I update an index rather than retrain, and answers can cite the exact clause, which compliance and audit need. Fine-tuning is poor at injecting facts: it's lossy, can't be cited, goes stale, and the model may confidently blend old and new versions. I'd build a golden set of real policy questions first, then a RAG baseline: structure-aware chunking with metadata (product, effective date), hybrid BM25 + dense retrieval with reranking, a prompt that forces citations and allows "I don't know". Fine-tuning becomes relevant later if there's a behaviour gap, like tone, format or a specific refusal style, or if we need a small self-hosted model for cost; then I'd fine-tune for behaviour and still retrieve the facts.</p></div></details></div>
+
+<div class="q"><strong>M4. How would you evaluate an LLM-based extraction system before and after launch?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p><strong>Before launch:</strong> a golden set of a few hundred real inputs, stratified by source, file type and difficulty, labelled by domain experts with clear guidelines; I'd measure inter-annotator agreement on an overlap. Metrics: strict schema validity, per-field exact match after a defined normalisation, record-level exact match, with bootstrap CIs, plus slices by source. Error analysis by category. Compare against the baseline (current manual process or rules). Business-rule checks run as extra validators. <strong>Regression testing:</strong> the golden set runs in CI on every prompt or model change with pinned model versions; a drop beyond a threshold blocks release. <strong>After launch:</strong> shadow mode first, then a canary. Online metrics: reviewer acceptance rate, field-level edit rate, escalations, retries and validation failures, latency and cost per document. Sample production outputs weekly for human audit, and feed corrections back into the golden set and training data.</p></div></details></div>
+
+<div class="q"><strong>M5. Bi-encoder vs cross-encoder: how does each work, and how do you use both in one system?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A bi-encoder embeds query and document separately into vectors and scores them by cosine. Documents are embedded once offline, so search over millions is a fast ANN lookup. But the query and document never interact inside the model, so fine distinctions get lost. A cross-encoder feeds the query and document together through the transformer and outputs a relevance score; every token attends across both texts, so it's much more accurate, especially for negation and subtle wording, but it must run once per (query, document) pair at query time, which is far too slow for a whole corpus. So you combine them: bi-encoder (plus BM25) retrieves the top 50–100 candidates cheaply, then the cross-encoder reranks them and you keep the top 5–10. The reranking cost is fixed per query, and you tune the candidate count against latency.</p></div></details></div>
+
+<div class="q"><strong>M6. How does HNSW work, and how would you pick between Flat, IVF and HNSW?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>HNSW builds a layered proximity graph: each vector links to ~M near neighbours, and upper layers hold sparse random subsets for long jumps. A query starts at the top layer, greedily moves to the closest neighbour, drops a layer when it can't improve, and does a wider search (size efSearch) at the bottom. That gives roughly logarithmic search with high recall, at the cost of extra memory for the links and slower inserts. IVF clusters vectors with k-means into nlist cells and searches only the nprobe closest cells: lower memory, needs training, recall controlled by nprobe. Flat is exact brute force. Choice: under a few hundred thousand vectors, Flat is fast enough and exact. Up to tens of millions with RAM to spare, HNSW. When memory is tight or the scale is very large, IVF, often with PQ compression. Always measure recall@k against Flat on your own data along with latency and memory.</p></div></details></div>
+
+<div class="q"><strong>M7. Why does hybrid search beat dense-only on enterprise data? How do you combine the two?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Enterprise queries contain exact tokens: product codes, account IDs, form numbers, clause references, acronyms. Dense embeddings blur these: "PL-EMI-STD-07" and "PL-EMI-STD-08" look almost identical, and rare codes may be split into meaningless subwords. BM25 matches them exactly and weights rare terms highly. Dense handles paraphrase and vocabulary mismatch ("money back" vs "refund") where BM25 fails. They make different errors, so fusing them improves recall. I'd use Reciprocal Rank Fusion: score = Σ 1/(k + rank), k = 60, which needs no score normalisation, since BM25 and cosine scores live on different scales. Then a cross-encoder reranks the fused top candidates. I'd verify with Recall@k/MRR/nDCG broken down by query type, because the gain usually concentrates in the exact-code queries.</p></div></details></div>
+
+<div class="q"><strong>M8. Your retrieval golden set shows Recall@5 = 0.95 but users say answers are wrong. Where do you look?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>First, whether the golden set represents real traffic: if it was written by the team, it may be easier than real queries, so sample production queries and label a batch. Second, ranking quality: Recall@5 can be high while the most relevant passage sits at rank 4 and the LLM uses rank 1; check MRR and nDCG, and use a reranker. Third, chunk-level problems: the right document but the wrong chunk, a stale version, or the right answer for the wrong product, which metadata filtering fixes. Fourth, generation: the context is right but the LLM ignores it, over-generalises or hallucinates. Measure faithfulness and answer correctness separately from retrieval. The fix is to decompose the evaluation into retrieval vs generation and do error analysis on actual failed conversations.</p></div></details></div>
+
+<h2 id="deepdive">Project deep-dive: Rate Card, P8, P9 (~13 min)</h2>
+<p>These use your real details, so there are no model answers to copy. Each has what a strong answer must contain. Answer from your Day 66 defense sheet without looking at it, then compare.</p>
+
+<div class="q"><strong>D1. (Rate Card) How did you know the converted output was correct? What's the field-level error rate?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer"><ul>
+<li>How correctness was defined: per field, after what normalisation, compared against what reference (historical manual conversions? reviewer sign-off?).</li>
+<li>A number, or an honest "we measured X, not Y", plus what you'd measure now (Day 66 harness).</li>
+<li>The guardrails: schema validation, business-rule checks, retries, and where a human reviewed.</li>
+<li>What failed most often and what you did about it.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>D2. (Rate Card) You "leveraged historical examples". Few-shot, retrieval or fine-tuning? Why not fine-tune?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer"><ul>
+<li>Exactly how examples were selected and placed in the prompt (fixed set vs retrieved by similarity), and why.</li>
+<li>Why that was the right first step (speed, no training infrastructure, schema still changing).</li>
+<li>When fine-tuning would pay off (volume, cost per file, stable schema, a measured accuracy gap) and the evidence from P8.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>D3. (Rate Card) How did you compute 7 FTE, and how do you handle very large files?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer"><ul>
+<li>The formula: (manual hours per file − remaining review hours per file) × files per period ÷ productive hours per FTE in that period, with the source of each input (time study, team estimate, logs).</li>
+<li>That the remaining human review time was subtracted, and whether the number was measured after launch or projected.</li>
+<li>For large files: chunking by rows or sections with headers repeated per chunk, processing in parallel, then validating and merging; context limits and cost per file.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>D4. (P8) Your LoRA model was near-perfect in distribution. What does the shifted test set tell you, and what would you do with 10× more data?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer"><ul>
+<li>Your actual numbers: in-distribution vs shifted, per field, with which fields dropped (typically amounts and dates with unseen conventions).</li>
+<li>The conclusion: the model learned the generator's conventions; synthetic data proves the method, not production accuracy.</li>
+<li>10× data: check the learning curve first; prefer diverse real lines over more synthetic templates; consider a larger base with QLoRA; keep validators and human review.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>D5. (P9) Walk me through your hybrid search results table. Was the reranker worth it?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer"><ul>
+<li>Dense vs BM25 vs hybrid vs hybrid + rerank on Recall@5, MRR, nDCG@10 and p95 latency, with the per-query-type breakdown (exact-code queries are where BM25/hybrid win; paraphrase where dense wins).</li>
+<li>A decision using the latency budget: e.g. rerank only the top 20–30, use a smaller cross-encoder, or rerank only when the fused scores are close.</li>
+<li>Failure analysis: negation queries, multi-passage questions, and the limits of a 50-query golden set (wide confidence intervals).</li>
+<li>The link to SmartSOP: what you'd change in that system now.</li>
+</ul></div></details></div>
+
+<h2 id="explain">Explain out loud (2 minutes each)</h2>
+<p>Pick any three if time is short. Explain to an imaginary non-specialist manager, then to an ML interviewer.</p>
+
+<div class="q"><strong>E1. Quantization, to a manager deciding whether to approve a 4-bit model in production.</strong>
+<details><summary>Model answer</summary><div class="answer"><p>"Quantization stores the model's numbers with less precision, like rounding prices to the nearest rupee. A 4-bit model uses about a quarter of the memory of the standard version, so it runs on cheaper hardware and often faster. The cost is a small, task-dependent drop in quality. So the decision rests on one measurement: we run our own evaluation set on both versions. If accuracy on our task is within the tolerance we agree in advance, we take the savings; if not, we use 8-bit, which is usually near-lossless."</p></div></details></div>
+
+<div class="q"><strong>E2. Contrastive learning, and why in-batch negatives make it cheap.</strong>
+<details><summary>Model answer</summary><div class="answer"><p>An embedding model learns from pairs that should be close (a question and its answer, two paraphrases). For each anchor, the loss (InfoNCE) is a softmax over similarities: it pushes the positive's similarity up and every negative's down, with a temperature that controls how sharply. Negatives are essential, or the model could map everything to the same vector. In-batch negatives reuse the other pairs in the same batch as negatives, so a batch of 256 pairs gives each anchor 255 negatives for free, without extra encoding; that's why larger batches help. Hard negatives, which are similar but wrong, are added deliberately because they teach the fine distinctions.</p></div></details></div>
+
+<div class="q"><strong>E3. Why golden sets come before tuning, and how big they need to be.</strong>
+<details><summary>Model answer</summary><div class="answer"><p>If you build the test set after looking at the system's outputs, you unconsciously pick queries it handles, and if you tune prompts or k against the same set you overfit to it. A golden set fixed in advance is the referee. Size depends on the difference you need to detect: with accuracy around 90%, the 95% CI half-width is about ±5.9 points at n = 100 and ±2.9 at n = 400, so halving the uncertainty needs four times the data. Keep a separate dev set for tuning, version the golden set, and stratify it by the slices you care about.</p></div></details></div>
+
+<div class="q"><strong>E4. Pre- vs post-filtering in a vector database.</strong>
+<details><summary>Model answer</summary><div class="answer"><p>Post-filtering runs the ANN search, then drops results that fail the metadata filter (e.g. product = credit card). It's simple, but with a selective filter you may end up with too few or zero results, so you over-fetch. Pre-filtering restricts the search to matching vectors first, which guarantees k matching results but can be slow or reduce ANN recall when the filter breaks the index structure. Modern vector databases do filtered search inside the index (filter-aware HNSW traversal). For hard access-control filters, the filter must be applied before anything reaches the LLM, never relied on as a soft ranking signal.</p></div></details></div>
+
+<h2 id="coding">Python coding: 3 problems (40 min)</h2>
+<p>From the <a href="../pages/interview-bank.html">interview bank</a> §Python (#7, #9, #16). Write the code in a fresh notebook without looking at earlier days, run it on the sample, then open the solution. Say your complexity out loud as you would in an interview.</p>
+
+<div class="card"><h4>Problem 1: Vectorized cosine top-k with <code>argpartition</code> (12 min)</h4>
+<p><strong>Problem.</strong> Given a matrix <code>M</code> of shape (n, d) (one embedding per row) and a query <code>q</code> of shape (d,), return the indices and cosine similarities of the <code>k</code> most similar rows, sorted from most to least similar. No Python loops over rows. Don't fully sort all n similarities (n may be 10 million). Rows that are all zeros must not crash the function (treat their similarity as 0).</p>
+<p><strong>Sample input and expected output:</strong></p>
+<pre><code>M = np.array([[1, 0, 0],
+              [0, 1, 0],
+              [1, 1, 0],
+              [0, 0, 0],      # zero vector
+              [2, 0.1, 0],
+              [-1, 0, 0]])
+q = np.array([1, 0.2, 0])
+top_k_cosine(M, q, 3)
+# indices: [4 0 2]    sims: [0.9892 0.9806 0.8321]</code></pre>
+<pre><code>import numpy as np
+
+def top_k_cosine(M, q, k):
+    """Return (indices, sims) of the k rows of M most cosine-similar to q, best first."""
+    ...</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import numpy as np
+
+def top_k_cosine(M, q, k):
+    M = np.asarray(M, dtype=float); q = np.asarray(q, dtype=float)
+    norms = np.linalg.norm(M, axis=1) * np.linalg.norm(q)
+    sims = (M @ q) / np.where(norms == 0, 1.0, norms)     # zero rows get similarity 0
+    k = min(k, len(sims))
+    idx = np.argpartition(-sims, k - 1)[:k]               # unordered top-k, O(n)
+    idx = idx[np.argsort(-sims[idx], kind="stable")]       # sort only k items
+    return idx, sims[idx]
+
+M = np.array([[1, 0, 0],
+              [0, 1, 0],
+              [1, 1, 0],
+              [0, 0, 0],
+              [2, 0.1, 0],
+              [-1, 0, 0]])
+q = np.array([1, 0.2, 0])
+idx, s = top_k_cosine(M, q, 3)
+print(idx, np.round(s, 4))</code></pre>
+<p><strong>How it works.</strong> <code>M @ q</code> gives all n dot products in one BLAS call; dividing by the product of norms gives cosines. <code>np.where(norms == 0, 1.0, norms)</code> avoids division by zero (the dot product is 0 for a zero row, so its similarity becomes 0). <code>np.argpartition(-sims, k-1)</code> rearranges indices so the k largest similarities come first, in no particular order, in O(n). Then only those k are sorted.</p>
+<p><strong>Complexity.</strong> O(nd) for the matrix-vector product (dominant), O(n) for the partition, O(k log k) for the final sort, versus O(n log n) for a full <code>argsort</code>. Memory O(n). In production, pre-normalise M once so the query time cost is just <code>M @ q̂</code>, and beyond a few million rows use an ANN index (Day 68).</p>
+<p><strong>Interview follow-ups:</strong> "What if Q is a batch of queries?" → <code>S = Mn @ Qn.T</code> then <code>np.argpartition(-S, k-1, axis=0)</code>. "Ties?" → <code>argpartition</code> doesn't guarantee which tied element is kept; say so.</p></div></details></div>
+
+<div class="card"><h4>Problem 2: K-Means in NumPy (15 min)</h4>
+<p><strong>Problem.</strong> Implement <code>kmeans(X, k, n_iter=100, tol=1e-6, seed=0)</code> that returns <code>(centroids, labels, inertia)</code>. Initialise centroids as k distinct random rows of X. Alternate: (1) assign each point to its nearest centroid (squared Euclidean), (2) move each centroid to the mean of its points. Stop when the centroids move less than <code>tol</code> or after <code>n_iter</code> iterations. If a cluster becomes empty, keep its previous centroid. Vectorise the assignment step (no loop over points). Inertia = the sum of squared distances from each point to its assigned centroid.</p>
+<p><strong>Sample input and expected output:</strong></p>
+<pre><code>X = np.array([[1, 1], [1.5, 2], [1, 0.5], [8, 8], [9, 8.5], [8.5, 9.5]])
+C, labels, inertia = kmeans(X, k=2, seed=0)
+# centroids (sorted by x): [[1.167 1.167]
+#                           [8.5   8.667]]
+# labels: the first 3 points share one cluster, the last 3 the other
+#         (cluster ids may be swapped, e.g. [1 1 1 0 0 0])
+# inertia: 3.0     (sklearn KMeans(2, n_init=10) gives the same 3.0)</code></pre>
+<pre><code>import numpy as np
+
+def kmeans(X, k, n_iter=100, tol=1e-6, seed=0):
+    rng = np.random.default_rng(seed)
+    C = ...                                   # k distinct rows of X
+    for _ in range(n_iter):
+        ...                                   # assign, update, check convergence
+    return C, labels, inertia</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import numpy as np
+
+def kmeans(X, k, n_iter=100, tol=1e-6, seed=0):
+    rng = np.random.default_rng(seed)
+    C = X[rng.choice(len(X), size=k, replace=False)].astype(float)    # init: k random points
+    for _ in range(n_iter):
+        d2 = ((X[:, None, :] - C[None, :, :]) ** 2).sum(axis=2)       # (n, k) squared distances
+        labels = d2.argmin(axis=1)
+        newC = np.array([X[labels == j].mean(axis=0) if np.any(labels == j) else C[j]
+                         for j in range(k)])                          # keep empty cluster's centroid
+        shift = np.linalg.norm(newC - C)
+        C = newC
+        if shift &lt; tol:
+            break
+    d2 = ((X[:, None, :] - C[None, :, :]) ** 2).sum(axis=2)
+    labels = d2.argmin(axis=1)
+    inertia = d2[np.arange(len(X)), labels].sum()
+    return C, labels, inertia
+
+X = np.array([[1, 1], [1.5, 2], [1, 0.5], [8, 8], [9, 8.5], [8.5, 9.5]])
+C, labels, inertia = kmeans(X, k=2, seed=0)
+order = np.argsort(C[:, 0]); print(np.round(C[order], 3)); print(labels, round(inertia, 3))
+from sklearn.cluster import KMeans
+km = KMeans(2, n_init=10, random_state=0).fit(X); print(round(km.inertia_, 3))</code></pre>
+<p><strong>How it works.</strong> Broadcasting <code>X[:, None, :] - C[None, :, :]</code> gives an (n, k, d) array of differences; squaring and summing over d gives the (n, k) distance matrix, and <code>argmin</code> along axis 1 assigns every point at once. The update step loops only over the k clusters. Each step can only lower inertia (assignment picks the nearest centroid; the mean minimises the squared distance within a cluster), so the algorithm converges, but to a <em>local</em> minimum that depends on initialisation.</p>
+<p><strong>Complexity.</strong> O(n·k·d) time per iteration, O(n·k·d) memory for the broadcast (for large n, use ‖x‖² − 2x·c + ‖c‖² with a matrix product to get O(n·k) memory). Total O(iterations · n·k·d).</p>
+<p><strong>Follow-ups you should be ready for:</strong> k-means++ initialisation (pick each new centroid with probability ∝ squared distance to the nearest chosen one) and multiple restarts (<code>n_init</code>) to avoid bad local minima; scale features first because it's Euclidean; choosing k with the elbow or silhouette; why K-Means fails on non-spherical clusters (use DBSCAN or a Gaussian mixture).</p></div></details></div>
+
+<div class="card"><h4>Problem 3: Parse LLM JSON with validation and retry (13 min)</h4>
+<p><strong>Problem.</strong> An LLM is asked to extract a rate line into JSON with fields <code>origin</code>, <code>destination</code>, <code>container</code>, <code>amount</code>, <code>currency</code>. Replies may wrap the JSON in <code>```json</code> fences, add chatter before it, use single quotes (invalid JSON), miss fields, or use a wrong type or a container code outside {20GP, 40GP, 40HC}. Write:</p>
+<ol>
+<li><code>extract_json(text)</code>: return the first JSON object in the text, or raise <code>ValidationError</code>.</li>
+<li><code>validate(obj)</code>: check required fields and types (<code>amount</code> must be a number, not a string or bool, and positive), and the container code. Raise <code>ValidationError</code> with a specific message.</li>
+<li><code>parse_with_retry(call_llm, prompt, max_attempts=3)</code>: call the LLM; on failure, call again with the <em>error message appended to the prompt</em>; return <code>(obj, attempts_used)</code> or raise after the last attempt with all errors.</li>
+</ol>
+<p><strong>Sample: a fake LLM that fails twice, then succeeds.</strong></p>
+<pre><code>replies = iter([
+    "Sure! Here is the data: {'origin': 'INNSA'}",                       # single quotes: invalid JSON
+    '```json\n{"origin": "INNSA", "destination": "NLRTM", "container": "40HQ", '
+    '"amount": 1250, "currency": "USD"}\n```',                            # bad container code
+    '{"origin": "INNSA", "destination": "NLRTM", "container": "40HC", "amount": 1250, "currency": "USD"}',
+])
+fake_llm = lambda p: next(replies)
+parse_with_retry(fake_llm, "Extract: JNPT-R'dam 40HQ USD 1,250")
+# ({'origin': 'INNSA', 'destination': 'NLRTM', 'container': '40HC', 'amount': 1250, 'currency': 'USD'}, 3)
+
+validate(extract_json('{"origin": "A", "destination": "B", "container": "20GP", "amount": "12", "currency": "USD"}'))
+# ValidationError: wrong type for amount
+extract_json('no json here')     # ValidationError: no JSON object found
+extract_json('{"a": {"b": 1}')   # ValidationError: unbalanced braces</code></pre>
+<pre><code>import json, re
+
+class ValidationError(ValueError):
+    pass
+
+def extract_json(text): ...
+def validate(obj): ...
+def parse_with_retry(call_llm, prompt, max_attempts=3): ...</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import json, re
+
+REQUIRED = {"origin": str, "destination": str, "container": str, "amount": (int, float),
+            "currency": str}
+ALLOWED_CONTAINERS = {"20GP", "40GP", "40HC"}
+
+class ValidationError(ValueError):
+    pass
+
+def extract_json(text):
+    """Pull the first JSON object out of an LLM reply (handles ```json fences and chatter)."""
+    t = re.sub(r"```(?:json)?", "", text)
+    start = t.find("{")
+    if start == -1:
+        raise ValidationError("no JSON object found")
+    depth = 0
+    for i, ch in enumerate(t[start:], start):
+        if ch == "{": depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    return json.loads(t[start:i + 1])
+                except json.JSONDecodeError as e:
+                    raise ValidationError(f"invalid JSON: {e.msg}") from None
+    raise ValidationError("unbalanced braces")
+
+def validate(obj):
+    if not isinstance(obj, dict):
+        raise ValidationError("top level is not an object")
+    for key, typ in REQUIRED.items():
+        if key not in obj:
+            raise ValidationError(f"missing field: {key}")
+        if isinstance(obj[key], bool) or not isinstance(obj[key], typ):
+            raise ValidationError(f"wrong type for {key}")
+    if obj["container"] not in ALLOWED_CONTAINERS:
+        raise ValidationError(f"container must be one of {sorted(ALLOWED_CONTAINERS)}")
+    if obj["amount"] &lt;= 0:
+        raise ValidationError("amount must be positive")
+    return obj
+
+def parse_with_retry(call_llm, prompt, max_attempts=3):
+    """call_llm(prompt) -&gt; str. On failure, re-ask with the error message appended."""
+    errors = []
+    current = prompt
+    for attempt in range(1, max_attempts + 1):
+        reply = call_llm(current)
+        try:
+            return validate(extract_json(reply)), attempt
+        except ValidationError as e:
+            errors.append(str(e))
+            current = (prompt + "\n\nYour previous reply was invalid: " + str(e) +
+                       "\nReturn ONLY a corrected JSON object.")
+    raise ValidationError(f"failed after {max_attempts} attempts: {errors}")
+
+replies = iter([
+    "Sure! Here is the data: {'origin': 'INNSA'}",
+    '```json\n{"origin": "INNSA", "destination": "NLRTM", "container": "40HQ", "amount": 1250, "currency": "USD"}\n```',
+    '{"origin": "INNSA", "destination": "NLRTM", "container": "40HC", "amount": 1250, "currency": "USD"}',
+])
+fake_llm = lambda p: next(replies)
+print(parse_with_retry(fake_llm, "Extract: JNPT-R'dam 40HQ USD 1,250"))
+for bad in ['{"origin": "A", "destination": "B", "container": "20GP", "amount": "12", "currency": "USD"}',
+            'no json here', '{"a": {"b": 1}']:
+    try: validate(extract_json(bad))
+    except ValidationError as e: print("ERR", e)</code></pre>
+<p><strong>Design points to say out loud.</strong></p>
+<ul>
+<li><strong>Brace matching</strong> instead of a greedy regex <code>\{.*\}</code>: a greedy regex grabs from the first <code>{</code> to the <em>last</em> <code>}</code>, which breaks when the model adds a second object or trailing text. Limitation: this simple counter doesn't skip braces inside string values; <code>json.JSONDecoder().raw_decode(t, start)</code> handles that properly and is a good alternative.</li>
+<li><strong>Never <code>eval</code></strong> the model output to "fix" single quotes: that executes untrusted text. Re-ask instead, or use <code>ast.literal_eval</code> only with care.</li>
+<li><strong><code>bool</code> check:</strong> in Python <code>True</code> is an <code>int</code>, so <code>isinstance(True, (int, float))</code> is True; exclude it explicitly.</li>
+<li><strong>Retry with the error message</strong> (a "repair prompt") fixes most failures in one extra call, because the model learns what was wrong. Cap attempts, log every failure, and send records that still fail to human review rather than guessing.</li>
+<li>In production: native structured output / JSON-schema-constrained decoding where available, Pydantic models instead of hand-written checks, exponential backoff for API errors (a separate concern from validation errors), and metrics on retry rate per prompt version.</li>
+</ul>
+<p><strong>Complexity.</strong> O(L) per reply for extraction (L = reply length), and at most <code>max_attempts</code> LLM calls, which dominate latency and cost.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "argpartition vs argsort: what's the complexity difference?" · "Cohen's kappa formula and why raw agreement misleads" · "RRF: score of a doc missing from one list".</div>
+
+<h2 id="weak">Weak-spot log (15 min)</h2>
+<p>Add rows to <code>weak_spots.md</code> in your repo (the same file as Day 63). Be specific: "couldn't derive IDCG" is useful; "retrieval metrics" isn't.</p>
+<pre><code>| Date | Source (quiz Q# / mock M# / coding P#) | What I got wrong or vague | Correct idea in one line | Day to revisit | Re-test date | Fixed? |
+|------|----------------------------------------|---------------------------|--------------------------|----------------|--------------|--------|
+| D70  | Recall Q6                              | forgot p_e in kappa       | κ = (p_o − p_e)/(1 − p_e) | 66             | D74          | ☐      |
+|      |                                        |                           |                          |                |              |        |</code></pre>
+<p>Then count: if more than 3 rows point at the same day, schedule 30 minutes on it this week, before the RAG days build on it.</p>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://numpy.org/doc/stable/reference/generated/numpy.argpartition.html">NumPy <code>argpartition</code> docs</a> <span class="src">(the <code>kth</code> argument and what ordering is and isn't guaranteed)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/clustering.html#k-means">scikit-learn user guide: K-means</a> <span class="src">(k-means++ initialisation, inertia, and the limitations section)</span></li>
+<li><a href="https://docs.python.org/3/library/json.html#json.JSONDecoder.raw_decode">Python docs: <code>JSONDecoder.raw_decode</code></a> <span class="src">(the robust way to parse a JSON object that starts mid-string)</span></li>
+<li><a href="https://huyenchip.com/2023/04/11/llm-engineering.html">Chip Huyen: Building LLM applications for production</a> <span class="src">(sections on prompt evaluation, ambiguous output formats, and cost/latency)</span></li>
+<li><a href="https://lilianweng.github.io/posts/2021-05-31-contrastive/">Lilian Weng: Contrastive Representation Learning</a> <span class="src">(the InfoNCE and hard-negative sections, to re-check recall Q8)</span></li>
+</ul>
+
+<div class="pager"><a href="day-69.html">← Day 69: Project 9: Hybrid semantic search</a><a href="day-71.html">Day 71: RAG architecture end to end →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 70 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

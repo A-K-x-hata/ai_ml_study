@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 15 · The ML landscape &amp; workflow</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-16.html">Day 16 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 3 · ML foundations &amp; linear models · Week 3</p>
+<h1>Day 15: The ML landscape &amp; workflow</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">ML fundamentals</span><span class="pill">Links to: Artemis framing, Project 2 (Day 21)</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="15"> Mark Day 15 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: learning paradigms, task types, parametric vs non-parametric, the lifecycle, splits, leakage</a></li>
+<li><a href="#practice">Hands-on practice: German Credit EDA, splits, dummy baseline</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: flashcards from Week 2 (Bayes, CIs, p-values, A/B tests)</td></tr>
+<tr><td>45 min</td><td>Read the 7 sections below. For every example, say out loud which paradigm and task type it is before reading on.</td></tr>
+<tr><td>35 min</td><td>Practice tasks 1–4 in a notebook (German Credit EDA, 70/15/15 split, dummy baseline)</td></tr>
+<tr><td>15 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>The four learning paradigms (supervised, unsupervised, semi-supervised, self-supervised) and which one LLM pretraining uses.</li>
+<li>Regression vs classification vs clustering, and how to tell which one a business question is.</li>
+<li>Parametric vs non-parametric models, with examples of each.</li>
+<li>The ML lifecycle from framing to monitoring, and why the baseline step is not optional.</li>
+<li>Why we need three splits, and why the test set is touched only once.</li>
+<li>What data leakage is and two ways it sneaks into a credit model.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. What "learning" means here</h3>
+<p>A machine learning model is a function <code>f</code> with adjustable knobs (parameters) that maps an input <code>x</code> to an output <code>ŷ</code>. "Learning" means choosing the knobs so that <code>f</code> does well on data it has <em>not</em> seen. That last part is the whole game. Memorizing the training data is easy (a lookup table does it). Generalizing to next month's loan applicants is hard.</p>
+<div class="formula">Training:  pick θ to minimize  (1/n) Σᵢ L(f(xᵢ; θ), yᵢ)   on training data
+Goal:      small expected loss  E[ L(f(x; θ), y) ]   on NEW data from the same process</div>
+<p>The gap between those two lines is why we need validation sets, test sets, regularization (Day 17), and cross-validation (Day 20). Keep that gap in mind all week.</p>
+<p>The kind of learning depends on <strong>what labels you have</strong>. That gives four paradigms.</p>
+
+<h3>2. The four learning paradigms</h3>
+<p><strong>Supervised learning.</strong> Every training example comes with the correct answer (the <em>label</em>). Picture a student with an answer key: try a question, check the key, adjust. Examples: past loan applications labelled "defaulted / repaid"; emails labelled with the team that handled them (Artemis); transactions labelled "fraud / genuine" after investigation. Most of the money in banking ML is supervised: credit scoring, fraud, churn, collections prioritization.</p>
+<p><strong>Unsupervised learning.</strong> No labels at all. The model looks for structure: groups, directions of variation, unusual points. Picture sorting a pile of photos into piles without being told the categories. Examples: customer segmentation with K-Means (Day 31), PCA to compress features (Day 32), anomaly detection for unusual transactions. The catch: there is no "correct answer" to score against, so evaluation leans on business usefulness and stability.</p>
+<p><strong>Semi-supervised learning.</strong> A few labels, lots of unlabeled data. Labels are expensive (a fraud analyst takes 20 minutes per case; a compliance reviewer reads every flagged email), while raw data is cheap. Semi-supervised methods use the unlabeled data to shape the model. Common techniques:</p>
+<ul>
+<li><strong>Self-training / pseudo-labelling:</strong> train on the labelled set, predict the unlabeled set, add the most confident predictions as new labels, retrain.</li>
+<li><strong>Label propagation:</strong> labels spread to nearby points in a similarity graph (sklearn has <code>LabelPropagation</code> and <code>SelfTrainingClassifier</code>).</li>
+<li><strong>Pretrain then fine-tune:</strong> learn representations on all data, then fit a small classifier on the few labels. In practice this is the most common modern form.</li>
+</ul>
+<p><strong>Self-supervised learning.</strong> The labels come <em>from the data itself</em>, by hiding part of the input and asking the model to predict it. No human labelling is needed, so you can train on billions of examples.</p>
+<ul>
+<li><strong>GPT-style LLMs:</strong> predict the next token. The text "The loan was approved" yields the training pairs ("The" → "loan"), ("The loan" → "was"), and so on.</li>
+<li><strong>BERT:</strong> mask 15% of tokens and predict them (masked language modelling).</li>
+<li><strong>Contrastive embedding models</strong> (like the sentence-transformers you used on Day 1): two views of the same item should be close, different items far apart.</li>
+</ul>
+<div class="note">Self-supervised learning is technically supervised learning (there is a target and a loss), but the targets are manufactured from raw data. That's the distinction interviewers want: <em>who produced the labels?</em> Humans → supervised. The data itself → self-supervised.</div>
+<p><strong>Reinforcement learning</strong> is a fifth paradigm: an agent acts, gets rewards, and learns a policy. You'll meet it as RLHF on Day 60. It's rare in classic bank ML.</p>
+<div class="table-wrap"><table>
+<tr><th>Paradigm</th><th>Labels</th><th>Banking example</th><th>Typical methods</th></tr>
+<tr><td>Supervised</td><td>Human or outcome labels for every row</td><td>Predict default in 12 months</td><td>Logistic regression, XGBoost, neural nets</td></tr>
+<tr><td>Unsupervised</td><td>None</td><td>Segment customers by spending pattern</td><td>K-Means, DBSCAN, PCA, Isolation Forest</td></tr>
+<tr><td>Semi-supervised</td><td>Few labels + lots of unlabeled</td><td>10k reviewed AML alerts + 5M unreviewed transactions</td><td>Self-training, label propagation, pretrain + fine-tune</td></tr>
+<tr><td>Self-supervised</td><td>Generated from the data</td><td>Pretrain a model on years of transaction sequences or bank documents</td><td>Next-token prediction, masked modelling, contrastive learning</td></tr>
+<tr><td>Reinforcement</td><td>Rewards from actions</td><td>RLHF for an assistant; rarely, dynamic pricing</td><td>Policy gradients, PPO, DPO-style methods</td></tr>
+</table></div>
+<div class="warn"><strong>Interview trap: "the label is a proxy".</strong> In supervised credit models, "default" is usually defined as 90+ days past due within 12 months. That's a business definition, not a law of nature. Fraud labels exist only for transactions someone investigated; a fraud nobody caught is labelled "genuine". Always ask: <em>how was the label created, and what does it miss?</em> For Artemis, the label was the team or category an email was routed to historically, which can include past routing mistakes. Be ready to say how you checked label quality (you consolidated near-duplicate labels with embeddings, which is a label-cleaning step).</div>
+
+<h3>3. Task types: regression, classification, clustering, and friends</h3>
+<p>Once you know the paradigm, ask: <strong>what type is the output?</strong></p>
+<ul>
+<li><strong>Regression:</strong> the target is a number on a continuous scale. Credit limit, next month's spend, loss given default, time to repay. Loss functions: MSE, MAE (Day 16).</li>
+<li><strong>Classification:</strong> the target is a category. Binary (default yes/no, fraud yes/no) or multiclass (which of 77 banking intents, which team handles this email). Models usually output a <em>probability</em> per class, and you convert it to a decision with a threshold (Day 19).</li>
+<li><strong>Clustering:</strong> unsupervised grouping with no target at all. Customer segments.</li>
+<li><strong>Ranking:</strong> order items (search results, which alerts to review first). Often built on a classifier's scores.</li>
+<li><strong>Forecasting:</strong> regression where time order matters (Day 37). Your Auto-Nesting work.</li>
+</ul>
+<p><strong>A test that resolves most confusion:</strong> does the <em>difference between wrong answers</em> matter? If the true spend is ₹40,000, predicting ₹39,000 is much better than predicting ₹5,000. Distance matters, so it's regression. If the true class is "card dispute", predicting "loan enquiry" is not "closer" or "further" than predicting "password reset". It's just wrong, so it's classification.</p>
+<p><strong>Worked framing examples.</strong></p>
+<div class="table-wrap"><table>
+<tr><th>Business question</th><th>Task type</th><th>Why</th></tr>
+<tr><td>What credit limit should we offer?</td><td>Regression (or optimization on top of a risk model)</td><td>A continuous amount</td></tr>
+<tr><td>Will this applicant default within 12 months?</td><td>Binary classification</td><td>Two outcomes; we need P(default)</td></tr>
+<tr><td>What natural groups exist among our customers?</td><td>Clustering</td><td>No target; we want structure</td></tr>
+<tr><td>What will this customer spend next month?</td><td>Regression (time-aware)</td><td>A continuous amount in the future</td></tr>
+<tr><td>Which department should this email go to?</td><td>Multiclass classification</td><td>One of K teams</td></tr>
+<tr><td>How risky is this customer: low / medium / high?</td><td>Ordinal classification, usually done as regression on P(default) then binned</td><td>Categories with an order</td></tr>
+</table></div>
+<div class="tip"><strong>Regression vs classification is sometimes your choice.</strong> "Will spend exceed ₹50,000?" turns a regression target into a classification one. Binning throws away information, so only do it when the decision really is binary. Conversely, a classifier's predicted probability is a continuous score you can rank on.</div>
+
+<h3>4. Parametric vs non-parametric models</h3>
+<p><strong>Intuition.</strong> A parametric model commits to a fixed shape up front, described by a fixed number of parameters, no matter how much data you give it. A non-parametric model lets its complexity grow with the data.</p>
+<ul>
+<li><strong>Parametric:</strong> linear regression (one weight per feature plus an intercept), logistic regression, Naive Bayes, a neural net with a fixed architecture. Linear regression with 20 features has 21 parameters whether you have 1,000 rows or 10 million.</li>
+<li><strong>Non-parametric:</strong> k-nearest neighbours (it stores the entire training set: the "parameters" <em>are</em> the data), decision trees grown without a depth limit (the number of splits grows with data), kernel density estimation, Gaussian processes.</li>
+</ul>
+<p>"Non-parametric" does <em>not</em> mean "no parameters". It means the number of effective parameters isn't fixed in advance.</p>
+<p><strong>Worked example.</strong> You have 1,000 applicants with 20 numeric features.</p>
+<div class="formula">Logistic regression: 20 weights + 1 intercept = 21 numbers to store. Prediction cost: 21 multiply-adds.
+KNN (k = 5):         stores all 1,000 × 20 = 20,000 numbers. Prediction cost: 1,000 distance computations.
+With 1,000,000 rows: LR still 21 numbers; KNN stores 20,000,000 and does 1,000,000 distances per query.</div>
+<div class="table-wrap"><table>
+<tr><th></th><th>Parametric</th><th>Non-parametric</th></tr>
+<tr><td>Assumption about the shape</td><td>Strong (e.g., log-odds are linear in features)</td><td>Weak; the data decides</td></tr>
+<tr><td>Data needed</td><td>Less</td><td>More, especially in many dimensions</td></tr>
+<tr><td>Risk</td><td>High bias if the assumed shape is wrong</td><td>High variance / overfitting</td></tr>
+<tr><td>Interpretability</td><td>Usually high (coefficients)</td><td>Varies (single tree high, KNN low)</td></tr>
+<tr><td>Prediction speed and memory</td><td>Fast, small</td><td>Can be slow and large</td></tr>
+<tr><td>Bank example</td><td>Logistic regression scorecard</td><td>KNN "similar past cases"; deep trees</td></tr>
+</table></div>
+<div class="note">Gradient-boosted trees (XGBoost) are usually classed as non-parametric in spirit: the number of trees and leaves adapts to the data. Neural nets are parametric in the formal sense but so flexible that they behave like non-parametric models. Interviewers accept either view if you explain the reasoning.</div>
+
+<h3>5. The ML lifecycle</h3>
+<p>Most failed ML projects fail at the edges (framing, data, deployment), not at the model. Here are the seven stages, with what goes wrong at each.</p>
+<ol>
+<li><strong>Framing.</strong> Turn the business goal into a prediction problem. Who acts on the prediction, when, and what do they do differently? What's the unit of prediction (applicant, account, transaction, email)? What's the label and its time window? What's the success metric, in business terms <em>and</em> ML terms? What's the cost of each kind of error? <em>Pitfall:</em> optimizing accuracy when the business cares about "fraud caught per 100 alerts".</li>
+<li><strong>Data.</strong> Collect, join, clean, and check the data. Check label quality, missingness, duplicates, and above all <em>time</em>: was every feature available at the moment the prediction would be made? <em>Pitfall:</em> leakage (section 7).</li>
+<li><strong>Baseline.</strong> Build the dumbest reasonable thing first: predict the majority class, the mean, a single business rule ("decline if 2+ missed payments"), or a logistic regression. <em>Why it matters:</em> without a baseline, "82% accuracy" means nothing. If 80% of loans are good, a constant "good" gets 80%.</li>
+<li><strong>Model.</strong> Try stronger models, engineer features, tune. Change one thing at a time and log every experiment.</li>
+<li><strong>Evaluate.</strong> Use the right metric (Day 19), slice by segments (region, product, new vs existing customers), check calibration and fairness, and finally run the test set <em>once</em>.</li>
+<li><strong>Deploy.</strong> Batch scoring or a real-time API (Day 82). Match the training and serving feature logic exactly; a mismatch here is called <strong>training/serving skew</strong>. In banks, also model-risk review and documentation.</li>
+<li><strong>Monitor.</strong> Inputs drift (a new product attracts different applicants), labels arrive late (you only learn about a default months later), and performance decays. Monitor input distributions, score distributions, and, when labels arrive, real performance. Then retrain: the lifecycle is a loop.</li>
+</ol>
+<p><strong>Worked framing: "reduce manual email triage".</strong></p>
+<div class="formula">Unit:        one incoming email (after cleaning/translation)
+Label:       the team that finally resolved it (from the ticketing history)
+Task:        multiclass classification over K teams
+Action:      route automatically if P(top class) ≥ threshold, else send to the human triage queue
+ML metric:   per-class precision/recall, macro-F1; coverage at a given precision
+Business:    % of emails auto-routed, mis-route rate, hours of triage saved
+Baseline:    keyword rules or "route everything to the largest team"</div>
+<div class="warn"><strong>Artemis connection.</strong> This is close to your Artemis framing, and an interviewer will probe it: How did you define the label (original routing or final resolution)? Did you route everything automatically or only confident predictions? What was the baseline before XGBoost (rules? a human team's accuracy?) and how much did you beat it by? A strong answer names the unit, the label, the action, the metric, and the baseline in under a minute.</div>
+
+<h3>6. Train, validation, test: why three?</h3>
+<p><strong>Intuition: exams.</strong> The training set is the textbook you study. The validation set is the practice exams you use to decide <em>how</em> to study (which model, which settings). The test set is the final exam, sealed until the end. If you peek at the final exam while studying, your score stops telling anyone how well you actually learned.</p>
+<p>Why not just two (train and test)? Because every decision you make by looking at a score is a form of fitting. If you pick the best of 50 hyperparameter settings by test score, the winner is partly the best model and partly the luckiest one on those particular test rows. Its test score is now <strong>optimistically biased</strong>. The validation set absorbs that selection bias, so the test set stays an honest estimate.</p>
+<div class="table-wrap"><table>
+<tr><th>Split</th><th>Used for</th><th>Touched</th></tr>
+<tr><td>Train</td><td>Fitting parameters (weights)</td><td>Constantly</td></tr>
+<tr><td>Validation</td><td>Choosing hyperparameters, features, model family, threshold</td><td>Many times</td></tr>
+<tr><td>Test</td><td>A final, unbiased estimate of performance to report</td><td>Once, at the end</td></tr>
+</table></div>
+<p><strong>A numeric illustration of the selection effect.</strong> Suppose 50 models all have a true AUC of 0.75, and each one's measured AUC on a 150-row set has noise with standard deviation 0.03. The maximum of 50 such noisy scores is, on average, about 2.25 standard deviations above the mean, around 0.82. You'd report 0.82 for a model that's really 0.75. That's why the "best on validation" score must be re-checked on untouched test data.</p>
+<p><strong>Typical sizes.</strong> 70/15/15 or 60/20/20 for small to medium data. With millions of rows, 98/1/1 can be enough, because 1% is still a large, stable sample. With small data (like German Credit's 1,000 rows), use cross-validation on train+val instead of a single validation split (Day 20), and still keep a test set.</p>
+<p><strong>Stratify</strong> classification splits so each split has the same class ratio. With 30% defaults overall and 150 rows in a split, a random split could give 38 or 52 defaults; stratification gives exactly 45. With rare events (0.2% fraud), stratification is essential: a 1,500-row split might otherwise have 0 or 7 frauds.</p>
+<div class="tip"><strong>Which split to use depends on how the model will be used.</strong> Random stratified splits assume rows are independent. If the model will score <em>future</em> applicants, a <strong>time-based split</strong> (train on 2022–2023, validate on early 2024, test on late 2024) is more honest. If the same customer has many rows, use a <strong>group split</strong> so a customer is never in both train and test. Day 20 covers both.</div>
+<pre><code>from sklearn.model_selection import train_test_split
+
+# 70 / 15 / 15, stratified, in two steps
+X_train, X_tmp, y_train, y_tmp = train_test_split(
+    X, y, test_size=0.30, stratify=y, random_state=42)
+X_val, X_test, y_val, y_test = train_test_split(
+    X_tmp, y_tmp, test_size=0.50, stratify=y_tmp, random_state=42)</code></pre>
+
+<h3>7. A first look at data leakage</h3>
+<p><strong>Data leakage</strong> is when information that won't be available at prediction time gets into training. The model looks brilliant offline and fails in production. It's the most common reason a model "with 0.99 AUC" is useless.</p>
+<p><strong>Two families.</strong></p>
+<ul>
+<li><strong>Target (feature) leakage:</strong> a feature is a consequence of the label or is only known after it. Examples: <code>collections_flag</code> or <code>days_past_due_last_month</code> in a default model (you only get sent to collections <em>because</em> you defaulted); "chargeback_filed" in a fraud model; "resolution_team" text in the body of a forwarded email.</li>
+<li><strong>Train/test contamination:</strong> information from test rows influences training. Examples: fitting a scaler or imputer on the full dataset before splitting; target encoding computed on all rows; the same customer, or duplicate emails, in both train and test; random splits on time-ordered data so the model "sees the future".</li>
+</ul>
+<p><strong>Worked example.</strong> You fit <code>StandardScaler</code> on all 1,000 rows, then split. The test rows' mean and spread are baked into the scaling. For scaling the effect is usually small, but the same mistake with target encoding or feature selection can add 5–20 AUC points of fake performance. The fix is structural: put preprocessing inside a <code>Pipeline</code> fitted on training data only (Day 20).</p>
+<p><strong>The one-question leakage test:</strong> "At the exact moment we'd make this prediction, would this value be known, with this exact value?" Ask it for every feature. If the answer is "no" or "not sure", investigate.</p>
+<div class="warn"><strong>Red flags of leakage:</strong> a single feature with huge importance; validation scores far above what the domain makes plausible (credit default AUC above ~0.9 on application data should make you suspicious); a big drop between offline and live performance.</div>
+
+<h3>8. Putting it together: what "good" looks like on Day 21</h3>
+<p>Your Project 2 (Day 21) applies everything from this week to German Credit: frame (default = "bad" credit risk), split (stratified, test held out), baseline (dummy), model (logistic regression), evaluate (ROC-AUC, PR-AUC, F1 with confidence intervals), and pick a decision threshold from costs. Today you do the first three steps.</p>
+<p>About the data: German Credit (Statlog) has 1,000 loan applicants, 20 features (7 numeric, 13 categorical, e.g. checking-account status, credit history, purpose, savings, employment length), and a label "good" (700) or "bad" (300) credit risk. It's small and old (1990s Germany), but it's the standard teaching dataset for credit scoring, and its documentation ships with a cost matrix: misclassifying a bad customer as good costs 5, the reverse costs 1. Keep that in mind for Day 19.</p>
+<div class="note">Two features in German Credit deserve caution: <code>personal_status</code> (which mixes sex and marital status) and <code>foreign_worker</code>. In a real lender, protected attributes like these generally can't be used as model inputs, and fairness must be checked (Day 84). Note them in your EDA.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week03/day15_workflow.ipynb</code>.</p>
+<div class="note"><strong>If <code>fetch_openml</code> fails with an SSL certificate error on macOS</strong>, run the "Install Certificates.command" file in your Python folder (Applications → Python 3.x), or start Jupyter after <code>export SSL_CERT_FILE=$(python3 -c "import certifi; print(certifi.where())")</code>. The dataset is cached in <code>~/scikit_learn_data</code> after the first download.</div>
+
+<div class="card"><h4>Task 1: Load German Credit and define the target (5 min)</h4>
+<pre><code>import numpy as np, pandas as pd
+from sklearn.datasets import fetch_openml
+
+credit = fetch_openml("credit-g", version=1, as_frame=True)
+X = credit.data
+y = (credit.target == "bad").astype(int)    # 1 = bad credit risk (the event we want to catch)
+
+print(X.shape)
+print(y.value_counts(), y.mean())</code></pre>
+<p><strong>Expect:</strong> <code>(1000, 20)</code>, 700 zeros and 300 ones, mean 0.30.</p>
+<div class="tip">Make the <em>event you care about</em> the positive class (1). Precision, recall and PR-AUC are all defined around the positive class, so "bad = 1" makes them mean what the business means.</div></div>
+
+<div class="card"><h4>Task 2: EDA: types, missingness, target balance, one strong feature (15 min)</h4>
+<ol>
+<li>Split the columns into numeric and categorical lists.</li>
+<li>Print the missing-value fraction per column.</li>
+<li>Print <code>describe()</code> for numeric columns.</li>
+<li>For <code>checking_status</code>, print the default rate per category with <code>pd.crosstab(..., normalize="index")</code>.</li>
+<li>Write two sentences: what's the class balance, and what does the checking-status table suggest?</li>
+</ol>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>num_cols = X.select_dtypes("number").columns.tolist()
+cat_cols = X.select_dtypes("category").columns.tolist()
+print(len(num_cols), len(cat_cols))            # 7 13
+print(X.isna().mean().sort_values(ascending=False).head())   # all 0.0
+print(X[num_cols].describe().T[["mean", "min", "max"]])
+print(pd.crosstab(X["checking_status"], y, normalize="index").round(3))</code></pre>
+<p>You should see 7 numeric and 13 categorical columns, no missing values, and a 70/30 class split. Default rate by checking status: <code>&lt;0</code> ≈ 49.3%, <code>0&lt;=X&lt;200</code> ≈ 39.0%, <code>&gt;=200</code> ≈ 22.2%, <code>no checking</code> ≈ 11.7%. Applicants with an overdrawn account default about four times as often as those with no checking account at the bank. That's a strong, sensible signal. Also note <code>credit_amount</code> is right-skewed (mean ≈ 3,271, max 18,424), which matters for linear models (Day 16).</p></div></details></div>
+
+<div class="card"><h4>Task 3: Stratified 70/15/15 split (5 min)</h4>
+<p>Split into train/val/test with stratification and <code>random_state=42</code>. Print sizes and the default rate in each split.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.model_selection import train_test_split
+X_train, X_tmp, y_train, y_tmp = train_test_split(X, y, test_size=0.30, stratify=y, random_state=42)
+X_val, X_test, y_val, y_test = train_test_split(X_tmp, y_tmp, test_size=0.50, stratify=y_tmp, random_state=42)
+for name, yy in [("train", y_train), ("val", y_val), ("test", y_test)]:
+    print(name, len(yy), round(yy.mean(), 3))
+# train 700 0.3 / val 150 0.3 / test 150 0.3</code></pre>
+<p>Now save the test indices (<code>X_test.index.to_series().to_csv("test_idx.csv")</code>) and promise yourself not to evaluate on them until Day 21.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Dummy baselines (10 min)</h4>
+<p>Fit <code>DummyClassifier</code> with strategies <code>"most_frequent"</code>, <code>"stratified"</code>, and <code>"prior"</code> on train. On validation, report accuracy, recall for class 1, F1, ROC-AUC and PR-AUC (<code>average_precision_score</code>). Dummy ignores X, so you can pass the raw DataFrame.</p>
+<pre><code>from sklearn.dummy import DummyClassifier
+from sklearn.metrics import accuracy_score, recall_score, f1_score, roc_auc_score, average_precision_score
+
+for strat in ["most_frequent", "stratified", "prior"]:
+    d = DummyClassifier(strategy=strat, random_state=0).fit(X_train, y_train)
+    # your code: predictions, probabilities, the five metrics
+    ...</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>rows = []
+for strat in ["most_frequent", "stratified", "prior"]:
+    d = DummyClassifier(strategy=strat, random_state=0).fit(X_train, y_train)
+    p, pr = d.predict(X_val), d.predict_proba(X_val)[:, 1]
+    rows.append(dict(strategy=strat, acc=accuracy_score(y_val, p), recall=recall_score(y_val, p),
+                     f1=f1_score(y_val, p, zero_division=0),
+                     roc_auc=roc_auc_score(y_val, pr), pr_auc=average_precision_score(y_val, pr)))
+print(pd.DataFrame(rows).round(3))</code></pre>
+<p>Approximate output:</p>
+<div class="table-wrap"><table>
+<tr><th>strategy</th><th>acc</th><th>recall</th><th>f1</th><th>roc_auc</th><th>pr_auc</th></tr>
+<tr><td>most_frequent</td><td>0.700</td><td>0.000</td><td>0.000</td><td>0.500</td><td>0.300</td></tr>
+<tr><td>stratified</td><td>≈0.63</td><td>≈0.31</td><td>≈0.33</td><td>≈0.54</td><td>≈0.32</td></tr>
+<tr><td>prior</td><td>0.700</td><td>0.000</td><td>0.000</td><td>0.500</td><td>0.300</td></tr>
+</table></div>
+<p><strong>What to observe:</strong> 70% accuracy for a model that catches zero defaulters. ROC-AUC of a constant score is 0.5, and PR-AUC of a random score equals the positive rate (0.30). Any real model must beat <em>these</em> numbers: accuracy above 0.70 is the bar, not above 0.50. (The "stratified" numbers vary with the seed because it guesses randomly.)</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "Who produces the labels in self-supervised learning?" → the data itself (masking / next token). (2) "Why three splits?" → model selection on validation biases its score upward; the test set stays unbiased because it's used once. (3) "One-question leakage test?" → "Would this exact value be known at prediction time?"</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Supervised vs self-supervised learning: what are LLMs pretrained with?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>In supervised learning, humans or real-world outcomes provide a label for each example: a loan defaulted or not, an email belongs to team X. In self-supervised learning the labels are created from the data itself by hiding part of the input and predicting it. LLMs like GPT are pretrained self-supervised with next-token prediction on huge text corpora: every position in every document is a free training example. BERT uses masked-token prediction instead. The appeal is scale: no labelling cost, so you can train on trillions of tokens and learn general representations. After pretraining, LLMs usually get supervised fine-tuning on human-written instruction/response pairs and then preference tuning (RLHF or DPO), which are supervised and reinforcement-style stages. So the precise answer is "self-supervised pretraining, then supervised and preference fine-tuning".</p></div></details></div>
+
+<div class="q"><strong>2. Why do we need a validation set as well as a test set?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Because model selection is itself a form of fitting. Every time I compare hyperparameters, features, or model families and keep the best, I'm optimizing against the data I compare on. If I did that on the test set, the chosen model's test score would be optimistically biased: partly real skill and partly luck on those particular rows, and the more configurations I try, the bigger the bias. The validation set is where all the comparisons and threshold choices happen; the test set is used once at the end to give an honest estimate of how the final model will do on new data. With small datasets I'd replace the single validation set with cross-validation on the training portion, but I'd still hold out a test set. In time-dependent problems the test set should be the most recent period, since that mimics deployment.</p></div></details></div>
+
+<div class="q"><strong>3. How would you frame "reduce manual email triage" as an ML problem?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>First the decision: for each incoming email, who handles it, and can we skip the human triage step? So the unit is one email, and the task is multiclass classification over the destination teams or categories. The label comes from historical routing, ideally the team that actually <em>resolved</em> the case rather than the first team it was sent to, because first routing includes the mistakes we want to avoid. I'd check label quality and merge near-duplicate categories. Features: cleaned and translated text (embeddings or TF-IDF), sender domain, attachments, channel. Baseline: keyword rules or the current manual accuracy. The deployment design matters as much as the model: auto-route only when the top-class probability is above a threshold chosen to hit a target precision (say 95%), and send the rest to humans. So the key metrics are coverage (share auto-routed) at a fixed precision, per-class recall for rare but important categories, and business outcomes like triage hours saved and re-route rate. Finally, monitoring: new email types appear, so I'd track the share of low-confidence emails and retrain periodically with the human-routed ones as fresh labels.</p></div></details></div>
+
+<div class="q"><strong>4. What is data leakage? Give an example from credit risk and say how you'd catch it.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Leakage is when the training data contains information that won't be available, in that form, at prediction time, so offline metrics are inflated. In credit risk a classic case is using a feature like "number of collection calls" or "current days past due" in an application-time default model: those values exist only because the customer is already in trouble. Another is contamination: fitting an imputer, scaler, or target encoder on all data before splitting, or having the same customer in train and test. To catch it I'd: build a feature-availability table with the timestamp of each feature relative to the prediction point; be suspicious of any single dominant feature or implausibly high AUC; put all preprocessing inside a pipeline fitted only on training folds; use time-based or group splits where appropriate; and compare offline performance with a shadow deployment before go-live.</p></div></details></div>
+
+<div class="q"><strong>5. Parametric vs non-parametric: which would you choose for a 2,000-row credit dataset and why?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>With 2,000 rows I'd start with a parametric model, regularized logistic regression, because it needs less data to estimate reliably, is stable, is easy to explain to risk and regulators, and gives calibrated-ish probabilities. Non-parametric methods like KNN or deep trees can capture non-linear interactions, but with small data they have high variance and overfit, and KNN suffers in high dimensions. I'd still try a constrained non-parametric model (shallow gradient boosting with strong regularization) and compare with cross-validation and confidence intervals. If the gain is small and within noise, the simpler model wins on governance grounds. If it's large, I'd look at which interactions it found and consider adding them to the logistic model.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> Classify each as regression, classification, or clustering: (a) credit limit, (b) default yes/no, (c) customer segments, (d) next month's spend.
+<details><summary>Answer</summary><div class="answer">(a) Regression: a continuous amount (in practice often an optimization on top of a risk model). (b) Binary classification. (c) Clustering: no target, unsupervised. (d) Regression, specifically time-aware regression or forecasting, so the split must respect time.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Semi-supervised learning: give a real use case.
+<details><summary>Answer</summary><div class="answer">AML or fraud: investigators review only a few thousand alerts per month (labelled), while millions of transactions are unreviewed (unlabeled). Train on the reviewed cases, pseudo-label confident unreviewed ones or use representations learned from all transactions, and retrain. Another: email intent classification with a few hundred hand-labelled emails and 200k unlabeled ones; pretrain or embed on all of them, then fit a classifier on the labelled set. Caveat: pseudo-labels can reinforce the model's own mistakes, so keep a clean labelled validation set.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A colleague tuned hyperparameters on the test set. What's the problem, and what do you do now?
+<details><summary>Answer</summary><div class="answer">The test score is now optimistically biased: the chosen settings were selected partly because they happened to fit those test rows, so the score no longer estimates performance on new data. More configurations tried means more bias. Fix: re-tune with cross-validation (or a validation split) on the training data only. For a trustworthy final number you need data the selection never saw: a fresh holdout (e.g., the most recent month), or, if none exists, report the result as optimistic and use nested cross-validation (Day 20) for the estimate.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a stratified 70/15/15 split with sklearn.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from sklearn.model_selection import train_test_split
+X_train, X_tmp, y_train, y_tmp = train_test_split(X, y, test_size=0.30, stratify=y, random_state=42)
+X_val, X_test, y_val, y_test = train_test_split(X_tmp, y_tmp, test_size=0.50, stratify=y_tmp, random_state=42)</code></pre>
+The second split takes half of the 30%, giving 15% + 15%. Stratify on <code>y_tmp</code> in the second call (not <code>y</code>), because the second split only sees the temporary rows.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A dataset has 10,000 loans with a 2% default rate. You make a stratified 70/15/15 split. How many defaults are in each split? Without stratification, roughly how much could the test count vary?
+<details><summary>Answer</summary><div class="answer">Total defaults = 10,000 × 0.02 = 200. Train 7,000 × 0.02 = 140; val 1,500 × 0.02 = 30; test 1,500 × 0.02 = 30. Without stratification the test count is roughly binomial(1,500, 0.02): mean 30, standard deviation √(1,500 × 0.02 × 0.98) = √29.4 ≈ 5.4. So test counts of roughly 19–41 (±2 SD) are plausible, which changes recall estimates a lot when each default is worth 1/30 ≈ 3.3 percentage points.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 30% of applicants are "bad". A model gets 72% accuracy. A teammate calls it "much better than random (50%)". Respond.
+<details><summary>Answer</summary><div class="answer">The right baseline is not 50% but the majority-class rate: always predicting "good" gives 70% accuracy. So the model beats the baseline by only 2 points, which on a 150-row validation set (SE of accuracy ≈ √(0.7 × 0.3 / 150) ≈ 0.037) is well within noise. Compare against the dummy baseline and use metrics that focus on the bad class: recall, precision, PR-AUC (baseline 0.30), ROC-AUC (baseline 0.5).</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your default model's top feature is <code>num_collection_calls_last_90d</code> and validation AUC is 0.97. What do you suspect and how do you check?
+<details><summary>Answer</summary><div class="answer">Target leakage. Collection calls happen because a customer has already missed payments, so the feature is a consequence of (or concurrent with) default and won't exist for a new applicant at decision time. Check the feature's timestamp against the prediction point; drop it (and any similar post-outcome features) and retrain. Expect AUC to fall to a realistic level (application-time credit models typically land around 0.7–0.85). Then build a feature-availability table for all features.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Is a decision tree with no depth limit parametric or non-parametric? Is logistic regression with 20 features?
+<details><summary>Answer</summary><div class="answer">An unlimited-depth tree is non-parametric: its number of splits and leaves grows with the data. Logistic regression is parametric: 21 parameters (20 weights + intercept) regardless of how many rows you have.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://developers.google.com/machine-learning/crash-course/overfitting/dividing-datasets">Google ML Crash Course: Dividing the original dataset</a> <span class="src">(train/validation/test and why the test set must stay untouched)</span></li>
+<li><a href="https://developers.google.com/machine-learning/problem-framing">Google: Introduction to ML problem framing</a> <span class="src">(the whole short course; the best practical guide to turning business questions into ML tasks)</span></li>
+<li><a href="https://scikit-learn.org/stable/common_pitfalls.html">scikit-learn: Common pitfalls and recommended practices</a> <span class="src">(section on data leakage; we'll use the Pipeline fix on Day 20)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/semi_supervised.html">scikit-learn user guide: Semi-supervised learning</a> <span class="src">(self-training and label propagation, short)</span></li>
+<li><a href="https://huyenchip.com/machine-learning-systems-design/toc.html">Chip Huyen: Machine Learning Systems Design</a> <span class="src">(the chapters on project setup and the ML lifecycle)</span></li>
+<li><a href="https://www.openml.org/d/31">OpenML: credit-g (German Credit) dataset page</a> <span class="src">(feature descriptions and the original cost matrix)</span></li>
+</ul>
+
+<div class="pager"><a href="day-14.html">← Day 14: Project 1: A/B test analysis + SQL joins</a><a href="day-16.html">Day 16: Linear regression in depth →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 15 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

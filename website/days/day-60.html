@@ -1,0 +1,326 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 60 · How LLMs are trained + context windows</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-61.html">Day 61 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 9 · Transformers &amp; LLMs · Week 9</p>
+<h1>Day 60: How LLMs are trained + context windows</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">LLM training pipeline</span><span class="pill">KV cache</span><span class="pill">Links to: SmartSOP, Rate Card, "train our own LLM" questions</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="60"> Mark Day 60 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: pretraining, scaling laws, emergence, SFT, RLHF vs DPO, transfer learning, context windows, the KV cache, lost in the middle</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: BPE in 3 steps; why Hindi costs more tokens</td></tr>
+<tr><td>55 min</td><td>Read the 8 sections. Draw the pretrain → SFT → preference pipeline at the end.</td></tr>
+<tr><td>25 min</td><td>Practice: base vs instruct model, KV-cache calculator, SFT data formatting</td></tr>
+<tr><td>15 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>The pretrain → SFT → preference-tuning pipeline, and what each stage adds.</li>
+<li>Scaling laws (the intuition and the "~20 tokens per parameter" rule), and why to be skeptical of "emergence".</li>
+<li>RLHF with a reward model + PPO, and why DPO is simpler.</li>
+<li>Why context windows are limited, how the KV cache works, and how to compute its memory.</li>
+<li>Why long context ≠ perfect recall ("lost in the middle"), and what to do instead.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+<p>The whole pipeline in one picture. Keep it in mind as you read:</p>
+<div class="formula">STAGE 1: PRETRAINING           STAGE 2: SFT                    STAGE 3: PREFERENCE TUNING
+trillions of tokens of         10k–1M (instruction,            pairs: prompt + chosen answer
+web, books, code               ideal response) examples        + rejected answer
+objective: next token          objective: next token,          objective: prefer chosen over rejected
+                               only on the response            (RLHF: reward model + PPO, or DPO)
+        │                              │                                │
+        ▼                              ▼                                ▼
+   BASE MODEL          ──►      INSTRUCT / SFT MODEL     ──►     ALIGNED CHAT MODEL
+   knows a lot, but            follows instructions,           more helpful, safer, better
+   continues text              answers in a format             tone; refuses harmful asks
+   cost: $M–$100M+             cost: $100s–$10k                cost: $1k–$100k+</div>
+
+<h3>1. Pretraining: next-token prediction at enormous scale</h3>
+<p><strong>The task</strong> is simple: given the tokens so far, predict the next one. The loss is the cross-entropy of the true next token (Day 44), averaged over every position in every sequence:</p>
+<div class="formula">L = − (1/N) Σₜ log P(xₜ | x₁, …, xₜ₋₁)</div>
+<p>This is <strong>self-supervised</strong>: the labels come free from the text itself, so you can train on trillions of tokens without human annotation. With the causal mask (Day 57), one forward pass over a 4,096-token sequence gives 4,096 training predictions at once.</p>
+<p><strong>Why such a simple objective produces capable models:</strong> to predict the next token well across the whole internet, the model has to pick up grammar, facts ("The capital of France is …"), reasoning patterns ("therefore …"), code structure, and the style of different writers. Compression of text forces a lot of world knowledge into the weights.</p>
+<p><strong>The data</strong> is web crawl (filtered heavily for quality and de-duplicated), books, Wikipedia, code, scientific papers, and increasingly synthetic data. Data quality and mix matter as much as size: a big chunk of the engineering is filtering spam, boilerplate, and personal data.</p>
+<p><strong>Worked example of the loss.</strong> The text is "loan approved". At the step predicting "approved", the model gives it probability 0.40. That position's loss is −ln(0.40) = 0.916. If training raises the probability to 0.80, the loss drops to 0.223. Perplexity (Day 54) is e^(average loss).</p>
+
+<h3>2. Scaling laws: the intuition</h3>
+<p>Researchers found that test loss falls smoothly and predictably, as a power law, when you increase any of three things: model parameters N, training tokens D, and compute C (as long as the other two aren't the bottleneck). A handy approximation for training compute:</p>
+<div class="formula">C ≈ 6 · N · D     FLOPs     (≈ 2ND forward + 4ND backward)</div>
+<p><strong>Chinchilla (2022)</strong> asked: for a fixed compute budget, how should you split it between a bigger model and more data? Their answer was that earlier models were too big and under-trained; the compute-optimal ratio is roughly <strong>20 training tokens per parameter</strong>.</p>
+<div class="formula">1B-parameter model:  D ≈ 20 × 1B = 20B tokens;   C ≈ 6 × 1e9 × 2e10 = 1.2 × 10²⁰ FLOPs
+70B (Chinchilla):    D ≈ 1.4T tokens;            C ≈ 6 × 7e10 × 1.4e12 ≈ 5.9 × 10²³ FLOPs</div>
+<p>In practice, modern models are trained <em>far</em> past that ratio (e.g., Llama 3 8B on ~15T tokens, almost 2,000 tokens per parameter). Why? Chinchilla optimizes <em>training</em> compute, but a model you serve billions of times should be small and cheap at <em>inference</em>, so it's worth over-training a smaller model.</p>
+<div class="note"><strong>Why this matters to you as a practitioner:</strong> scaling laws are why small fine-tuned models can beat huge general ones on a narrow task (your task needs much less capacity), and why "just make it bigger" has diminishing, but predictable, returns.</div>
+
+<h3>3. Emergent abilities (with skepticism)</h3>
+<p>Some papers reported abilities, like multi-step arithmetic or following few-shot examples, that seemed to appear suddenly once models crossed a size threshold: near-random below, good above. That's "emergence".</p>
+<p><strong>The skeptical view</strong> ("Are Emergent Abilities of Large Language Models a Mirage?", Schaeffer et al., 2023): much of the suddenness comes from the <em>metric</em>. Exact-match accuracy on a 5-digit answer is 0 until every digit is right, so steady improvement in per-token accuracy looks like a sudden jump. With smooth metrics (per-token log-likelihood, partial credit), many "emergent" curves become gradual.</p>
+<p><strong>Interview-safe position:</strong> larger models clearly do things smaller ones can't do reliably; whether that's a true phase change or a smooth improvement that crosses a usefulness threshold depends on the metric. For product decisions, test the specific capability on your own evaluation set rather than assuming it from model size.</p>
+
+<h3>4. Instruction tuning / SFT</h3>
+<p>A <strong>base model</strong> is a document continuer. Ask it "What is a credit score?" and it may continue with more questions ("What is a credit report? What is a FICO score?"), as if it were completing a FAQ page, because that's what such text on the internet looks like.</p>
+<p><strong>Supervised fine-tuning (SFT)</strong> continues training on (instruction, ideal response) pairs written by people or by stronger models, formatted with the chat template:</p>
+<pre><code>{"messages": [
+  {"role": "system",    "content": "You are a helpful banking assistant."},
+  {"role": "user",      "content": "What is a credit score?"},
+  {"role": "assistant", "content": "A credit score is a number, typically 300–900 in India (CIBIL), that summarizes how reliably you've repaid credit…"}
+]}</code></pre>
+<p>Same next-token objective, with two changes: the data is high-quality demonstrations, and the loss is usually computed <strong>only on the assistant's tokens</strong> (the prompt tokens are masked out with label −100), so the model learns to <em>answer</em>, not to write user questions.</p>
+<p>Surprisingly small datasets work: a few thousand very good examples can turn a base model into a decent assistant (the "LIMA" finding), because SFT mostly teaches format and behaviour; the knowledge is already there from pretraining. That's also SFT's limit: it can't reliably teach lots of new facts, and fine-tuning on facts the model doesn't know can increase hallucination.</p>
+
+<h3>5. Preference alignment: RLHF and DPO</h3>
+<p>SFT imitates demonstrations, but for many prompts there's no single right answer, and it's easier for people to <em>compare</em> two answers than to write a perfect one. Preference tuning learns from comparisons: prompt x, a <strong>chosen</strong> answer y_w, and a <strong>rejected</strong> answer y_l.</p>
+<h4>RLHF (reward model + PPO), used for InstructGPT/ChatGPT</h4>
+<ol>
+<li><strong>Train a reward model</strong> r(x, y) (often an LLM with a scalar head) so chosen answers score higher. It uses the Bradley–Terry model:
+<div class="formula">P(y_w ≻ y_l) = σ( r(x, y_w) − r(x, y_l) )        loss = −log σ( r_w − r_l )
+
+Example: r_w = 2.0, r_l = 0.5 → σ(1.5) = 0.818 → loss = −ln 0.818 = 0.201
+If the RM had them backwards (r_w = 0.5, r_l = 2.0): σ(−1.5) = 0.182 → loss = 1.701</div></li>
+<li><strong>Optimize the LLM with RL (PPO)</strong> to produce answers with high reward, with a penalty for drifting too far from the SFT model:
+<div class="formula">maximize  E[ r(x, y) ]  −  β · KL( π_θ(y|x) ‖ π_SFT(y|x) )</div>
+The KL term stops <strong>reward hacking</strong>: without it, the policy finds outputs the reward model over-rates (very long answers, flattering phrasing) that people don't actually prefer.</li>
+</ol>
+<p>RLHF works but is complex: four models in memory (policy, reference, reward, value), unstable training, and many hyperparameters.</p>
+<h4>DPO (Direct Preference Optimization, 2023)</h4>
+<p>DPO shows that the RLHF objective above has a closed-form optimal policy, so you can skip the reward model and the RL loop and train directly on preference pairs with a classification-style loss:</p>
+<div class="formula">loss = −log σ( β · [ (log π_θ(y_w|x) − log π_ref(y_w|x)) − (log π_θ(y_l|x) − log π_ref(y_l|x)) ] )
+
+Example, β = 0.1:
+  policy log-probs: chosen −10, rejected −12;   reference: chosen −11, rejected −11
+  margin = 0.1 × [ (−10 − (−11)) − (−12 − (−11)) ] = 0.1 × [1 − (−1)] = 0.2
+  loss = −ln σ(0.2) = 0.598        (at the start, policy = reference → margin 0 → loss = ln 2 = 0.693)</div>
+<p>Intuition: raise the chosen answer's probability <em>relative to the reference model</em>, lower the rejected one's, and the reference term plays the role of the KL leash.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>RLHF (RM + PPO)</th><th>DPO</th></tr>
+<tr><td>Models in training</td><td>Policy, reference, reward model, value model</td><td>Policy + frozen reference</td></tr>
+<tr><td>Training loop</td><td>Generate samples, score, RL update (online)</td><td>Supervised loss on a fixed preference dataset (offline)</td></tr>
+<tr><td>Stability / effort</td><td>Finicky, many hyperparameters</td><td>Simple, stable, like fine-tuning</td></tr>
+<tr><td>Strength</td><td>Can explore new outputs and use a reusable reward model; strong at frontier scale</td><td>Cheap and easy; the default for open-model alignment</td></tr>
+<tr><td>Weakness</td><td>Reward hacking, cost</td><td>Limited by the coverage of the fixed preference data</td></tr>
+</table></div>
+<p>Related ideas you might hear: RLAIF / Constitutional AI (AI feedback instead of human labels), and RL with verifiable rewards (unit tests, math answers) used to train reasoning models.</p>
+
+<h3>6. Transfer learning: why this pipeline works</h3>
+<p>All of this is transfer learning (Day 48): expensive general learning once, then cheap specialization. Pretraining learns general language and knowledge; SFT and preference tuning adapt behaviour; <em>your</em> fine-tuning (Days 62, 64–65) adapts to your task. Each later stage needs orders of magnitude less data and compute because it reuses what earlier stages learned.</p>
+<div class="table-wrap"><table>
+<tr><th>Your goal</th><th>Usually the right tool</th></tr>
+<tr><td>Answer questions from internal documents that change</td><td>RAG (retrieve and put in the prompt), not training</td></tr>
+<tr><td>Consistent output format / style / domain jargon on a narrow task</td><td>SFT / LoRA fine-tuning of a small model</td></tr>
+<tr><td>Classify text into fixed labels at volume</td><td>Fine-tune an encoder (Day 62) or embeddings + classifier</td></tr>
+<tr><td>A new general-purpose LLM</td><td>Pretraining; almost never justified for a single company</td></tr>
+</table></div>
+
+<h3>7. Context windows and the KV cache</h3>
+<p>The context window is the maximum number of tokens (prompt + generated) the model can handle at once. Why is it limited?</p>
+<ul>
+<li><strong>Attention cost</strong> grows as n² (Day 57) during prefill.</li>
+<li><strong>Training length.</strong> Models only learn to use positions they were trained on. Learned absolute positions literally can't go beyond the table; RoPE models degrade past their training length unless extended with scaling tricks and long-context fine-tuning.</li>
+<li><strong>KV-cache memory</strong> grows linearly with length and often becomes the real bottleneck at serving time.</li>
+</ul>
+<h4>The KV cache</h4>
+<p>Generation is one token at a time. To produce token t+1, the new token's query must attend to the keys and values of <em>all</em> previous tokens. Those K and V vectors don't change once computed (causal mask: earlier tokens never look at later ones), so we <strong>cache</strong> them instead of recomputing them for the whole prefix every step. That turns each step from re-processing n tokens into processing 1 new token against n cached ones.</p>
+<p>Cost: you store K and V for every layer, every token:</p>
+<div class="formula">KV bytes = 2 (K and V) × n_layers × n_kv_heads × head_dim × seq_len × bytes_per_value × batch
+(for standard multi-head attention, n_kv_heads × head_dim = d_model)</div>
+<p><strong>Worked example</strong> (a Llama-2-7B-like model): 32 layers, d_model = 4096, fp16 (2 bytes), sequence 4,096 tokens, batch 1:</p>
+<div class="formula">2 × 32 × 4096 × 4096 × 2 = 2,147,483,648 bytes = 2 GiB per sequence   (≈ 0.5 MiB per token)
+Batch of 16 such sequences: 32 GiB, more than the 14 GB of fp16 weights for a 7B model!
+With GQA, 8 KV heads instead of 32 (Llama-3-8B style): 4× smaller → 512 MiB</div>
+<p>That's why serving systems care about GQA, KV-cache quantization, and paged memory management (vLLM's PagedAttention).</p>
+<div class="note"><strong>Prefill vs decode</strong> (more on Day 61): processing the prompt ("prefill") is parallel over all prompt tokens and compute-bound; generating ("decode") is one token at a time and memory-bandwidth-bound, since each step reads all the weights and the whole KV cache to produce one token.</div>
+
+<h3>8. Long context ≠ perfect recall: "lost in the middle"</h3>
+<p>Models now advertise 128k–1M token windows. That means the input <em>fits</em>, not that the model <em>uses</em> it all equally well. Liu et al. (2023, "Lost in the Middle") put the answer-bearing document at different positions among 20+ retrieved documents: accuracy was highest when it was at the beginning or end, and dropped noticeably when it was in the middle (a U-shaped curve). Simple "needle in a haystack" tests (find one sentence) often look perfect, but tasks that need combining several facts spread across long context degrade more.</p>
+<p>Long context also costs more (you pay per input token on every call) and is slower (prefill time grows with length).</p>
+<p><strong>What to do instead:</strong></p>
+<ul>
+<li>Retrieve only the relevant chunks (RAG) and keep prompts short.</li>
+<li>Put the most important material and the instructions at the start or end.</li>
+<li>Rerank retrieved chunks so the best ones are first (Day 68).</li>
+<li>Chunk-and-aggregate (map-reduce) for long documents.</li>
+<li>Evaluate on your own long inputs, not on the marketing number.</li>
+</ul>
+<div class="warn"><strong>Project connection, an interview trap (SmartSOP, Rate Card).</strong>
+<ul>
+<li><em>SmartSOP:</em> "Why RAG instead of fine-tuning the LLM on your SOPs, or just pasting all SOPs into a long-context model?" A strong answer: SOPs change, and RAG updates by re-indexing with no retraining; fine-tuning is poor at reliably injecting facts and can't cite sources; long-context stuffing is costly per call and suffers from lost-in-the-middle; RAG gives citations for auditability.</li>
+<li><em>Rate Card:</em> "Your files are large. Why not just use a 1M-token model?" A strong answer covers cost per file, latency, recall degradation in the middle of long tables, and that chunked extraction plus code-based merging and validation is more controllable.</li>
+</ul></div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Notebook: <code>week09/day60_llm_training.ipynb</code>. CPU works (0.5B models, ~1 GB download each); a free Colab GPU is faster.</p>
+
+<div class="card"><h4>Task 1: Base vs instruct model on the same prompts (12 min)</h4>
+<pre><code>import torch
+from transformers import AutoTokenizer, AutoModelForCausalLM
+
+def generate(tok, model, text, chat, max_new_tokens=60):
+    if chat:
+        msgs = [{"role": "user", "content": text}]
+        text = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+    inputs = tok(text, return_tensors="pt")
+    with torch.no_grad():
+        out = model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
+    return tok.decode(out[0, inputs["input_ids"].shape[1]:], skip_special_tokens=True)
+
+prompts = ["What is a credit score?",
+           "Classify this email as COMPLAINT or QUERY: 'I was charged twice and nobody replies.'",
+           "Write one sentence explaining an overdraft."]
+
+for name, chat in [("Qwen/Qwen2.5-0.5B", False), ("Qwen/Qwen2.5-0.5B-Instruct", True)]:
+    tok = AutoTokenizer.from_pretrained(name)
+    model = AutoModelForCausalLM.from_pretrained(name)
+    print(f"\n===== {name}")
+    for p in prompts:
+        print(f"--- {p}\n{generate(tok, model, p, chat)}")
+
+# Also: print the chat template string for one message. What special tokens wrap it?</code></pre>
+<p>Write down how the base model's outputs differ. Then try the base model with a few-shot prompt ("Q: … A: …" twice, then your question). Does that help?</p>
+<details><summary>What you should observe</summary><div class="answer">
+<p>The base model tends to <em>continue the document</em>: it may add more questions, repeat itself, or drift into unrelated text, and it won't reliably answer "COMPLAINT"/"QUERY". The instruct model answers directly and follows the format. The chat template wraps turns in <code>&lt;|im_start|&gt;user … &lt;|im_end|&gt;</code> and ends with <code>&lt;|im_start|&gt;assistant</code> so the model knows it's its turn (Qwen's instruct template also inserts a default system message). A few-shot prompt helps the base model a lot, because it turns the task into "continue this pattern", which is exactly what base models are good at. That's how GPT-3 was used before instruction tuning.</p></div></details></div>
+
+<div class="card"><h4>Task 2: A KV-cache calculator from a model config (8 min)</h4>
+<pre><code>from transformers import AutoConfig
+
+def kv_cache_bytes(cfg, seq_len, batch=1, bytes_per_value=2):
+    # handle GQA: use num_key_value_heads if present; head_dim = hidden_size // num_attention_heads
+    ...
+
+cfg = AutoConfig.from_pretrained("Qwen/Qwen2.5-0.5B")
+print(cfg.num_hidden_layers, cfg.hidden_size, cfg.num_attention_heads, cfg.num_key_value_heads)
+for n in [1024, 8192, 32768]:
+    print(n, kv_cache_bytes(cfg, n) / 2**20, "MiB")
+
+# Also check the quiz config by hand: 32 layers, d_model 4096, MHA, 4096 tokens, fp16 → expect 2 GiB</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def kv_cache_bytes(cfg, seq_len, batch=1, bytes_per_value=2):
+    n_heads = cfg.num_attention_heads
+    n_kv = getattr(cfg, "num_key_value_heads", None) or n_heads
+    head_dim = getattr(cfg, "head_dim", None) or cfg.hidden_size // n_heads
+    return 2 * cfg.num_hidden_layers * n_kv * head_dim * seq_len * bytes_per_value * batch
+
+# Qwen2.5-0.5B: 24 layers, hidden 896, 14 query heads, 2 KV heads, head_dim 64
+# per token: 2 × 24 × 2 × 64 × 2 = 12,288 bytes = 12 KiB
+# 1,024 → 12 MiB;  8,192 → 96 MiB;  32,768 → 384 MiB</code></pre>
+<p>With full multi-head attention (14 KV heads), it would be 7× larger. GQA is doing a lot of work here.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Format SFT data and mask the prompt from the loss (10 min)</h4>
+<p>Turn 3 (instruction, response) pairs into chat-formatted training examples for the instruct tokenizer. Build <code>labels</code> where the prompt tokens are −100 (ignored by cross-entropy) and only the assistant's tokens are learned.</p>
+<pre><code>tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct")
+pairs = [("Classify: 'card blocked abroad'", "card_not_working"),
+         ("Classify: 'where is my new card?'", "card_arrival"),
+         ("Classify: 'charged twice for coffee'", "transaction_charged_twice")]
+
+def build_example(instruction, response):
+    prompt_msgs = [{"role": "user", "content": instruction}]
+    full_msgs = prompt_msgs + [{"role": "assistant", "content": response}]
+    ...   # return dict(input_ids=..., labels=...)
+
+ex = build_example(*pairs[0])
+print(len(ex["input_ids"]), sum(l != -100 for l in ex["labels"]))</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def build_example(instruction, response):
+    prompt_msgs = [{"role": "user", "content": instruction}]
+    full_msgs = prompt_msgs + [{"role": "assistant", "content": response}]
+    prompt_text = tok.apply_chat_template(prompt_msgs, tokenize=False, add_generation_prompt=True)
+    full_text = tok.apply_chat_template(full_msgs, tokenize=False)
+    prompt_ids = tok(prompt_text, add_special_tokens=False)["input_ids"]
+    full_ids = tok(full_text, add_special_tokens=False)["input_ids"]
+    assert full_ids[:len(prompt_ids)] == prompt_ids        # the prompt is a prefix
+    labels = [-100] * len(prompt_ids) + full_ids[len(prompt_ids):]
+    return {"input_ids": full_ids, "labels": labels}</code></pre>
+<p>Only a handful of tokens (the label, <code>&lt;|im_end|&gt;</code>, and a newline) are trained on; the long templated prompt is ignored. Libraries like TRL's <code>SFTTrainer</code> do this for you (Day 64–65), but now you know what "train on completions only" means.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: "Pretrain → SFT → preference: data, objective, what it adds", "KV cache formula and the 2 GiB example", "RLHF vs DPO in two lines each".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. How is an LLM like GPT trained, end to end?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Three stages. First, <strong>pretraining</strong>: a decoder-only transformer learns next-token prediction with cross-entropy on trillions of tokens of filtered web, books, and code. It's self-supervised and by far the most expensive stage; it produces a base model that knows a lot but just continues text. Second, <strong>supervised fine-tuning</strong> on tens of thousands of high-quality instruction–response conversations in a chat template, with the loss only on the response tokens. This teaches the model to follow instructions and answer in a format. Third, <strong>preference alignment</strong>: collect pairs of responses ranked by people (or AI), then either train a reward model and optimize the policy with PPO under a KL penalty to the SFT model (RLHF), or optimize directly on the pairs with DPO. That improves helpfulness, tone, and safety. Increasingly there's also RL on verifiable tasks like math and code for reasoning. Each stage uses far less data than the previous one because it builds on what was already learned.</p></div></details></div>
+
+<div class="q"><strong>2. RLHF vs DPO?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Both learn from preference pairs (chosen vs rejected answers). RLHF first trains a reward model with a Bradley–Terry loss, then uses RL (usually PPO) to maximize reward minus a KL penalty that keeps the policy close to the SFT model. It's online (it generates and scores new samples) and powerful, but complex: four models in memory, unstable training, and a risk of reward hacking. DPO shows the optimal policy for that same objective can be written in closed form, so you can skip the reward model and RL and minimize a simple logistic loss on the log-probability ratios of chosen vs rejected answers relative to a frozen reference model. It's much simpler and cheaper, which is why it's the default for open models, but it's offline and limited by the coverage of the preference dataset. For a team fine-tuning in-house, I'd start with SFT, then DPO if there's preference data.</p></div></details></div>
+
+<div class="q"><strong>3. What limits context length?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Three things. Compute: attention is quadratic in sequence length during prefill, so long prompts are slow and expensive (FlashAttention reduces memory, not the quadratic compute). Memory: the KV cache grows linearly with length, layers, and batch size; for a 7B-class model with full multi-head attention it's about 0.5 MiB per token in fp16, so 2 GiB for one 4k sequence, which limits how many users you can serve per GPU. And training: models only work well on lengths and positions they were trained on, so extending context needs position-scaling tricks like RoPE interpolation plus long-context fine-tuning. Even when it fits, quality isn't uniform: models recall information at the start and end better than in the middle. So in practice I retrieve the relevant pieces rather than relying on a huge window.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) Why does SFT on your company's facts often not stop hallucinations?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>SFT mostly teaches behaviour and format; injecting many new facts through a small fine-tune is unreliable. The model may learn the style of confident answers about your domain without reliably storing every fact, and some studies find that fine-tuning on unfamiliar facts increases hallucination, since the model learns to answer confidently beyond what it knows. Facts also change, and a fine-tuned model can't cite its source. For factual grounding, RAG with citations and an abstain option ("I don't know") is the standard answer; fine-tuning is for format, tone, and task skill.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> KV cache in fp16 for a model with 32 layers, d_model = 4096 (standard multi-head attention), and a 4,096-token sequence: how much memory per sequence? (Use 2 × layers × d_model × seq × 2 bytes.)
+<details><summary>Answer</summary><div class="answer">
+<div class="formula">2 × 32 × 4096 × 4096 × 2 bytes = 2,147,483,648 bytes = 2 GiB (≈ 2.15 GB)</div>
+<p>The first 2 is K and V; the last 2 is bytes per fp16 value. That's 0.5 MiB per token. With GQA (8 KV heads of 32), it's a quarter: 512 MiB.</p></div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why does a base model "continue" text instead of answering?
+<details><summary>Answer</summary><div class="answer">Its only training objective was predicting the next token of internet documents. A question on its own most often appears in documents followed by more text like it (an FAQ list, a forum thread, an exam), so the most likely continuation might be more questions, not an answer. It has never been trained on the "user asks → assistant answers" pattern; SFT on chat-formatted demonstrations teaches that. You can partly work around it with few-shot prompts that make answering the natural continuation.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does SFT data look like?
+<details><summary>Answer</summary><div class="answer">Conversations or (instruction, response) pairs, usually stored as JSONL with a <code>messages</code> list of {role, content} entries (system/user/assistant), rendered with the model's chat template into one token sequence. The loss is typically applied only to the assistant tokens (prompt labels set to −100). Quality, diversity, and consistent formatting matter more than raw quantity; thousands to hundreds of thousands of examples are typical.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A stakeholder wants to "train our own LLM on our docs". What do you recommend instead, and why?
+<details><summary>Answer</summary><div class="answer">
+<p>Clarify the goal first (answer questions from docs? draft in our style? classify?). For answering questions from internal documents, recommend <strong>RAG</strong> on a strong existing model: no training, updates by re-indexing when docs change, citations for audit, access control per document, and a fraction of the cost. Pretraining a model from scratch costs millions and needs trillions of tokens; your docs are far too little data. Fine-tuning (LoRA) is worth it only for format, tone, or a narrow task, and it doesn't reliably teach facts or allow citations. Propose a pilot: a RAG prototype with an evaluation set of real questions, measuring answer accuracy and citation correctness, then decide whether any fine-tuning is needed.</p></div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> By the Chinchilla rule of thumb, how many tokens should a compute-optimal 3B-parameter model see, and roughly how many training FLOPs is that?
+<details><summary>Answer</summary><div class="answer">D ≈ 20 × 3B = <strong>60B tokens</strong>. C ≈ 6ND = 6 × 3×10⁹ × 6×10¹⁰ = <strong>1.08 × 10²¹ FLOPs</strong>. (Production models are usually trained on far more tokens than this to be cheaper at inference.)</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A reward model scores the chosen answer 2.0 and the rejected answer 0.5. What's the Bradley–Terry probability that chosen is preferred, and the loss?
+<details><summary>Answer</summary><div class="answer">P = σ(2.0 − 0.5) = σ(1.5) = 1/(1 + e^−1.5) = <strong>0.818</strong>. Loss = −ln 0.818 = <strong>0.201</strong>. Only the <em>difference</em> of rewards matters, so adding a constant to all rewards changes nothing.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your RAG system stuffs 40 retrieved chunks into a 128k-context model, and accuracy is worse than with 5 chunks. Why, and what do you change?
+<details><summary>Answer</summary><div class="answer">More chunks means more distractors, and the relevant chunk is likely to land in the middle, where models attend least well ("lost in the middle"); cost and latency also go up. Fix: retrieve more candidates but <strong>rerank</strong> with a cross-encoder and pass only the top 3–8; put the best chunks first (or first and last); keep instructions at the start and repeat the question at the end; and measure accuracy vs k on an evaluation set to pick k.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://huyenchip.com/2023/05/02/rlhf.html">Chip Huyen: RLHF, Reinforcement Learning from Human Feedback</a> <span class="src">(the three-phase diagram and the reward-model section)</span></li>
+<li><a href="https://arxiv.org/abs/2203.02155">Ouyang et al. (2022), InstructGPT: Training language models to follow instructions with human feedback</a> <span class="src">(Figure 2: the SFT → RM → PPO pipeline)</span></li>
+<li><a href="https://arxiv.org/abs/2305.18290">Rafailov et al. (2023), Direct Preference Optimization</a> <span class="src">(Section 4 and Eq. 7: the DPO loss)</span></li>
+<li><a href="https://arxiv.org/abs/2203.15556">Hoffmann et al. (2022), Chinchilla: Training Compute-Optimal Large Language Models</a> <span class="src">(abstract and Figure 1: tokens vs parameters)</span></li>
+<li><a href="https://arxiv.org/abs/2307.03172">Liu et al. (2023), Lost in the Middle</a> <span class="src">(Figure 1: the U-shaped accuracy curve)</span></li>
+<li><a href="https://arxiv.org/abs/2304.15004">Schaeffer et al. (2023), Are Emergent Abilities of LLMs a Mirage?</a> <span class="src">(Figure 2: how the metric choice creates "emergence")</span></li>
+<li><a href="https://huggingface.co/blog/rlhf">Hugging Face blog: Illustrating RLHF</a> <span class="src">(a readable walk-through of the reward model and the KL penalty)</span></li>
+</ul>
+
+<div class="pager"><a href="day-59.html">← Day 59: LLM tokenization &amp; Hugging Face</a><a href="day-61.html">Day 61: Decoding, sampling &amp; hallucination →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 60 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

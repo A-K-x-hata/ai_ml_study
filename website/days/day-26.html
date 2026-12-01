@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 26 · LightGBM, CatBoost &amp; choosing a GBM</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-27.html">Day 27 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 4 · Trees &amp; boosting · Week 4</p>
+<h1>Day 26: LightGBM, CatBoost &amp; choosing a GBM</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Gradient boosting</span><span class="pill">Links to: "why XGBoost and not LightGBM?" (Artemis)</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="26"> Mark Day 26 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: histograms, leaf-wise growth, GOSS, EFB, CatBoost ordered boosting and target statistics, symmetric trees, decision guide</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 25 flashcards (w*, gain, missing values)</td></tr>
+<tr><td>35 min</td><td>Read the 7 sections. Work the ordered target statistic example by hand.</td></tr>
+<tr><td>50 min</td><td>Practice: XGBoost vs LightGBM vs CatBoost on the Adult dataset (48k rows, 8 categoricals): time, ROC-AUC, PR-AUC</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>LightGBM's four ideas: histogram binning, leaf-wise growth, GOSS and EFB, and the role of <code>num_leaves</code>.</li>
+<li>Why leaf-wise growth can overfit small data, and which parameters control it.</li>
+<li>Target leakage in naive target encoding, and how CatBoost's ordered target statistics and ordered boosting avoid it.</li>
+<li>Symmetric (oblivious) trees and why they make CatBoost fast at inference.</li>
+<li>When you'd pick each library.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The family: same idea, different engineering</h3>
+<p>XGBoost, LightGBM (Microsoft, 2017) and CatBoost (Yandex, 2017/2018) all implement yesterday's algorithm: second-order gradient boosting of regression trees with regularized leaf weights. On most tabular problems, once tuned, they land within a fraction of a point of each other. They differ in <strong>how they grow trees, how they sample data, and how they treat categorical features</strong>, which changes speed, memory, defaults and robustness.</p>
+<p>A useful mental model: XGBoost is the careful generalist, LightGBM is the speed specialist for big data, and CatBoost is the categorical-feature specialist with the best out-of-the-box defaults.</p>
+
+<h3>2. LightGBM: histograms and leaf-wise growth</h3>
+<p><strong>Histogram binning.</strong> Before training, each numeric feature is bucketed into at most <code>max_bin</code> (default 255) bins. Split finding then works on bin-level sums of g and h instead of sorted raw values. Costs fall from O(rows) per feature per node to O(bins), memory drops (bins fit in a byte), and the "subtract the sibling histogram from the parent" trick halves the work. XGBoost adopted the same approach as <code>tree_method="hist"</code>, so this is no longer a LightGBM-only advantage.</p>
+<p><strong>Leaf-wise (best-first) growth.</strong> This is the real difference in how trees look.</p>
+<ul>
+<li><strong>Level-wise</strong> (XGBoost's default <code>grow_policy="depthwise"</code>): split <em>every</em> node at depth d before moving to depth d+1. Trees are balanced. Some splits are wasted on nodes with little gain.</li>
+<li><strong>Leaf-wise</strong> (LightGBM): at each step, split the single leaf with the largest gain, wherever it is. Trees are lopsided: deep where the signal is, shallow elsewhere.</li>
+</ul>
+<p>Picture a fraud model. Most of the loss reduction comes from one corner: card-not-present, new device, high amount. Level-wise growth spends half its splits refining the boring "low-amount, known-device" side. Leaf-wise growth keeps drilling into the risky corner. For the same number of leaves, leaf-wise usually achieves lower training loss.</p>
+<div class="formula">Level-wise, depth 6:   up to 2⁶ = 64 leaves, depth exactly ≤ 6
+Leaf-wise, 64 leaves:  same leaf count, but one branch can be up to 63 levels deep</div>
+<p><strong>The catch:</strong> on small data, the leaf with the biggest gain is often a small pocket of noise, and leaf-wise growth happily drills into it, producing very deep, narrow branches. That's overfitting. The controls:</p>
+<div class="table-wrap"><table>
+<tr><th>LightGBM parameter</th><th>Role</th><th>Default / guidance</th></tr>
+<tr><td><code>num_leaves</code></td><td>Main complexity knob (leaves per tree)</td><td>31. Keep it below 2^max_depth; 15–255 typical</td></tr>
+<tr><td><code>max_depth</code></td><td>Caps branch depth (safety net for leaf-wise)</td><td>−1 (unlimited). Set 6–12 on small data</td></tr>
+<tr><td><code>min_child_samples</code> (min_data_in_leaf)</td><td>Minimum rows per leaf; the most important anti-overfit knob for leaf-wise</td><td>20. Raise to 50–500 on large or noisy data</td></tr>
+<tr><td><code>min_child_weight</code> (min_sum_hessian_in_leaf)</td><td>Same as XGBoost's</td><td>1e-3</td></tr>
+<tr><td><code>reg_lambda</code>, <code>reg_alpha</code>, <code>min_split_gain</code></td><td>λ, α, γ as in XGBoost</td><td>0</td></tr>
+<tr><td><code>subsample</code> + <code>subsample_freq</code>, <code>colsample_bytree</code></td><td>Row/feature sampling (subsample only acts if subsample_freq &gt; 0)</td><td>0.7–0.9, 1, 0.7–0.9</td></tr>
+</table></div>
+<div class="warn"><strong>Common mistake:</strong> setting <code>max_depth=6</code> in LightGBM and leaving <code>num_leaves=31</code>, thinking you've matched an XGBoost depth-6 model. You haven't: depth 6 allows 64 leaves, and num_leaves still caps at 31. Conversely, <code>num_leaves=255</code> with <code>max_depth=6</code> is capped at 64. Tune num_leaves as the primary knob.</div>
+
+<h3>3. LightGBM: GOSS and EFB</h3>
+<p><strong>GOSS (Gradient-based One-Side Sampling)</strong> speeds up training by using fewer rows per tree, cleverly. Rows with small gradients are already well fitted and teach the next tree little. So:</p>
+<div class="formula">1. Sort rows by |g|.
+2. Keep the top a·100% (large gradients) — all of them.
+3. Randomly sample b·100% of the remaining rows.
+4. Multiply the sampled small-gradient rows' g and h by (1 − a)/b, so sums stay unbiased.</div>
+<p><strong>Example:</strong> a = 0.2, b = 0.1. Each tree uses 30% of rows: every one of the hardest 20%, plus 10% of the rest, with those up-weighted by (1 − 0.2)/0.1 = 8. Training is roughly 3× faster on the gradient part, with little accuracy loss because the informative rows are never dropped. In LightGBM ≥ 4 you enable it with <code>data_sample_strategy="goss"</code> (older versions: <code>boosting="goss"</code>), with <code>top_rate=a</code>, <code>other_rate=b</code>.</p>
+<p>This is like plain row subsampling, but importance-weighted. For fraud, where the hard positives carry the signal, GOSS keeps them all.</p>
+<p><strong>EFB (Exclusive Feature Bundling)</strong> speeds up training on sparse, wide data. Many sparse features are <em>mutually exclusive</em>: they're rarely non-zero at the same time. One-hot columns are the extreme case: exactly one is non-zero. EFB bundles such features into one by offsetting their values:</p>
+<div class="formula">feature A takes bins 1–10, feature B takes bins 1–20, never both non-zero
+bundle:  A's bins → 1–10,  B's bins → 11–30    (one histogram instead of two)</div>
+<p>Finding an optimal bundling is NP-hard (it's graph colouring), so LightGBM uses a greedy approximation and allows a small conflict rate. With 10,000 one-hot or bag-of-words columns, EFB can cut the effective feature count by orders of magnitude. It's on by default.</p>
+<p><strong>Native categoricals in LightGBM.</strong> Pass a pandas <code>category</code> column (or <code>categorical_feature=[…]</code>). For each split, LightGBM sorts categories by their gradient statistics (G/H) and finds the best partition along that order, the classic trick from Day 22. It works well, but with high-cardinality features it can overfit, since it searches many partitions on the training gradients. Controls: <code>cat_smooth</code>, <code>min_data_per_group</code>, <code>max_cat_threshold</code>.</p>
+
+<h3>4. Target leakage in naive target encoding</h3>
+<p>Before CatBoost, recall the problem it solves. You have a categorical feature with thousands of values: merchant ID, MCC code, city. One-hot is huge and sparse. <strong>Target encoding</strong> replaces each category with the mean target for that category: merchant M → fraud rate of M's transactions.</p>
+<p><strong>Naive target encoding</strong> computes that mean on the training set, <em>including the row being encoded</em>. That's leakage: the feature contains the row's own label.</p>
+<p><strong>Extreme example:</strong> a merchant that appears once, in a fraud row. Its encoding is 1.0, which says "fraud" with certainty. The model learns "encoding = 1.0 → fraud", achieves amazing training accuracy, and finds the rule useless on new data, because new merchants don't come with their label baked in. More generally, rare categories get extreme, label-correlated encodings in training, and the model over-trusts them. The train/test distribution of the feature differs: this is called <strong>target shift</strong> or prediction shift.</p>
+<p>Standard fixes: <strong>smoothing</strong> toward the global prior, <strong>out-of-fold</strong> encoding (compute each row's encoding from other folds; sklearn's <code>TargetEncoder</code> does this in <code>fit_transform</code>), and adding noise. CatBoost's approach is more principled.</p>
+
+<h3>5. CatBoost: ordered target statistics and ordered boosting</h3>
+<p><strong>Ordered target statistics.</strong> CatBoost draws a random permutation of the training rows and pretends they arrive in that order, like a time series. Each row's encoding uses <em>only the rows before it</em> in the permutation:</p>
+<div class="formula">TS(xᵢ) = ( Σ_{j before i, same category} yⱼ  +  a·P ) / ( count_{j before i, same category}  +  a )
+
+  P = prior (e.g. the overall positive rate),  a = prior weight (e.g. 1)</div>
+<p><strong>Worked example.</strong> Prior P = 0.3, a = 1. Merchant M's rows appear in the permutation with labels [1, 0, 0, 1].</p>
+<div class="table-wrap"><table>
+<tr><th>Row (order)</th><th>Previous M labels</th><th>Ordered TS</th><th>Naive TS</th></tr>
+<tr><td>1st</td><td>none</td><td>(0 + 0.3)/(0 + 1) = 0.300</td><td>0.5</td></tr>
+<tr><td>2nd</td><td>[1]</td><td>(1 + 0.3)/(1 + 1) = 0.650</td><td>0.5</td></tr>
+<tr><td>3rd</td><td>[1, 0]</td><td>(1 + 0.3)/(2 + 1) = 0.433</td><td>0.5</td></tr>
+<tr><td>4th</td><td>[1, 0, 0]</td><td>(1 + 0.3)/(3 + 1) = 0.325</td><td>0.5</td></tr>
+</table></div>
+<p>No row's encoding contains its own label, so there's no leakage. Rare categories start near the prior and only move with evidence. At test time, the encoding uses all training rows. Using one permutation would make early rows' encodings noisy, so CatBoost uses several permutations across the boosting process.</p>
+<p><strong>Ordered boosting.</strong> CatBoost's authors showed a subtler leak in <em>all</em> gradient boosting: the residual for row i is computed from a model that was trained on row i, so training residuals are systematically smaller than test residuals (prediction shift). Ordered boosting computes each row's gradient from a model trained only on rows before it in the permutation. Doing this naively would need n models; CatBoost uses an efficient approximation. It matters most on <strong>small datasets</strong>; on large data CatBoost defaults to the cheaper "Plain" mode (<code>boosting_type</code>).</p>
+<p><strong>Feature combinations.</strong> CatBoost also builds combinations of categorical features greedily (e.g. merchant × card type) and target-encodes those too, capturing interactions that one-hot + trees would need many splits for.</p>
+
+<h3>6. CatBoost: symmetric (oblivious) trees</h3>
+<p>A CatBoost tree uses the <strong>same split condition at every node of a level</strong>. A depth-6 tree is just 6 (feature, threshold) tests, and the leaf index is the 6-bit binary number formed by the answers.</p>
+<div class="formula">depth 3 oblivious tree:
+  level 1: amount &gt; 500?      level 2: new_device?      level 3: night_time?
+  leaf index = 4·[amount&gt;500] + 2·[new_device] + 1·[night_time]     → one of 8 leaves</div>
+<ul>
+<li><strong>Fast inference:</strong> no branching, just d comparisons and a table lookup; vectorizes beautifully on CPU. Good for low-latency scoring like card authorization.</li>
+<li><strong>Built-in regularization:</strong> the tree can't tailor splits to tiny sub-regions, so it overfits less. Part of why CatBoost's defaults work well untuned.</li>
+<li><strong>Cost:</strong> each tree is less expressive, so it may need more trees, and training is often slower than LightGBM on large numeric data.</li>
+</ul>
+
+<h3>7. Choosing between them: a decision guide</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>XGBoost</th><th>LightGBM</th><th>CatBoost</th></tr>
+<tr><td>Tree growth</td><td>Level-wise (leaf-wise optional via <code>grow_policy="lossguide"</code>)</td><td>Leaf-wise</td><td>Symmetric / oblivious</td></tr>
+<tr><td>Speed on large numeric data</td><td>Fast (hist, GPU)</td><td>Usually fastest</td><td>Slower to train; fastest inference</td></tr>
+<tr><td>Categoricals</td><td>Native (<code>enable_categorical</code>), partition-based</td><td>Native, gradient-sorted partitions</td><td>Ordered target statistics + combinations: best for high cardinality</td></tr>
+<tr><td>Out-of-the-box defaults</td><td>Good</td><td>Can overfit small data</td><td>Very good</td></tr>
+<tr><td>Small data</td><td>Good</td><td>Risky (leaf-wise)</td><td>Good (ordered boosting)</td></tr>
+<tr><td>Ecosystem</td><td>Most mature: Spark, Dask, SageMaker, many deployments</td><td>Mature; Spark (SynapseML)</td><td>Good; Spark support</td></tr>
+<tr><td>Monotone constraints</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+</table></div>
+<p><strong>Rules of thumb:</strong></p>
+<ul>
+<li><strong>Tens of millions of rows, mostly numeric:</strong> LightGBM (or XGBoost hist on GPU). Tune num_leaves and min_child_samples.</li>
+<li><strong>Many high-cardinality categoricals</strong> (merchant ID, MCC, city, device model): CatBoost first.</li>
+<li><strong>Small data, little tuning time:</strong> CatBoost defaults, or XGBoost with modest depth.</li>
+<li><strong>Existing infra or regulatory familiarity</strong>: whatever your model-risk team has already validated. In banks this is a real, legitimate reason.</li>
+<li>In all cases: run all three with early stopping on the same split. It takes an hour and turns "I prefer X" into evidence.</li>
+</ul>
+<div class="warn"><strong>Interview trap / project connection (Artemis).</strong> "Why XGBoost and not LightGBM or CatBoost?" There is no wrong library, but there is a wrong answer: "it's the best". A strong answer: your features were dense (embeddings) plus maybe a few categoricals, so CatBoost's categorical advantage mattered less; at your data size, LightGBM's speed advantage is small; XGBoost was familiar, well-supported in your stack and gave good results; and you'd expect the three to be within noise, which you could show with a quick comparison like today's. If you never compared, say so honestly and describe how you would.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Notebook: <code>week04/day26_gbms.ipynb</code>. Install: <code>pip install lightgbm catboost</code>. We use the Adult census dataset (48,842 rows, 8 categorical columns, 24% positive) because German Credit is too small for timing to mean anything. Same task shape as credit scoring: predict a binary outcome from demographics and categoricals.</p>
+
+<div class="card"><h4>Task 1: Data and a shared split (5 min)</h4>
+<pre><code>import time, numpy as np, pandas as pd
+import xgboost as xgb, lightgbm as lgb
+from catboost import CatBoostClassifier
+from sklearn.datasets import fetch_openml
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import roc_auc_score, average_precision_score
+
+data = fetch_openml("adult", version=2, as_frame=True)
+X, y = data.data, (data.target == "&gt;50K").astype(int)
+cat_cols = X.select_dtypes("category").columns.tolist()
+X_tmp, X_te, y_tmp, y_te = train_test_split(X, y, test_size=0.2, stratify=y, random_state=0)
+X_tr, X_va, y_tr, y_va = train_test_split(X_tmp, y_tmp, test_size=0.2, stratify=y_tmp, random_state=0)
+
+results = []
+def record(name, model, seconds, X_test):
+    p = model.predict_proba(X_test)[:, 1]
+    results.append({"model": name, "fit_s": round(seconds, 1),
+                    "ROC-AUC": round(roc_auc_score(y_te, p), 4),
+                    "PR-AUC": round(average_precision_score(y_te, p), 4)})</code></pre></div>
+
+<div class="card"><h4>Task 2: Three libraries, native categoricals, early stopping (30 min)</h4>
+<p>Fit each with learning rate 0.05, up to 3,000 rounds, early stopping after 100 rounds on <code>X_va</code>, and record time and test metrics. Use native categorical handling in all three: <code>enable_categorical=True</code> for XGBoost; pandas category dtype for LightGBM (automatic); <code>cat_features=cat_cols</code> for CatBoost (CatBoost needs strings with no NaN in categorical columns).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># XGBoost
+t0 = time.perf_counter()
+xg = xgb.XGBClassifier(n_estimators=3000, learning_rate=0.05, max_depth=6, tree_method="hist",
+                       enable_categorical=True, eval_metric="logloss",
+                       early_stopping_rounds=100, n_jobs=-1, random_state=0)
+xg.fit(X_tr, y_tr, eval_set=[(X_va, y_va)], verbose=False)
+record("XGBoost", xg, time.perf_counter() - t0, X_te)
+
+# LightGBM (category dtype is picked up automatically)
+t0 = time.perf_counter()
+lg = lgb.LGBMClassifier(n_estimators=3000, learning_rate=0.05, num_leaves=31, min_child_samples=20,
+                        subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
+                        random_state=0, verbose=-1)
+lg.fit(X_tr, y_tr, eval_set=[(X_va, y_va)], eval_metric="binary_logloss",
+       callbacks=[lgb.early_stopping(100, verbose=False)])
+record("LightGBM", lg, time.perf_counter() - t0, X_te)
+
+# CatBoost (categoricals as strings, NaN replaced)
+def to_str(df):
+    df = df.copy()
+    for c in cat_cols:
+        df[c] = df[c].astype(object).fillna("missing").astype(str)
+    return df
+Xc_tr, Xc_va, Xc_te = to_str(X_tr), to_str(X_va), to_str(X_te)
+t0 = time.perf_counter()
+cb = CatBoostClassifier(iterations=3000, learning_rate=0.05, depth=6, eval_metric="Logloss",
+                        od_type="Iter", od_wait=100, random_seed=0, verbose=0)
+cb.fit(Xc_tr, y_tr, cat_features=cat_cols, eval_set=(Xc_va, y_va), use_best_model=True)
+record("CatBoost", cb, time.perf_counter() - t0, Xc_te)
+
+print(pd.DataFrame(results))</code></pre>
+<p>Reference run (laptop CPU):</p>
+<div class="table-wrap"><table>
+<tr><th>Model</th><th>Fit (s)</th><th>ROC-AUC</th><th>PR-AUC</th></tr>
+<tr><td>XGBoost</td><td>0.6</td><td>0.928</td><td>0.829</td></tr>
+<tr><td>LightGBM</td><td>0.8</td><td>0.928</td><td>0.829</td></tr>
+<tr><td>CatBoost</td><td>7.5</td><td>0.929</td><td>0.831</td></tr>
+</table></div>
+<p>All three are within 0.002: well inside noise. CatBoost is ~10× slower to train here. That's the realistic picture: library choice is about speed, categoricals and ops, not accuracy. (LightGBM ≥ 4.7 may print a deprecation warning suggesting <code>eval_X</code>/<code>eval_y</code>; <code>eval_set</code> still works.)</p></div></details></div>
+
+<div class="card"><h4>Task 3: Leaf-wise overfitting on small data (10 min)</h4>
+<p>Take a 1,000-row sample of the training set. Fit LightGBM with <code>num_leaves=255, min_child_samples=2</code> and then with <code>num_leaves=15, min_child_samples=40</code> (both 300 rounds, lr 0.05, no early stopping). Compare train and test AUC.</p>
+<pre><code>small = X_tr.sample(1000, random_state=0); ys = y_tr.loc[small.index]
+for nl, mcs in [(255, 2), (15, 40)]:
+    m = lgb.LGBMClassifier(n_estimators=300, learning_rate=0.05, num_leaves=nl,
+                           min_child_samples=mcs, verbose=-1).fit(small, ys)
+    # TODO: print train AUC and test AUC</code></pre>
+<p><strong>Observe:</strong> both reach train AUC ≈ 1.0 after 300 unchecked rounds, but test AUC differs a lot: reference run ≈ 0.84 for (255, 2) vs ≈ 0.89 for (15, 40). The full-data models in Task 2 reach 0.93, so data size matters most of all.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>    print(nl, mcs,
+          round(roc_auc_score(ys, m.predict_proba(small)[:, 1]), 3),
+          round(roc_auc_score(y_te, m.predict_proba(X_te)[:, 1]), 3))</code></pre></div></details></div>
+
+<div class="card"><h4>Task 4: Write the results paragraph (5 min)</h4>
+<p>Below your table, write 3–4 sentences as if for a model-selection memo: what you compared, the result with the noise caveat, which you'd choose for this data and why (speed, categoricals, ops). This paragraph is practice for the "why XGBoost?" Artemis question.</p></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "Leaf-wise vs level-wise growth; LightGBM's overfit knobs: num_leaves, min_child_samples, max_depth", "GOSS: keep top a by |g|, sample b of the rest, weight (1−a)/b", "CatBoost ordered TS: encode each row using only earlier rows in a random permutation, plus a prior".</div>
+
+<h2 id="interview">Interview questions</h2>
+
+<div class="q"><strong>1. Leaf-wise vs level-wise growth?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Level-wise growth (XGBoost's default) splits every node at the current depth before going deeper, producing balanced trees bounded by max_depth. Leaf-wise growth (LightGBM) always splits the single leaf with the highest gain, so trees grow deep where the signal is. For the same number of leaves, leaf-wise usually reaches lower loss and is more efficient, which is why LightGBM is fast and accurate on large data. The downside is overfitting on small or noisy data, because the highest-gain leaf may be a small noisy pocket, producing deep narrow branches. You control it with num_leaves as the main knob, min_child_samples, max_depth as a safety cap, and regularization. XGBoost can also grow leaf-wise via grow_policy="lossguide" with max_leaves.</p></div></details></div>
+
+<div class="q"><strong>2. How does CatBoost encode categoricals?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>With ordered target statistics. It draws a random permutation of the training rows and encodes each row's category as a smoothed mean of the target over rows that come <em>earlier</em> in that permutation with the same category: (sum of earlier labels + a·prior)/(count of earlier rows + a). A row's own label never enters its encoding, which removes the target leakage of naive target encoding, and rare categories stay close to the prior. It uses several permutations to reduce variance, and at inference it uses statistics from all training data. It also builds target statistics for combinations of categorical features. Combined with ordered boosting, which computes gradients from models that haven't seen the row, it avoids prediction shift, which helps most on small data with high-cardinality categoricals.</p></div></details></div>
+
+<div class="q"><strong>3. Which would you use for 50M rows and 200 features?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>My default would be LightGBM: histogram binning, leaf-wise growth, GOSS and EFB make it the fastest and most memory-efficient on CPU at that scale, and it distributes well. XGBoost with tree_method="hist" on GPU (device="cuda") or on Spark/Dask is an equally valid choice, especially if the infrastructure already supports it. If many of the 200 features are high-cardinality categoricals, I'd test CatBoost on a sample, since its encoding may give a real gain, but its training would be slower. Practically: prototype on a 1–5M-row sample with all three, then scale the winner. At 50M rows, data loading, feature computation and validation design matter more than the library; I'd use a time-based validation split and early stopping, raise min_child_samples to the hundreds, and possibly downsample negatives with reweighting if the target is rare.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) What does GOSS do, and why doesn't it bias the model?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>GOSS keeps all rows with the largest absolute gradients (the top a fraction, the rows the model is currently getting most wrong) and randomly samples a fraction b of the remaining small-gradient rows. To keep the gradient and hessian sums unbiased, the sampled small-gradient rows are up-weighted by (1−a)/b. So each tree trains on a+b of the data, focusing compute on informative rows while still representing the easy ones. With a = 0.2 and b = 0.1, 30% of rows are used and the sampled easy rows count 8×.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+
+<div class="q"><span class="tag">Concept</span> Why can leaf-wise growth overfit on small data? Which parameter controls it?
+<details><summary>Answer</summary><div class="answer">Leaf-wise growth always splits the leaf with the highest gain. On small data, the highest gain is often from a few noisy rows, so the tree drills deep, narrow branches that fit noise. Main control: <code>num_leaves</code>. Also <code>min_child_samples</code> (min rows per leaf), <code>max_depth</code> as a cap, and <code>min_split_gain</code>/<code>reg_lambda</code>.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What's target leakage in naive target encoding?
+<details><summary>Answer</summary><div class="answer">Encoding a category with the mean target computed on data that includes the row itself puts the row's label into its feature. For rare categories the encoding is close to the label (a category seen once in a fraud row gets 1.0). The model learns to trust it, training metrics look great, and performance collapses on new data where the encoding doesn't contain the label. Fixes: out-of-fold encoding, smoothing toward a prior, or CatBoost's ordered target statistics.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> CatBoost ordered TS with prior P = 0.3 and a = 1. Merchant rows appear in the permutation with labels [1, 0, 0, 1]. What are the four encodings? What would naive target encoding give?
+<details><summary>Answer</summary><div class="answer">0.300, 0.650, 0.433, 0.325 (each = (earlier positives + 0.3)/(earlier count + 1)). Naive: 2/4 = 0.5 for all four, which includes each row's own label.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> GOSS with top_rate a = 0.1 and other_rate b = 0.2. What fraction of rows does each tree use, and what weight do the sampled small-gradient rows get?
+<details><summary>Answer</summary><div class="answer">a + b = <strong>30%</strong> of rows. Weight = (1 − a)/b = 0.9/0.2 = <strong>4.5</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Pass categorical features natively to LightGBM.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>for c in cat_cols:
+    X_tr[c] = X_tr[c].astype("category")      # same categories must be used for X_te
+m = lgb.LGBMClassifier(n_estimators=500, learning_rate=0.05)
+m.fit(X_tr, y_tr, categorical_feature=cat_cols)   # explicit; pandas 'category' is also auto-detected</code></pre>
+Make sure the test frame's categorical columns have the same category list as training (e.g. <code>X_te[c] = pd.Categorical(X_te[c], categories=X_tr[c].cat.categories)</code>), otherwise codes won't line up.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Many high-cardinality categoricals (merchant ID, MCC, city). Which library, and why?
+<details><summary>Answer</summary><div class="answer">CatBoost first. Its ordered target statistics encode high-cardinality categoricals without target leakage, smooth rare categories toward a prior, and automatically build combinations (merchant × MCC), all without a huge one-hot matrix. LightGBM's native categorical splits can overfit very high cardinality, and one-hot in XGBoost fragments the signal. Validate with a time-based split (new merchants appear over time), and compare against LightGBM/XGBoost with out-of-fold target encoding, so the choice rests on evidence.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> A depth-6 CatBoost tree: how many distinct split conditions does it contain, and how many leaves?
+<details><summary>Answer</summary><div class="answer">6 split conditions (one per level, shared by every node in that level) and 2⁶ = 64 leaves. A depth-6 level-wise XGBoost tree can have up to 63 distinct conditions.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://lightgbm.readthedocs.io/en/latest/Features.html">LightGBM docs: Features</a> <span class="src">(leaf-wise growth, histogram optimization, categorical feature handling)</span></li>
+<li><a href="https://lightgbm.readthedocs.io/en/latest/Parameters-Tuning.html">LightGBM docs: Parameters Tuning</a> <span class="src">("For Better Accuracy" and "Deal with Over-fitting")</span></li>
+<li><a href="https://papers.nips.cc/paper/6907-lightgbm-a-highly-efficient-gradient-boosting-decision-tree">Ke et al. (2017): LightGBM paper</a> <span class="src">(sections 3–4: GOSS and EFB)</span></li>
+<li><a href="https://arxiv.org/abs/1706.09516">Prokhorenkova et al.: CatBoost: unbiased boosting with categorical features</a> <span class="src">(sections 3–4: target statistics, prediction shift, ordered boosting)</span></li>
+<li><a href="https://catboost.ai/docs/en/concepts/algorithm-main-stages_cat-to-numberic">CatBoost docs: Transforming categorical features to numerical</a> <span class="src">(the ordered TS formula and the prior)</span></li>
+</ul>
+
+<div class="pager"><a href="day-25.html">← Day 25: XGBoost deep dive</a><a href="day-27.html">Day 27: Class imbalance &amp; cost-sensitive learning →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 26 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

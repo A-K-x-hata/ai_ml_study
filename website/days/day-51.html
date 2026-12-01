@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 51 · Text preprocessing &amp; tokenization</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-52.html">Day 52 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 8 · Sequence models &amp; NLP · Week 8</p>
+<h1>Day 51: Text preprocessing &amp; tokenization</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">NLP foundations</span><span class="pill">Links to: Artemis LLM email cleaning, PII masking</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="51"> Mark Day 51 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: the NLP pipeline, normalization, tokenization, stop words, stemming vs lemmatization, regex cleaning and PII, language handling, what transformers need</a></li>
+<li><a href="#practice">Hands-on practice: build <code>clean_email()</code></a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards (LSTM gates, BPTT, when to use an LSTM)</td></tr>
+<tr><td>35 min</td><td>Read the 8 sections below. Run the small snippets as you go.</td></tr>
+<tr><td>50 min</td><td>Practice tasks 1–5: build and test <code>clean_email()</code> on 20 synthetic support emails</td></tr>
+<tr><td>10 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>The steps of a classic NLP pipeline, and which ones a modern transformer pipeline drops.</li>
+<li>Unicode normalization (NFC vs NFKC), and why "café" can be two different strings.</li>
+<li>Whitespace vs rule-based vs subword tokenization, with examples of where each breaks.</li>
+<li>Stemming vs lemmatization, with "studies" and "better" as examples.</li>
+<li>When removing stop words hurts (negation!), and why lowercasing hurts NER.</li>
+<li>How to mask PII with regex, and how you'd clean support emails without an LLM (the Artemis question).</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The NLP pipeline: from raw text to model input</h3>
+<p>Models consume numbers, not strings. Every NLP system has a pipeline that turns messy raw text into a sequence of numbers. A classic (pre-transformer) pipeline looks like this:</p>
+<div class="formula">raw text
+  → extract    (strip HTML, quoted replies, signatures, disclaimers)
+  → normalize  (unicode, case, whitespace, accents)
+  → mask       (PII: emails, account numbers, phones, amounts)
+  → tokenize   (split into words / subwords)
+  → filter     (stop words, punctuation, rare tokens)
+  → reduce     (stemming or lemmatization)
+  → vectorize  (BoW / TF-IDF / embeddings)   → model</div>
+<p>A transformer pipeline keeps the first three steps and replaces the rest with the model's own tokenizer:</p>
+<div class="formula">raw text → extract → light normalize → mask PII → model's tokenizer → transformer</div>
+<p>The big idea for today: <strong>preprocessing is not a fixed recipe; it depends on the model downstream.</strong> Lemmatizing and removing stop words help a bag-of-words model with limited data, because they merge variants into one feature. The same steps hurt BERT, which was pretrained on natural text and uses every word, including "not" and "the", as context.</p>
+<p>The one step that <em>always</em> matters in banking is <strong>extraction</strong>. In a support email, the useful sentence might be 15 words, buried in a greeting, a 40-line reply chain, a signature, and a legal disclaimer. If you leave the reply chain in, the classifier learns the bank's own boilerplate ("Thank you for contacting us") instead of the customer's problem.</p>
+
+<h3>2. Normalization: making equal things look equal</h3>
+<p><strong>Intuition.</strong> Two strings that a human reads as identical can be different byte sequences. If they're different strings, they become different features. Normalization maps them to one canonical form.</p>
+<p><strong>Unicode normalization.</strong> The character "é" can be stored as one code point (U+00E9) or as "e" followed by a combining accent (U+0065 U+0301). They look identical but <code>"é" == "é"</code> is <code>False</code> in Python. Unicode defines normal forms:</p>
+<div class="table-wrap"><table>
+<tr><th>Form</th><th>What it does</th><th>Example</th></tr>
+<tr><td>NFC</td><td>Compose: combine base + accent into one code point where possible</td><td>"e" + "◌́" → "é"</td></tr>
+<tr><td>NFD</td><td>Decompose: split accented characters into base + combining mark</td><td>"é" → "e" + "◌́"</td></tr>
+<tr><td>NFKC</td><td>NFC plus "compatibility" folding: ligatures, full-width forms, odd spaces</td><td>"ﬁle" → "file"; "１２３４" → "1234"; "Ｃａｒｄ" → "Card"; non-breaking space → space</td></tr>
+</table></div>
+<p>NFKC is the usual choice for text going into ML. Full-width digits matter in practice: text copied from some Asian-language keyboards or PDFs has them, and your account-number regex won't match "４１１１" unless you normalize first.</p>
+<p><strong>Lowercasing.</strong> "Refund", "REFUND", and "refund" become one feature. Good for BoW with limited data. Bad when case carries meaning:</p>
+<ul>
+<li><strong>Named entities:</strong> "Apple" the company vs "apple" the fruit; "US" the country vs "us" the pronoun; "Chase" the bank vs "chase" the verb.</li>
+<li><strong>Shouting and emphasis:</strong> "I am VERY angry" is a stronger complaint signal than "I am very angry".</li>
+<li><strong>Codes:</strong> "IBAN", "SWIFT", "UPI", ticker symbols.</li>
+</ul>
+<p><strong>Accent stripping.</strong> Decompose with NFD, then drop combining marks: "café crème São Paulo" → "cafe creme Sao Paulo". Helpful for search (users type without accents), but it can merge different words in some languages (Spanish "año" (year) vs "ano" (anus) is the classic embarrassing example).</p>
+<pre><code>import unicodedata
+unicodedata.normalize("NFKC", "１２３４ ﬁle")         # '1234 file'
+def strip_accents(s):
+    return "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c))
+strip_accents("café crème São Paulo")                 # 'cafe creme Sao Paulo'</code></pre>
+<p><strong>Other normalizations:</strong> collapse repeated whitespace, standardize quotes and dashes (’ → '), expand or keep contractions, normalize repeated punctuation ("!!!!" → "!"), and map numbers to placeholders when the exact value doesn't matter for the task.</p>
+
+<h3>3. Tokenization: splitting text into units</h3>
+<p>A <strong>token</strong> is the unit your model sees. The choice of unit decides your vocabulary, how you handle unseen words, and how long your sequences are.</p>
+<p>Take <code>"I can't log-in to my a/c!! Chargeback for txn #4521?"</code>:</p>
+<div class="table-wrap"><table>
+<tr><th>Tokenizer</th><th>Output</th><th>Problem</th></tr>
+<tr><td>Whitespace <code>s.split()</code></td><td>I · can't · log-in · to · my · a/c!! · Chargeback · for · txn · #4521?</td><td>Punctuation glued on: "a/c!!" and "a/c" are different tokens</td></tr>
+<tr><td>Rule-based regex <code>\w+(?:'\w+)?|[^\w\s]</code></td><td>I · can't · log · - · in · to · my · a · / · c · ! · ! · Chargeback · for · txn · # · 4521 · ?</td><td>Splits "a/c" into meaningless pieces. Rules need tuning per domain.</td></tr>
+<tr><td>Subword (BERT WordPiece, uncased)</td><td>i · can · ' · t · log · - · in · to · my · a · / · c · ! · ! · charge · ##back · for · tx · ##n · # · 45 · ##21 · ?</td><td>None for coverage: any string can be represented. "##" means "continues the previous piece".</td></tr>
+</table></div>
+<p><strong>Rule-based tokenizers</strong> (spaCy, NLTK's <code>word_tokenize</code>) know about contractions ("can't" → "ca" + "n't" in spaCy), URLs, emails, and abbreviations. They're the right choice for classic pipelines.</p>
+<p><strong>The out-of-vocabulary (OOV) problem.</strong> A word-level vocabulary built from training data can't represent a word it hasn't seen: a new merchant name, a typo ("refnd"), domain jargon ("demurrage"). They all collapse into one <code>[UNK]</code> token. A huge vocabulary helps a bit, but makes the model bigger and leaves rare words with too little data to learn from.</p>
+<p><strong>Subword tokenization (preview of Day 59).</strong> Keep frequent words whole and split rare words into frequent pieces: "chargeback" → "charge" + "##back"; "demurrage" → "dem" + "##ur" + "##rage". The vocabulary stays at about 30k–100k pieces, there's no true OOV, and related words share pieces. BPE (GPT), WordPiece (BERT), and SentencePiece/Unigram (T5, Llama) are three algorithms for learning that piece vocabulary.</p>
+<div class="note">Token counts matter for cost. LLM APIs charge per token, and "INV-2026-00045" or Hindi text can take several times more tokens per word than plain English. You'll measure this on Day 59.</div>
+
+<h3>4. Stop words: remove them, or not?</h3>
+<p><strong>Stop words</strong> are very frequent function words: "the", "is", "a", "to", "of". In bag-of-words models they add many features with little topical signal, so classic pipelines often remove them.</p>
+<p>The trap: standard stop lists contain words that carry meaning. scikit-learn's built-in English list (318 words) includes <strong>"not", "no", "never", "nor", "cannot", "without", "against", "very", "more", "off", "down", "up"</strong>. NLTK's list also includes "not" and "don't".</p>
+<div class="table-wrap"><table>
+<tr><th>Text</th><th>After removing sklearn's stop words</th></tr>
+<tr><td>"I have <strong>not</strong> received my refund"</td><td>"received refund"</td></tr>
+<tr><td>"I received my refund"</td><td>"received refund"</td></tr>
+<tr><td>"The app is <strong>not</strong> working, card blocked"</td><td>"app working, card blocked"</td></tr>
+<tr><td>"Please turn <strong>off</strong> international payments"</td><td>"turn international payments"</td></tr>
+</table></div>
+<p>For sentiment and for complaint/intent classification, that's destroying the label. Rules of thumb:</p>
+<ul>
+<li><strong>Topic classification with TF-IDF:</strong> removal is usually harmless and slightly reduces noise. But TF-IDF already down-weights very common words, and <code>max_df</code> (Day 52) does the same job in a data-driven way.</li>
+<li><strong>Sentiment, intent, negation-sensitive tasks:</strong> don't remove them, or use a custom list that keeps negations. With bigrams, "not received" becomes a useful feature.</li>
+<li><strong>Transformers:</strong> never remove them. The model needs grammatical context.</li>
+</ul>
+
+<h3>5. Stemming vs lemmatization</h3>
+<p>Both reduce inflected forms to a common base so "refund", "refunds", "refunded", "refunding" become one feature.</p>
+<p><strong>Stemming</strong> chops suffixes with rules, without a dictionary. The Porter stemmer (1980) applies about 60 rules in 5 phases, like "sses → ss", "ies → i", "ing → (drop if the stem has a vowel)". It's fast and crude, and the output isn't always a real word.</p>
+<p><strong>Lemmatization</strong> maps a word to its dictionary form (the <strong>lemma</strong>) using a vocabulary and the word's part of speech. spaCy does this using the POS tag from its tagger.</p>
+<div class="table-wrap"><table>
+<tr><th>Word</th><th>Porter stem</th><th>Lemma (spaCy)</th><th>Note</th></tr>
+<tr><td>studies</td><td>studi</td><td>study</td><td>The stem isn't a word; the lemma is.</td></tr>
+<tr><td>studying</td><td>studi</td><td>study</td><td>Both merge it with "studies", which is the goal.</td></tr>
+<tr><td>better</td><td>better</td><td>good (as an adjective) / well (as an adverb)</td><td>Irregular forms need a dictionary. Stemming can't do this.</td></tr>
+<tr><td>ran</td><td>ran</td><td>run</td><td>Same: irregular verb.</td></tr>
+<tr><td>university / universe</td><td>univers / univers</td><td>university / universe</td><td>Over-stemming: two different words merged.</td></tr>
+<tr><td>organization / organ</td><td>organ / organ</td><td>organization / organ</td><td>Over-stemming again.</td></tr>
+<tr><td>was</td><td>wa</td><td>be</td><td>Porter mangles short words.</td></tr>
+<tr><td>meeting (noun)</td><td>meet</td><td>meeting</td><td>The lemma depends on the part of speech.</td></tr>
+</table></div>
+<p><strong>When to use which.</strong> Stemming is fine for search engines and quick TF-IDF baselines where speed matters and a few bad merges don't hurt. Lemmatization is better when you need readable features (explaining "top words per class" to an operations team) or more precise merging. For transformers, use neither: subword tokenization already shares pieces between "refund" and "refunded", and the model needs the tense ("was charged" vs "will be charged").</p>
+<pre><code>from nltk.stem import PorterStemmer          # pip install nltk
+ps = PorterStemmer()
+[ps.stem(w) for w in ["studies", "better", "universe", "was"]]   # ['studi', 'better', 'univers', 'wa']
+
+import spacy                                 # pip install spacy; python -m spacy download en_core_web_sm
+nlp = spacy.load("en_core_web_sm")
+[(t.text, t.lemma_) for t in nlp("She studies harder because her grades got better")]</code></pre>
+
+<h3>6. Regex cleaning: extraction and PII masking</h3>
+<p>Regular expressions are the workhorse of email cleaning. Three jobs in banking:</p>
+<p><strong>(a) Remove reply chains and signatures.</strong> Customer emails often quote the whole previous thread. Common markers: a line like "On Mon, 3 Nov 2025 at 10:02, Support &lt;help@bank.com&gt; wrote:", "-----Original Message-----", lines starting with "From:" or "&gt;". Sign-offs: "Thanks", "Regards", "Sent from my iPhone". The simple strategy is to cut everything after the first marker.</p>
+<p><strong>(b) Mask PII.</strong> Before text goes to logs, to an external LLM API, or into a training set, mask personal data. Masking (replacing with a placeholder like <code>&lt;ACCOUNT&gt;</code>) is better than deleting, because the placeholder itself can be a useful feature: "an email that mentions an account number" is informative for intent.</p>
+<div class="formula">Email:            \b[\w.+-]+@[\w-]+\.[\w.-]+\b
+12–16 digits:     \b\d{12,16}\b                         (only unbroken digit runs)
+12–16 digits with optional spaces/hyphens between digits:
+                  \b(?:\d[ -]?){11,15}\d\b
+Phone (+CC or 10 digits): \+\d{1,3}[ -]?\d{10}\b | (?&lt;!\d)\d{10}(?!\d)</div>
+<p><strong>Worked example: reading the card regex.</strong> <code>(?:\d[ -]?){11,15}\d</code> means "a digit optionally followed by a space or hyphen, repeated 11 to 15 times, then one final digit". That's 12 to 16 digits total, and it matches "4111 1111 1111 1111" and "1234-5678-9012-3456" as well as "123456789012". The <code>\b</code> at each end stops it from matching the inside of a 20-digit reference number.</p>
+<div class="warn"><strong>Order matters.</strong> "+91 9876543210" has 12 digits including the country code, so the card regex will happily label a phone number as <code>&lt;ACCOUNT&gt;</code>. Mask the more specific pattern (phone with "+") first. Also mask <em>before</em> you lowercase or strip punctuation, since those steps can break the patterns. And regex PII masking is never complete: names, addresses, and free-text IDs slip through. For production, combine regex with an NER-based tool (e.g. Microsoft Presidio) and test recall on a labelled sample.</div>
+<p><strong>(c) Normalize domain tokens.</strong> Amounts ("₹1,250", "Rs. 999", "$45.00") → <code>&lt;AMOUNT&gt;</code>; dates → <code>&lt;DATE&gt;</code>; ticket IDs → <code>&lt;TICKET&gt;</code>. This shrinks the vocabulary and stops the model memorizing specific values.</p>
+
+<h3>7. Language detection and multilingual text</h3>
+<p>A bank's support inbox in India, the Gulf, or Europe is multilingual. Before choosing a strategy, measure it: run a language detector over a sample.</p>
+<ul>
+<li><strong>Tools:</strong> <code>langdetect</code> (a port of Google's language-detection library; set <code>DetectorFactory.seed = 0</code> for reproducible results), fastText's <code>lid.176</code> model (fast and accurate, 176 languages), and <code>lingua</code> (good on short text).</li>
+<li><strong>Short text is hard.</strong> "OK thanks" or "card blocked" is too short to identify reliably. Detect on the cleaned body, and treat low-confidence results as "unknown".</li>
+<li><strong>Code-mixing and transliteration</strong>: "mera card block ho gaya hai" is Hindi written in Latin script (Hinglish). Detectors often call it English or Indonesian. This is very common in Indian banking text.</li>
+</ul>
+<p>The three strategies for multilingual classification:</p>
+<div class="table-wrap"><table>
+<tr><th>Strategy</th><th>Pros</th><th>Cons</th></tr>
+<tr><td><strong>Translate to English</strong> first (MT model or LLM), then use one English model</td><td>One model to maintain; reuses English labelled data; readable for English-speaking reviewers</td><td>Extra cost and latency per message; translation errors propagate; data leaves your system if you use an external API</td></tr>
+<tr><td><strong>Multilingual model</strong> (e.g. XLM-R, multilingual sentence embeddings like <code>paraphrase-multilingual-MiniLM-L12-v2</code>)</td><td>One model, no translation step; zero-shot transfer from English labels to other languages</td><td>Usually somewhat weaker than a monolingual model on English; weaker on low-resource languages and code-mixed text</td></tr>
+<tr><td><strong>Per-language models</strong></td><td>Best accuracy for the big languages</td><td>Needs labelled data in each language; N models to monitor; a routing step that can fail</td></tr>
+</table></div>
+
+<h3>8. How much preprocessing do transformers need?</h3>
+<p>Very little. BERT, sentence-transformer models, and LLMs were pretrained on raw-ish text with their own tokenizer. Heavy preprocessing creates a <strong>train/pretrain mismatch</strong>: the model never saw text without stop words, so removing them hands it unnatural input.</p>
+<div class="table-wrap"><table>
+<tr><th>Step</th><th>TF-IDF / BoW</th><th>Transformer (BERT, embeddings, LLM)</th></tr>
+<tr><td>Strip reply chains, signatures, disclaimers, HTML</td><td>Yes</td><td><strong>Yes</strong> (it's noise for any model, and it costs tokens)</td></tr>
+<tr><td>Mask PII</td><td>Yes</td><td><strong>Yes</strong> (compliance; also stops memorization)</td></tr>
+<tr><td>Unicode NFKC, whitespace cleanup</td><td>Yes</td><td>Yes (cheap and harmless)</td></tr>
+<tr><td>Lowercasing</td><td>Usually</td><td>Only if the model is "uncased"; the tokenizer handles it</td></tr>
+<tr><td>Stop-word removal</td><td>Sometimes (keep negations)</td><td><strong>No</strong></td></tr>
+<tr><td>Stemming / lemmatization</td><td>Often helps on small data</td><td><strong>No</strong></td></tr>
+<tr><td>Punctuation removal</td><td>Often</td><td>No ("?" signals a question; "!!" signals urgency)</td></tr>
+<tr><td>Truncation</td><td>Not needed</td><td>Yes: models have a max length (often 128–512 tokens). Keep the start of the customer's message.</td></tr>
+</table></div>
+
+<div class="warn"><strong>Project connection: Artemis LLM cleaning. Expect this question.</strong> Artemis used an LLM to clean and translate emails before embedding them. Interviewers will ask:
+<ul>
+<li>"What did the LLM step do that regex couldn't?" A strong answer names specific cases: extracting the customer's actual request from long threads, translating non-English emails, handling messy formatting that rule-based extraction missed.</li>
+<li>"What did it cost, and did you measure the accuracy gain?" The strong answer is an ablation: classifier macro-F1 with regex-only cleaning vs with LLM cleaning, on the same test set, plus cost per 1,000 emails and added latency. If you didn't measure it, say how you would.</li>
+<li>"Was PII masked <em>before</em> the text went to the LLM?" Banks will care about this a lot. Know which data left which system.</li>
+<li>"Does the LLM ever change the meaning?" For example, dropping a "not" or summarizing away the key detail. A strong answer mentions spot-checking cleaned outputs or measuring agreement.</li>
+</ul>
+You'll build the regex-only alternative today, so you have a concrete comparison point.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week08/day51_cleaning.ipynb</code>. Install: <code>pip install spacy nltk langdetect transformers</code> and <code>python -m spacy download en_core_web_sm</code>.</p>
+
+<div class="card"><h4>Task 1: Generate 20 synthetic support emails (5 min)</h4>
+<p>Run this as-is. It produces realistic messy emails with card numbers, account numbers, amounts, phone numbers, email addresses, sign-offs, quoted replies, and some non-English messages.</p>
+<pre><code>import random
+random.seed(7)
+bodies = [
+    "My card {card} was charged twice ({amt}) at {merchant}. Please refund!",
+    "I have not received my new card yet. It has been 2 weeks.",
+    "I can't log in to the app, it says my password is wrong.",
+    "Please close my account {acct}. I am moving abroad.",
+    "Why was I charged a fee of {amt} for an ATM withdrawal?",
+    "The transfer of {amt} to account {acct} still shows pending.",
+    "My card was stolen yesterday, block it immediately!!",
+    "Je n'ai pas reçu ma carte bancaire. Pouvez-vous vérifier?",
+    "Mi tarjeta fue bloqueada sin motivo. Necesito ayuda.",
+    "What is the exchange rate for USD to EUR today?",
+]
+signoffs = ["Thanks,\n{name}", "Regards\n{name}\nSent from my iPhone", "Best regards,\n{name}\n{phone}",
+            "Cheers, {name}", "{name}"]
+quoted = ["", "", "\n\nOn Tue, 4 Nov 2025 at 09:15, Support <help@bank.com> wrote:\n> Thank you for contacting us.",
+          "\n\n-----Original Message-----\nFrom: noreply@bank.com\nSubject: Your case 12345"]
+names = ["Priya", "Sam O'Neil", "Ana", "Wei", "Fatima"]
+
+def make_email():
+    b = random.choice(bodies).format(
+        card=" ".join(str(random.randint(1000, 9999)) for _ in range(4)),
+        amt=random.choice(["₹1,250", "$45.00", "EUR 300", "Rs. 999"]),
+        merchant=random.choice(["Amazon", "Uber", "Swiggy"]),
+        acct=str(random.randint(10**11, 10**12 - 1)))
+    name = random.choice(names)
+    s = random.choice(signoffs).format(name=name, phone="+91 " + str(random.randint(6*10**9, 10**10 - 1)))
+    email = f"{name.split()[0].lower()}{random.randint(1,99)}@example.com"
+    return f"Hi team,\n\n{b}\nYou can reach me at {email}.\n\n{s}{random.choice(quoted)}"
+
+emails = [make_email() for _ in range(20)]
+print(emails[0])</code></pre></div>
+
+<div class="card"><h4>Task 2: Write <code>clean_email()</code> (20 min)</h4>
+<p>Fill in the regexes and the order of operations. Requirements: NFKC-normalize; cut the quoted reply chain; cut the sign-off and everything after; drop the greeting line; mask emails as <code>&lt;EMAIL&gt;</code>, phones as <code>&lt;PHONE&gt;</code>, 12–16 digit card/account numbers (spaces or hyphens allowed) as <code>&lt;ACCOUNT&gt;</code>, amounts as <code>&lt;AMOUNT&gt;</code>; collapse whitespace; lowercase everything except the placeholder tags.</p>
+<pre><code>import re, unicodedata
+
+REPLY    = re.compile(r"...", re.IGNORECASE | re.MULTILINE)   # "On ... wrote:", "-----Original Message-----", "From:", "> ..."
+SIGNOFF  = re.compile(r"...", re.IGNORECASE | re.MULTILINE | re.DOTALL)
+GREETING = re.compile(r"...", re.IGNORECASE)
+EMAIL    = re.compile(r"...")
+PHONE    = re.compile(r"...")
+CARD_OR_ACCT = re.compile(r"...")
+MONEY    = re.compile(r"...", re.IGNORECASE)
+
+def clean_email(text, lowercase=True):
+    ...
+
+for e in emails[:5]:
+    print(repr(clean_email(e)))</code></pre>
+<p><strong>Expected</strong> (for the first email with the seed above):<br>
+<code>'the transfer of &lt;AMOUNT&gt; to account &lt;ACCOUNT&gt; still shows pending. you can reach me at &lt;EMAIL&gt; .'</code></p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import re, unicodedata
+
+SIGNOFF = re.compile(r"^\s*(thanks|thank you|regards|best regards|kind regards|cheers|sent from my \w+)\b.*",
+                     re.IGNORECASE | re.MULTILINE | re.DOTALL)
+REPLY = re.compile(r"(^\s*On .{0,80}wrote:\s*$|^\s*-{2,}\s*Original Message\s*-{2,}|^\s*From:\s.*$|^\s*>.*$)",
+                   re.IGNORECASE | re.MULTILINE)
+GREETING = re.compile(r"^\s*(hi|hello|dear|good (morning|afternoon|evening))\b[^\n]*\n", re.IGNORECASE)
+EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
+PHONE = re.compile(r"\+\d{1,3}[ -]?\d{10}\b|(?<!\d)\d{10}(?!\d)")   # +CC number, or bare 10 digits
+CARD_OR_ACCT = re.compile(r"\b(?:\d[ -]?){11,15}\d\b")              # 12-16 digits, optional spaces/hyphens
+MONEY = re.compile(r"(?:[$£€₹]|\b(?:usd|eur|gbp|inr|rs\.?)\s?)\s?\d[\d,]*(?:\.\d+)?", re.IGNORECASE)
+
+def strip_quoted(text):
+    m = REPLY.search(text)
+    return text[:m.start()] if m else text
+
+def clean_email(text, lowercase=True):
+    text = unicodedata.normalize("NFKC", text)
+    text = strip_quoted(text)                   # 1. drop the reply chain first
+    text = SIGNOFF.split(text)[0]               # 2. drop the sign-off and everything after it
+    text = GREETING.sub("", text)               #    and the greeting line
+    text = EMAIL.sub(" <EMAIL> ", text)         # 3. mask PII before anything else touches digits
+    text = PHONE.sub(" <PHONE> ", text)         #    phones before accounts: "+91 9876543210" is 12 digits
+    text = CARD_OR_ACCT.sub(" <ACCOUNT> ", text)
+    text = MONEY.sub(" <AMOUNT> ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    if lowercase:   # lowercase every run of text that is not inside a <TAG>
+        text = re.sub(r"[^<>]+(?=<|$)", lambda m: m.group(0).lower(), text)
+    return text</code></pre>
+<p><strong>Known weaknesses</strong> (write these down; they're good interview material): a body line starting with "Thanks for…" will be cut as a sign-off; the French and Spanish emails keep their content but their sign-offs ("Merci", "Gracias") aren't caught; a sign-off of just the name stays in the text; "Subject:" lines inside forwarded mail need their own rule. Every rule-based cleaner has a long tail like this, which is exactly the argument for trying an LLM or a learned extractor, and for measuring whether it's worth it.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Unit-test the PII masking (8 min)</h4>
+<p>Write assertions for edge cases. Make each one pass.</p>
+<pre><code>assert clean_email("Card 4111 1111 1111 1111 blocked") == "card <ACCOUNT> blocked"
+assert clean_email("Card 4111-1111-1111-1111 blocked") == "card <ACCOUNT> blocked"
+assert clean_email("Acct 123456789012, phone 9876543210") == "acct <ACCOUNT> , phone <PHONE>"
+assert "<PHONE>" in clean_email("Call +91 9876543210 now")
+assert "12345678901234567890" in clean_email("Ref 12345678901234567890")   # 20 digits: NOT a card
+assert "１２３４" not in clean_email("Card １２３４ ５６７８ ９０１２ ３４５６")    # full-width digits
+print("all PII tests passed")</code></pre>
+<p>Why does the full-width test pass? Because NFKC turns full-width digits into ASCII before the regex runs. Comment out the normalize line and watch it fail.</p></div>
+
+<div class="card"><h4>Task 4: Lemmatize with spaCy and detect language (10 min)</h4>
+<pre><code>import spacy
+from langdetect import detect, DetectorFactory
+DetectorFactory.seed = 0                      # langdetect is random without this
+nlp = spacy.load("en_core_web_sm", disable=["parser", "ner"])
+
+def lemmatize(text):
+    # TODO: return the lemmas joined by spaces, skipping whitespace tokens,
+    #       and keep placeholder tags like <ACCOUNT> intact
+
+cleaned = [clean_email(e) for e in emails]
+for c in cleaned[:6]:
+    print(detect(c), "|", lemmatize(c))</code></pre>
+<p><strong>What to observe:</strong> "charged" → "charge", "has been" → "have be", "received" → "receive". The French and Spanish emails get "fr" and "es", but the English spaCy model produces nonsense lemmas for them. That's why language detection comes <em>before</em> language-specific steps.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>TAG = re.compile(r"<[A-Z]+>")
+def lemmatize(text):
+    parts, out = TAG.split(text), []
+    tags = TAG.findall(text)
+    for i, chunk in enumerate(parts):
+        out += [t.lemma_ for t in nlp(chunk) if not t.is_space]
+        if i < len(tags):
+            out.append(tags[i])
+    return " ".join(out)</code></pre>
+<p>Splitting on the tags first stops spaCy from breaking <code>&lt;ACCOUNT&gt;</code> into "&lt;", "ACCOUNT", "&gt;" and lowercasing it.</p></div></details></div>
+
+<div class="card"><h4>Task 5: See what a transformer tokenizer does with raw vs cleaned text (7 min)</h4>
+<pre><code>from transformers import AutoTokenizer
+tok = AutoTokenizer.from_pretrained("bert-base-uncased")
+raw = emails[0]
+for name, text in [("raw", raw), ("clean", clean_email(raw)), ("clean+lemma", lemmatize(clean_email(raw)))]:
+    ids = tok(text)["input_ids"]
+    print(f"{name:12} {len(ids):4} tokens  {tok.convert_ids_to_tokens(ids)[:25]}")</code></pre>
+<p><strong>What to observe:</strong> the raw email spends most of its tokens on the greeting, sign-off and quoted reply. Cleaning cuts the token count roughly in half (69 → 26 tokens for the first email), which is the real win for transformers (cost and truncation). Lemmatizing changes "shows" to "show" and "pending" stays; it doesn't save tokens and makes the text less natural. Also note how <code>&lt;ACCOUNT&gt;</code> becomes three tokens ("&lt;", "account", "&gt;"); for a fine-tuned model you can add it as a special token with <code>tok.add_tokens([...])</code>.</p></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards to <code>flashcards.md</code>, for example: "Stem vs lemma of 'studies' and 'better'", "Which preprocessing steps hurt BERT?", "Why mask phones before card numbers?"</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Stemming vs lemmatization?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Both reduce inflected words to a shared base so variants count as one feature. Stemming uses suffix-stripping rules with no dictionary, like the Porter stemmer: it's fast, but the output may not be a word ("studies" → "studi") and it can over-merge ("universe" and "university" both become "univers") or miss irregular forms ("better" stays "better"). Lemmatization uses a vocabulary and the part of speech to return the dictionary form: "studies" → "study", "better" → "good" as an adjective, "ran" → "run". It's slower and needs a tagger, but it's more precise and readable.</p>
+<p>I'd use stemming for quick search or TF-IDF baselines, lemmatization when features need to be interpretable or merging needs to be precise, and neither for transformer models, which work on subwords and benefit from the original word forms.</p></div></details></div>
+
+<div class="q"><strong>2. Should you remove stop words for sentiment analysis?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Generally no, at least not with a standard list. Standard lists, including scikit-learn's and NLTK's, contain negations and intensifiers like "not", "no", "never", "very", "against". Removing them turns "not good" into "good" and "I have not received my refund" into "received refund", which flips the meaning. If I'm using a bag-of-words model and want to cut noise, I'd use a custom list that keeps negations, add bigrams so "not received" is a feature, or rely on TF-IDF and max_df to down-weight common words. For transformer models, I wouldn't remove anything: they use function words as context.</p></div></details></div>
+
+<div class="q"><strong>3. You used an LLM to clean emails. What's a cheaper alternative, and what are the trade-offs?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The cheaper alternative is a rule-based cleaner: regex to strip reply chains, signatures and disclaimers, regex plus an NER-based PII tool to mask personal data, and a dedicated translation model (or a multilingual embedding model) instead of LLM translation. A middle option is a small learned extractor, for example a classifier that labels each line of an email as "customer content" or "boilerplate", trained on a few hundred annotated emails.</p>
+<p>Trade-offs: the rule-based path is near-free, fast (sub-millisecond), deterministic, auditable, and keeps data in-house. But it has a long tail of formats it misses, and it needs maintenance as templates change. The LLM handles messy and unusual formats and translation in one step, but it adds cost per email, latency, possible rate limits, and the risk of changing the meaning (dropping a negation). It may also send customer data to an external provider unless it's hosted internally.</p>
+<p>The right answer is empirical: run both on the same labelled test set, compare downstream macro-F1, and compute cost per 1,000 emails. A common good design is hybrid: rules for the 80% of emails with standard structure, and the LLM only for long threads, non-English emails, or cases where the rules leave too little text.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) How would you make sure PII never reaches an external LLM API?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Defense in depth. Mask with regex for structured identifiers (card, account, IBAN, phone, email) and with an NER-based tool for names and addresses, before the API call, in a single shared function that every caller has to use. Replace values with typed placeholders, and keep a reversible mapping on our side if the output needs to be re-filled. Measure the masker's recall on a labelled sample of real emails, and add test cases for every leak found. Log only masked text. Contractually, use an enterprise endpoint with no training on our data and a known retention period, or host an open model internally for the most sensitive flows. Finally, run a periodic audit that scans outgoing payloads for PII patterns.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> Give the Porter stem and the lemma of "studies" and "better".
+<details><summary>Answer</summary><div class="answer">"studies": stem <strong>studi</strong>, lemma <strong>study</strong>. "better": stem <strong>better</strong> (no rule applies), lemma <strong>good</strong> when it's an adjective ("grades got better") or <strong>well</strong> when it's an adverb ("she sings better"). Lemmatization needs the part of speech and a dictionary to handle irregular forms; stemming only strips suffixes.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why does lowercasing hurt for some tasks, such as NER?
+<details><summary>Answer</summary><div class="answer">Capitalization is a strong signal for named entities: "Apple" (company) vs "apple" (fruit), "US" (country) vs "us" (pronoun), "Chase" (bank) vs "chase" (verb). Lowercasing removes that signal, so the model can't tell them apart from case. It also loses emphasis ("VERY angry") and codes like "IBAN" or "UPI". That's why cased models such as <code>bert-base-cased</code> are preferred for NER.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a regex that masks 12–16 digit numbers. Then make it also catch numbers written with spaces or hyphens, like "4111 1111 1111 1111".
+<details><summary>Answer</summary><div class="answer">
+<p>Unbroken digits: <code>re.sub(r"\b\d{12,16}\b", "&lt;ACCOUNT&gt;", text)</code>. The <code>\b</code> boundaries stop it from matching 12 digits inside a longer 20-digit reference.</p>
+<p>With separators: <code>r"\b(?:\d[ -]?){11,15}\d\b"</code>: a digit optionally followed by a space or hyphen, 11–15 times, then a final digit, so 12–16 digits in total. Test it: "123456789012" matches, "12345678901" (11 digits) doesn't, a 17-digit run doesn't, and "1234-5678-9012-3456" matches. Mask phone numbers with a "+" country code first, because "+91 9876543210" also has 12 digits.</p></div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> 30% of your support emails are non-English. List 3 options and their trade-offs.
+<details><summary>Answer</summary><div class="answer">
+<p>(1) <strong>Translate to English, then use one English model.</strong> One model and one label set, reuses English training data, reviewers can read everything. Costs: translation cost and latency, translation errors propagate, data may leave your environment with an external API.</p>
+<p>(2) <strong>One multilingual model</strong> (XLM-R fine-tuned, or multilingual sentence embeddings + a classifier). No translation step, and labels in one language transfer to others. Costs: often slightly weaker on English, weaker on low-resource languages and code-mixed text like Hinglish.</p>
+<p>(3) <strong>Per-language models.</strong> Best accuracy for high-volume languages. Costs: needs labelled data per language, N models to monitor, and the language router becomes a failure point.</p>
+<p>First, measure: which languages, what volume each, and per-language F1 for each option on a labelled sample. A common choice is a multilingual model, with translation as a fallback for low-confidence cases.</p></div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <code>"café" == "café"</code> returns <code>False</code> in your pipeline. What happened, and what's the fix?
+<details><summary>Answer</summary><div class="answer">One string uses the precomposed character U+00E9, the other uses "e" + the combining acute accent U+0301. They render identically but are different code-point sequences. Fix: apply <code>unicodedata.normalize("NFC", s)</code> (or NFKC, which also folds ligatures, full-width characters and odd spaces) to all text at ingestion, before tokenizing or matching.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> You're moving an email classifier from TF-IDF + logistic regression to a fine-tuned BERT. Which preprocessing steps do you keep, and which do you drop?
+<details><summary>Answer</summary><div class="answer">Keep: reply-chain/signature/disclaimer removal, PII masking, unicode normalization and whitespace cleanup, and add truncation to the model's maximum length (keeping the start of the customer's text). Drop: stop-word removal, stemming/lemmatization, punctuation removal, and manual lowercasing (use the tokenizer of an uncased model if you want case-insensitivity). BERT was pretrained on natural text and uses function words, word forms and punctuation as signal, so those steps create a mismatch and lose information.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> The bert-base-uncased tokenizer turns "chargeback" into ["charge", "##back"] and "txn" into ["tx", "##n"]. How many tokens (without [CLS]/[SEP]) does "chargeback for txn" become? What does "##" mean?
+<details><summary>Answer</summary><div class="answer">charge, ##back, for, tx, ##n = <strong>5 tokens</strong> for 3 words. "##" marks a piece that continues the previous token, with no space before it, so the tokenizer can reassemble the original words. Rare and domain words split into more pieces, which raises token counts (and LLM cost) for jargon-heavy text.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://nlp.stanford.edu/IR-book/html/htmledition/stemming-and-lemmatization-1.html">Manning et al., Introduction to IR: Stemming and lemmatization</a> <span class="src">(section 2.2.4; the Porter rules and the over/under-stemming trade-off)</span></li>
+<li><a href="https://spacy.io/usage/linguistic-features">spaCy: Linguistic features</a> <span class="src">(the "Tokenization" and "Lemmatization" sections)</span></li>
+<li><a href="https://docs.python.org/3/library/unicodedata.html">Python <code>unicodedata</code> docs</a> <span class="src">(the <code>normalize</code> function and the four normal forms)</span></li>
+<li><a href="https://huggingface.co/learn/llm-course/chapter2/4">Hugging Face course: Tokenizers</a> <span class="src">(word vs character vs subword tokenization)</span></li>
+<li><a href="https://microsoft.github.io/presidio/">Microsoft Presidio</a> <span class="src">(how production PII detection combines regex, NER and checksums)</span></li>
+<li><a href="https://docs.python.org/3/howto/regex.html">Python Regular Expression HOWTO</a> <span class="src">(lookaheads, lookbehinds and flags used in today's cleaner)</span></li>
+</ul>
+
+<div class="pager"><a href="day-50.html">← Day 50: RNNs, LSTMs, GRUs &amp; choosing architectures</a><a href="day-52.html">Day 52: Bag of Words &amp; TF-IDF →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 51 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

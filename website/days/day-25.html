@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 25 · XGBoost deep dive</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-26.html">Day 26 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 4 · Trees &amp; boosting · Week 4</p>
+<h1>Day 25: XGBoost deep dive</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Gradient boosting</span><span class="pill">Your resume model: Artemis</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="25"> Mark Day 25 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: objective, g/h, leaf weight, gain, split finding, missing values, hyperparameters, early stopping, multi-class, tuning</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<div class="warn"><strong>Why today matters more than most.</strong> XGBoost is on your resume (Artemis). An interviewer who sees it will assume you can derive the leaf weight, explain the gain formula, say exactly how missing values are handled, and justify your hyperparameters. Today is the day to make that true. Do the hand calculations; don't just read them.</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 24 flashcards (pseudo-residuals, shrinkage)</td></tr>
+<tr><td>45 min</td><td>Read the 10 sections. Derive w* = −G/(H+λ) yourself on paper, then redo the gain and missing-value examples.</td></tr>
+<tr><td>40 min</td><td>Practice tasks 1–4: early stopping, structured tuning with a log, missing values, inspecting trees</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud (especially Q3, about Artemis)</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>XGBoost's regularized objective and what γ, λ and α each penalize.</li>
+<li>Why it uses a second-order (Newton) approximation, and what g and h are for squared and logistic loss.</li>
+<li>The optimal leaf weight w* = −G/(H+λ) and the split gain formula, with numbers.</li>
+<li>How it learns a default direction for missing values.</li>
+<li>What every key hyperparameter does, what <code>min_child_weight</code> means in hessian terms, and a sensible tuning order.</li>
+<li>How early stopping and <code>multi:softprob</code> work in the xgboost ≥ 2 Python API.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. What XGBoost adds to plain gradient boosting</h3>
+<p>XGBoost ("eXtreme Gradient Boosting", Chen &amp; Guestrin, 2016) is gradient boosting with trees, engineered and regularized. Conceptually it's yesterday's algorithm with four upgrades: a regularized objective, a second-order (Newton) step, a split criterion derived from that objective, and serious systems engineering. Its success on Kaggle and in industry (fraud, credit, ranking, ads) came from getting all four right at once.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Classic GBM (Friedman / sklearn GradientBoosting)</th><th>XGBoost</th></tr>
+<tr><td>Step</td><td>First-order: fit tree to gradients</td><td>Second-order: uses gradients <em>and</em> hessians (Newton step)</td></tr>
+<tr><td>Regularization</td><td>Shrinkage, depth, leaf size</td><td>Plus explicit γ·(#leaves) + ½λ‖w‖² + α‖w‖₁ in the objective</td></tr>
+<tr><td>Split criterion</td><td>Impurity (MSE) on residuals</td><td>Gain derived from the regularized objective; splits with gain &lt; 0 after γ are pruned</td></tr>
+<tr><td>Missing values</td><td>Must impute (older sklearn)</td><td>Learns a default direction per split</td></tr>
+<tr><td>Split finding</td><td>Exact, sorted</td><td>Exact, approximate (weighted quantile sketch), or histogram (<code>hist</code>, the default since 2.0)</td></tr>
+<tr><td>Subsampling</td><td>Rows</td><td>Rows, and columns per tree / level / node</td></tr>
+<tr><td>Engineering</td><td>Single-threaded</td><td>Parallel split search, cache-aware, out-of-core, GPU (<code>device="cuda"</code>), distributed (Spark, Dask)</td></tr>
+</table></div>
+
+<h3>2. The regularized objective</h3>
+<p>After t rounds the model is a sum of trees, ŷᵢ = Σₖ fₖ(xᵢ). XGBoost minimizes loss <em>plus</em> a complexity penalty for every tree:</p>
+<div class="formula">Obj = Σᵢ l(yᵢ, ŷᵢ)  +  Σₖ Ω(fₖ)
+
+Ω(f) = γ·T  +  ½·λ·Σⱼ wⱼ²  (+ α·Σⱼ |wⱼ|)
+
+  T  = number of leaves in the tree
+  wⱼ = the value (score) output by leaf j
+  γ  = cost per leaf       → discourages extra splits        (param: gamma / min_split_loss)
+  λ  = L2 on leaf values   → shrinks leaf outputs toward 0   (param: reg_lambda, default 1)
+  α  = L1 on leaf values   → can zero out small leaves       (param: reg_alpha, default 0)</div>
+<p><strong>Intuition.</strong> A tree is "complex" if it has many leaves (γ) or if its leaves output extreme values (λ, α). A leaf that says "add +4.0 to the log-odds" based on three rows is a confident claim from little evidence; λ pulls it toward 0. This is the same ridge/lasso idea as Day 17, applied to leaf outputs instead of regression coefficients.</p>
+<p>Note what's penalized: <em>leaf values</em>, not features. XGBoost's λ is not feature selection. Its effect is closer to "add λ pseudo-observations with zero gradient to every leaf", which damps leaves with little data.</p>
+
+<h3>3. The second-order trick: g and h</h3>
+<p>At round t we add a new tree f to the current predictions ŷ⁽ᵗ⁻¹⁾. The objective for that tree is:</p>
+<div class="formula">Obj⁽ᵗ⁾ = Σᵢ l( yᵢ, ŷᵢ⁽ᵗ⁻¹⁾ + f(xᵢ) ) + Ω(f)</div>
+<p>For a general loss that's hard to optimize over tree structures. So XGBoost replaces each loss term by its <strong>second-order Taylor expansion</strong> around the current prediction:</p>
+<div class="formula">l(y, ŷ + f) ≈ l(y, ŷ) + g·f + ½·h·f²
+
+  gᵢ = ∂l/∂ŷ    at ŷᵢ⁽ᵗ⁻¹⁾      (gradient: which way and how hard to push)
+  hᵢ = ∂²l/∂ŷ²  at ŷᵢ⁽ᵗ⁻¹⁾      (hessian: how curved the loss is, i.e. how confident the step can be)</div>
+<p>The constant l(y, ŷ) doesn't depend on the new tree, so drop it. Now every loss looks like a simple quadratic in f, characterized by just two numbers per row. <strong>That's why XGBoost supports any twice-differentiable loss</strong>: you hand it gᵢ and hᵢ, and the tree-building code never needs to know which loss it is.</p>
+<div class="table-wrap"><table>
+<tr><th>Loss</th><th>Prediction ŷ is</th><th>gᵢ</th><th>hᵢ</th></tr>
+<tr><td>Squared error ½(y − ŷ)²</td><td>the value</td><td>ŷ − y</td><td>1</td></tr>
+<tr><td>Logistic (binary:logistic)</td><td>log-odds; p = σ(ŷ)</td><td>p − y</td><td>p(1 − p)</td></tr>
+<tr><td>Softmax (multi:softprob), class k</td><td>K scores; pₖ = softmax</td><td>pₖ − yₖ</td><td>pₖ(1 − pₖ) (XGBoost multiplies this by 2 internally)</td></tr>
+</table></div>
+<p><strong>Sign convention:</strong> g is the gradient, <em>not</em> the negative gradient. So g is negative when the prediction is too low. Yesterday's pseudo-residual was −g. For a fraud case (y = 1) scored p = 0.2: g = −0.8 (push up hard), h = 0.16.</p>
+<p><strong>Why bother with h?</strong> A first-order method knows the direction but has to guess the step size (via line search or a fixed learning rate). The second derivative gives the curvature, so the step is a Newton step: −g/h. For logistic loss, h = p(1−p) is small when the model is already confident (p near 0 or 1) and largest at p = 0.5. Rows the model is unsure about carry more "weight" in deciding the leaf value. That is also why the hessian is the natural measure of "how much data is in a leaf" (section 8).</p>
+
+<h3>4. The optimal leaf weight w* = −G/(H + λ)</h3>
+<p>Fix a tree structure. Every row lands in exactly one leaf, and the tree outputs wⱼ for all rows in leaf j. Let Iⱼ be the rows in leaf j, and sum their gradients and hessians:</p>
+<div class="formula">Gⱼ = Σ_{i∈Iⱼ} gᵢ          Hⱼ = Σ_{i∈Iⱼ} hᵢ</div>
+<p>Plug f(xᵢ) = wⱼ into the approximate objective (α = 0 for now) and group by leaf:</p>
+<div class="formula">Obj ≈ Σⱼ [ Gⱼ·wⱼ + ½·(Hⱼ + λ)·wⱼ² ]  +  γ·T</div>
+<p>Each leaf is an independent quadratic in wⱼ. Set the derivative to zero: Gⱼ + (Hⱼ + λ)wⱼ = 0.</p>
+<div class="formula">wⱼ* = − Gⱼ / (Hⱼ + λ)
+
+Obj* = − ½ · Σⱼ Gⱼ² / (Hⱼ + λ)  +  γ·T          ← the "structure score" (lower is better)</div>
+<p><strong>Read the formula.</strong> Without λ, w* = −G/H is exactly a Newton step: for squared loss (h = 1) it's the mean residual in the leaf, the same as sklearn's GBM. λ adds to the denominator, shrinking the weight, and the shrinkage matters most when H is small (few rows or very confident rows). Then the learning rate η multiplies w* before it's added to the model.</p>
+<p><strong>Worked example (squared loss).</strong> A leaf holds 3 rows with gradients −2, −4, −3 (so the model is under-predicting by 2, 4, 3), h = 1 each, λ = 1.</p>
+<div class="formula">G = −2 − 4 − 3 = −9      H = 3
+w* = −(−9) / (3 + 1) = 9/4 = 2.25
+(without λ: 9/3 = 3.0, the mean residual; λ = 1 shrinks it by 25%)
+With η = 0.3, each row's prediction rises by 0.3 × 2.25 = 0.675 this round.</div>
+<p><strong>With L1 (α &gt; 0):</strong> the weight becomes soft-thresholded: w* = −sign(G)·max(|G| − α, 0)/(H + λ). With α = 2 above: (9 − 2)/4 = 1.75. If |G| ≤ α, the leaf outputs exactly 0.</p>
+<p><strong>λ in action with a tiny leaf:</strong> one row with g = −0.5, h = 0.25 (logistic loss, p = 0.5). λ = 0 → w = 2.0 (a huge log-odds jump from one example). λ = 1 → 0.4. λ = 10 → 0.049. That's λ preventing a single row from dictating a leaf.</p>
+
+<h3>5. The split gain formula</h3>
+<p>To decide whether to split a leaf into left (L) and right (R) children, compare the structure score before and after. Using Obj* from above:</p>
+<div class="formula">Gain = ½ · [ G_L²/(H_L+λ)  +  G_R²/(H_R+λ)  −  (G_L+G_R)²/(H_L+H_R+λ) ]  −  γ
+         ^ left score        ^ right score        ^ score if we don't split       ^ cost of one extra leaf</div>
+<p>The tree builder evaluates this for every candidate (feature, threshold) and picks the largest. If the best gain is negative, the split isn't worth its γ, and the node stays a leaf. In practice XGBoost grows to <code>max_depth</code> and then prunes back bottom-up any split whose gain is below 0, so a weak split that enables a strong one below it can survive.</p>
+<p><strong>Worked example (logistic loss).</strong> Round 1, every row starts at p = 0.5, so g = p − y = −0.5 for y = 1, +0.5 for y = 0, and h = 0.25 for every row. Six rows with labels [1, 1, 1, 0, 0, 1]. λ = 1, γ = 0.</p>
+<div class="formula">Candidate split A: left = rows 1–3 (labels 1,1,1), right = rows 4–6 (labels 0,0,1)
+  G_L = −1.5, H_L = 0.75        G_R = 0.5 + 0.5 − 0.5 = 0.5, H_R = 0.75
+  G   = −1.0, H   = 1.5
+
+  left score  = 1.5² / 1.75 = 1.286
+  right score = 0.5² / 1.75 = 0.143
+  parent      = 1.0² / 2.5  = 0.400
+  Gain = ½ (1.286 + 0.143 − 0.400) = 0.514
+
+  Leaf weights: w_L = 1.5/1.75 = 0.857,  w_R = −0.5/1.75 = −0.286
+  (unsplit leaf would be w = 1.0/2.5 = 0.4)
+
+Candidate split B: left = rows 1–4, right = rows 5–6  →  Gain = 0.050</div>
+<p>Split A wins. With γ = 0.6, its gain becomes 0.514 − 0.6 &lt; 0 and the split would be pruned. That's how γ works: it's the minimum loss reduction (in units of the objective) a split must achieve. Its scale depends on the loss and the number of rows, so tune it relative to the gains you actually see (inspect them with <code>trees_to_dataframe()</code>, Task 4).</p>
+<div class="note"><strong>Compare with Day 22:</strong> the gain formula has the same shape as Gini gain (children's scores minus parent's score) but it's derived from the actual loss being optimized, with regularization built in. The split criterion and the leaf values come from the <em>same</em> objective, which is part of why XGBoost behaves consistently across losses.</div>
+
+<h3>6. Finding splits fast: exact, approximate and histogram</h3>
+<ul>
+<li><strong>Exact greedy</strong> (<code>tree_method="exact"</code>): sort each feature, scan every threshold, accumulating G_L and H_L. Precise, but slow for large data.</li>
+<li><strong>Approximate</strong> (<code>"approx"</code>): propose candidate thresholds at quantiles of each feature. XGBoost's twist is the <strong>weighted quantile sketch</strong>: quantiles are weighted by hᵢ, because the objective is a sum of hᵢ-weighted squared terms. Regions where the model is uncertain get finer thresholds.</li>
+<li><strong>Histogram</strong> (<code>"hist"</code>, default in xgboost ≥ 2.0): bucket each feature once into at most <code>max_bin</code> (default 256) bins and sum g and h per bin. Splits are then found by scanning bins. Much faster and lower memory, with negligible accuracy loss. Same idea as LightGBM (Day 26). A neat trick: the histogram of one child can be computed as parent minus sibling.</li>
+</ul>
+<p>Within a tree, the search over features runs in parallel across CPU threads. Trees themselves are still built sequentially; that part of boosting can't be parallelized.</p>
+
+<h3>7. Sparsity-aware split finding: how XGBoost handles missing values</h3>
+<p>Real data has gaps: income not reported, no previous loan, a one-hot matrix that's 99% zeros. XGBoost treats missing entries (NaN by default, or whatever you pass as <code>missing=</code>) specially:</p>
+<ol>
+<li>When evaluating splits on feature j, it only iterates over rows where xⱼ is <em>present</em>. That's why it's fast on sparse data.</li>
+<li>For each candidate threshold, it tries sending <strong>all missing rows left</strong>, then <strong>all missing rows right</strong>, and computes the gain both ways (the missing rows' G and H are just added to one side).</li>
+<li>It keeps the better option and stores it as that node's <strong>default direction</strong>.</li>
+<li>At prediction time, a row with xⱼ missing follows the default direction at that node. Different nodes can have different default directions.</li>
+</ol>
+<p><strong>Worked example.</strong> Take split A from section 5 (6 rows with the feature present) and add 2 rows where the feature is missing, both with y = 0 (g = +0.5, h = 0.25 each, so G_miss = 1.0, H_miss = 0.5). Total G = 0, H = 2.0.</p>
+<div class="formula">Missing → left:  G_L = −1.5 + 1.0 = −0.5, H_L = 1.25;  G_R = 0.5, H_R = 0.75
+  Gain = ½ [ 0.25/2.25 + 0.25/1.75 − 0/3 ] = 0.127
+
+Missing → right: G_L = −1.5, H_L = 0.75;  G_R = 0.5 + 1.0 = 1.5, H_R = 1.25
+  Gain = ½ [ 2.25/1.75 + 2.25/2.25 − 0 ] = 1.143      ← chosen; default direction = right</div>
+<p>The missing rows (both y = 0) look like the right-hand group, which has more y = 0 rows, so they're routed there. The model has <em>learned</em> what missingness means for this split.</p>
+<div class="warn"><strong>Pitfalls with missing values.</strong>
+<ul>
+<li>If no training rows were missing for a feature, the default direction is arbitrary (left). Missing values that first appear in production get routed somewhere meaningless. Monitor missing rates.</li>
+<li>Missingness learned from training is a pattern like any other. If missingness is caused by a pipeline bug that will be fixed, the model's behaviour changes when it's fixed.</li>
+<li>In the sklearn API, zeros in a <em>dense</em> array are values, not missing. In a scipy <em>sparse</em> matrix, absent entries are treated as missing. One-hot via sparse matrices therefore uses the missing-value path for zeros, which is exactly what makes sparse data fast.</li>
+<li>Don't impute with a sentinel like −999 and also leave NaNs; pick one convention.</li>
+</ul></div>
+
+<h3>8. Shrinkage, subsampling, and the key hyperparameters</h3>
+<p>Beyond the objective, XGBoost uses yesterday's regularizers: shrinkage (<code>eta</code>/<code>learning_rate</code>) and stochastic subsampling of rows <em>and columns</em>. Column subsampling comes from random forests: it decorrelates trees and speeds training.</p>
+<div class="table-wrap"><table>
+<tr><th>Parameter (sklearn name)</th><th>Native name</th><th>What it does</th><th>Typical range</th></tr>
+<tr><td><code>learning_rate</code></td><td>eta</td><td>Multiplies each tree's w*. Lower = more trees, usually better generalization.</td><td>0.01–0.3 (default 0.3)</td></tr>
+<tr><td><code>n_estimators</code></td><td>num_boost_round</td><td>Max trees; set high and use early stopping.</td><td>100–5000</td></tr>
+<tr><td><code>max_depth</code></td><td></td><td>Tree depth = max interaction order. Biggest complexity knob.</td><td>3–10 (default 6)</td></tr>
+<tr><td><code>min_child_weight</code></td><td></td><td>Minimum <strong>sum of hessians</strong> H in a child. Splits producing a lighter child are not allowed.</td><td>1–20 (default 1)</td></tr>
+<tr><td><code>gamma</code></td><td>min_split_loss</td><td>γ: minimum gain to keep a split (leaf cost).</td><td>0–5 (default 0)</td></tr>
+<tr><td><code>reg_lambda</code></td><td>lambda</td><td>λ: L2 on leaf weights.</td><td>0.1–10 (default 1)</td></tr>
+<tr><td><code>reg_alpha</code></td><td>alpha</td><td>α: L1 on leaf weights.</td><td>0–5 (default 0)</td></tr>
+<tr><td><code>subsample</code></td><td></td><td>Fraction of rows sampled per tree.</td><td>0.5–1.0</td></tr>
+<tr><td><code>colsample_bytree</code> / <code>_bylevel</code> / <code>_bynode</code></td><td></td><td>Fraction of features per tree / depth level / split (they multiply).</td><td>0.3–1.0</td></tr>
+<tr><td><code>scale_pos_weight</code></td><td></td><td>Multiplies g and h of positive rows (binary imbalance; Day 27).</td><td>≈ #neg / #pos as a start</td></tr>
+<tr><td><code>max_delta_step</code></td><td></td><td>Caps |w| per leaf; helps logistic loss with extreme imbalance.</td><td>0 (off) or 1–10</td></tr>
+<tr><td><code>tree_method</code>, <code>max_bin</code>, <code>device</code></td><td></td><td>Split algorithm, histogram resolution, CPU/GPU.</td><td>"hist", 256, "cpu"/"cuda"</td></tr>
+</table></div>
+<p><strong><code>min_child_weight</code> in hessian terms.</strong> For squared loss h = 1, so H = number of rows, and min_child_weight = 5 means "at least 5 rows per leaf". For logistic loss h = p(1−p), which is at most 0.25:</p>
+<div class="formula">rows near p = 0.5:  h = 0.25    →  min_child_weight = 1 needs ≥ 4 rows
+rows near p = 0.01: h ≈ 0.0099  →  min_child_weight = 1 needs ≥ 102 rows</div>
+<p>So on an imbalanced problem, once the model confidently scores most rows as negative, those rows contribute tiny hessians, and min_child_weight automatically demands many more rows before a leaf can isolate them. It's a <em>confidence-weighted</em> minimum leaf size. If you raise <code>scale_pos_weight</code>, positive rows get heavier hessians and leaves of positives become easier to form.</p>
+
+<h3>9. Early stopping (xgboost ≥ 2 API)</h3>
+<p>Choosing n_estimators by hand is wasteful. Instead: hold out a validation set, evaluate the metric after every round, and stop when it hasn't improved for <code>early_stopping_rounds</code> rounds. In xgboost ≥ 2, <code>early_stopping_rounds</code> and <code>eval_metric</code> are <strong>constructor</strong> arguments (passing them to <code>fit()</code> is deprecated/removed):</p>
+<pre><code>import xgboost as xgb
+model = xgb.XGBClassifier(
+    n_estimators=2000, learning_rate=0.05, max_depth=4,
+    tree_method="hist", enable_categorical=True,      # pandas 'category' columns used natively
+    eval_metric="auc", early_stopping_rounds=50, random_state=0)
+model.fit(X_tr, y_tr, eval_set=[(X_va, y_va)], verbose=False)
+print(model.best_iteration, model.best_score)
+model.predict_proba(X_te)        # automatically uses trees 0..best_iteration</code></pre>
+<ul>
+<li>If you pass several eval sets, the <em>last</em> one is used for stopping. Don't put the training set last.</li>
+<li>The validation set used for early stopping is now partly "used". Report final performance on a separate test set, or use the best iteration from CV.</li>
+<li>To refit on all data, use roughly <code>best_iteration × (1 + validation fraction)</code> trees, or average the best iterations across CV folds (<code>xgb.cv</code> does this).</li>
+<li>Pick a stopping metric that matches the business goal: <code>aucpr</code> for rare fraud, <code>mlogloss</code> for multi-class probabilities.</li>
+</ul>
+
+<h3>10. Multi-class: <code>multi:softprob</code></h3>
+<p>For K classes, XGBoost keeps K raw scores per row and applies softmax. <strong>Each boosting round grows K trees</strong>, one per class, each fitted to that class's g = pₖ − yₖ and h. With 3 classes and 50 rounds you get 150 trees.</p>
+<ul>
+<li><code>multi:softprob</code> outputs the full probability matrix (n × K). The sklearn <code>XGBClassifier</code> uses it automatically when y has more than 2 classes, and infers <code>num_class</code>.</li>
+<li><code>multi:softmax</code> outputs only the argmax class. Prefer softprob: you need probabilities for thresholds, abstention, calibration and top-k metrics.</li>
+<li>Metrics: <code>mlogloss</code> (proper, smooth; good for early stopping) or <code>merror</code>.</li>
+<li>Class labels must be 0 … K−1 integers (use <code>LabelEncoder</code>).</li>
+</ul>
+<div class="warn"><strong>Interview trap / project connection (Artemis).</strong> Artemis classified emails into many categories, so it was almost certainly multi-class softprob. Expect these probes:
+<ul>
+<li>"How many trees did your final model have?" (rounds × classes; it explains model size and latency.)</li>
+<li>"What did you do with the probabilities?" A strong answer uses the max softprob for a confidence threshold: below it, route to a human or fall back to an LLM. Mention that boosted probabilities may need calibration before thresholding (Day 19).</li>
+<li>"What was your early-stopping metric and validation scheme?" If emails from the same thread or customer could land in both train and validation, the stopping point is optimistic.</li>
+<li>"Which hyperparameters did you tune, and in what order?" Have a concrete answer, e.g. the order in section 11.</li>
+</ul></div>
+
+<h3>11. A tuning order that works</h3>
+<p>Hyperparameters interact, but not all equally. A practical sequence that converges fast (always with early stopping on, so n_estimators takes care of itself):</p>
+<ol>
+<li><strong>Fix</strong> learning_rate = 0.05–0.1, n_estimators = 2000, early stopping 50. Pick the right objective and eval metric.</li>
+<li><strong>Tree structure:</strong> <code>max_depth</code> × <code>min_child_weight</code> (e.g. depth {3, 4, 6, 8} × mcw {1, 5, 10}). Biggest effect.</li>
+<li><strong>Randomness:</strong> <code>subsample</code> × <code>colsample_bytree</code> ({0.6, 0.8, 1.0} each).</li>
+<li><strong>Regularization:</strong> <code>reg_lambda</code>, <code>gamma</code>, (<code>reg_alpha</code>).</li>
+<li><strong>Finally</strong> lower the learning rate (e.g. 0.02) and let early stopping choose more trees. Small but reliable gain.</li>
+</ol>
+<p>Or hand steps 2–4 to Optuna (Day 20) with early stopping inside each trial. Either way, <strong>log every step</strong>: params, best iteration, validation score. That log is your answer to "how did you tune it?".</p>
+<div class="warn"><strong>Small validation sets make tuning noisy.</strong> On German Credit (1,000 rows), a 200-row validation AUC (60 positives) has a standard error around ±0.04. Most "improvements" from tuning will be within noise. Use CV (<code>xgb.cv</code> or sklearn CV with early stopping inside folds) for small data, and report the spread.</div>
+<p><strong>Diagnosing with train vs validation curves:</strong></p>
+<div class="table-wrap"><table>
+<tr><th>Symptom</th><th>Likely cause</th><th>Knobs</th></tr>
+<tr><td>Train AUC ≫ val AUC</td><td>Overfitting</td><td>↓ max_depth, ↑ min_child_weight, ↑ λ / γ, ↓ subsample / colsample, ↓ eta + early stopping</td></tr>
+<tr><td>Both low, close together</td><td>Underfitting</td><td>↑ max_depth, ↓ regularization, more trees, better features</td></tr>
+<tr><td>Val metric noisy, best_iteration tiny</td><td>eta too high or val set too small</td><td>↓ eta, use CV</td></tr>
+<tr><td>Great val, bad next month</td><td>Leakage or drift</td><td>Time-based validation, feature audit</td></tr>
+</table></div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Notebook: <code>week04/day25_xgboost.ipynb</code>. Install: <code>pip install "xgboost&gt;=2"</code>. On a Mac, if import fails with a <code>libomp</code> error, run <code>brew install libomp</code>.</p>
+
+<div class="card"><h4>Task 1: Early stopping on the credit data (10 min)</h4>
+<pre><code>import numpy as np, pandas as pd, xgboost as xgb
+from sklearn.datasets import fetch_openml
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import roc_auc_score
+
+data = fetch_openml("credit-g", version=1, as_frame=True)
+X, y = data.data, (data.target == "bad").astype(int)     # categoricals are pandas 'category'
+X_tmp, X_te, y_tmp, y_te = train_test_split(X, y, test_size=0.2, stratify=y, random_state=42)
+X_tr, X_va, y_tr, y_va = train_test_split(X_tmp, y_tmp, test_size=0.25, stratify=y_tmp, random_state=42)
+
+base = dict(n_estimators=2000, learning_rate=0.05, max_depth=6, min_child_weight=1,
+            subsample=1.0, colsample_bytree=1.0, reg_lambda=1.0, gamma=0.0,
+            tree_method="hist", enable_categorical=True, eval_metric="auc",
+            early_stopping_rounds=50, random_state=0, n_jobs=-1)
+# TODO: fit with eval_set=[(X_va, y_va)], print best_iteration and best_score,
+#       and plot evals_result()["validation_0"]["auc"]</code></pre>
+<p><strong>Observe:</strong> best_iteration around 100–150 (reference run: 139, val AUC 0.734). Training continued 50 rounds past it, then stopped.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import matplotlib.pyplot as plt
+m = xgb.XGBClassifier(**base).fit(X_tr, y_tr, eval_set=[(X_va, y_va)], verbose=False)
+print(m.best_iteration, round(m.best_score, 4))
+plt.plot(m.evals_result()["validation_0"]["auc"]); plt.axvline(m.best_iteration, ls="--")
+plt.xlabel("round"); plt.ylabel("val AUC"); plt.show()</code></pre></div></details></div>
+
+<div class="card"><h4>Task 2: Structured tuning with a log (20 min)</h4>
+<p>Tune in order: (max_depth, min_child_weight) → (subsample, colsample_bytree) → learning_rate → (reg_lambda, gamma). At each step keep the best values. Record every run in a list of dicts and show it as a DataFrame at the end. Then report the test AUC of the final model.</p>
+<pre><code>log = []
+def run(step, **kw):
+    params = {**base, **kw}
+    m = xgb.XGBClassifier(**params).fit(X_tr, y_tr, eval_set=[(X_va, y_va)], verbose=False)
+    log.append({"step": step, **kw, "best_iter": m.best_iteration, "val_auc": m.best_score})
+    return m.best_score
+best = {}
+# TODO: step 1 grid over max_depth [2,3,4,6] x min_child_weight [1,5,10]; update best
+# TODO: steps 2-4 similarly</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def grid(step, space):
+    import itertools
+    keys = list(space)
+    scores = {}
+    for combo in itertools.product(*space.values()):
+        kw = dict(zip(keys, combo))
+        scores[combo] = run(step, **best, **kw)
+    winner = max(scores, key=scores.get)
+    best.update(dict(zip(keys, winner)))
+
+grid("1 structure", {"max_depth": [2, 3, 4, 6], "min_child_weight": [1, 5, 10]})
+grid("2 sampling",  {"subsample": [0.6, 0.8, 1.0], "colsample_bytree": [0.5, 0.8, 1.0]})
+grid("3 eta",       {"learning_rate": [0.1, 0.05, 0.02]})
+grid("4 regular.",  {"reg_lambda": [0.1, 1, 10], "gamma": [0, 0.5, 2]})
+print(best)
+print(pd.DataFrame(log).sort_values("val_auc", ascending=False).head(10))
+final = xgb.XGBClassifier(**{**base, **best}).fit(X_tr, y_tr, eval_set=[(X_va, y_va)], verbose=False)
+print("test AUC:", roc_auc_score(y_te, final.predict_proba(X_te)[:, 1]))</code></pre>
+<p>Reference run: step 1 picks max_depth=4, min_child_weight=5 (val AUC 0.752, up from 0.734); later steps change little; test AUC ≈ 0.76. Note how small the gains are relative to the ±0.04 noise on a 200-row validation set. That's a finding worth writing down, not a failure.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Missing values, natively (5 min)</h4>
+<p>Blank out 20% of <code>credit_amount</code> in the training data (set to NaN) and refit with the base params. No imputer. Does it train? How much does validation AUC change? Then find a split on <code>credit_amount</code> in <code>trees_to_dataframe()</code> and read its <code>Missing</code> column: which child do missing rows go to?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>Xm = X_tr.copy()
+Xm.loc[np.random.default_rng(0).random(len(Xm)) &lt; 0.2, "credit_amount"] = np.nan
+mm = xgb.XGBClassifier(**base).fit(Xm, y_tr, eval_set=[(X_va, y_va)], verbose=False)
+print(mm.best_score)                         # ~0.733, essentially unchanged
+df = mm.get_booster().trees_to_dataframe()
+print(df[df.Feature == "credit_amount"][["Tree", "ID", "Split", "Yes", "No", "Missing"]].head())</code></pre>
+<p><code>Missing</code> equals either the <code>Yes</code> or <code>No</code> node ID: that's the learned default direction at that node.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Look inside a tree, and check w* (10 min)</h4>
+<p>Print the first rows of <code>final.get_booster().trees_to_dataframe()</code>. The <code>Gain</code> column is the split gain from section 5 and <code>Cover</code> is H (sum of hessians). For the root of tree 0, check that Cover ≈ 0.25 × (number of training rows), and explain why.</p>
+<details><summary>Show solution</summary><div class="answer">
+<p>With n = 600 training rows, the root's Cover is about 126, not 150. That's because XGBoost ≥ 2 estimates <code>base_score</code> from the data (≈ the positive rate 0.3), so the initial p ≈ 0.3 for every row and h = 0.3 × 0.7 = 0.21; 600 × 0.21 = 126. With base_score fixed at 0.5 you'd get 600 × 0.25 = 150. This is a nice confirmation that Cover really is Σh.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "w* = −G/(H+λ); Gain = ½[G_L²/(H_L+λ) + G_R²/(H_R+λ) − G²/(H+λ)] − γ", "Logistic g = p − y, h = p(1−p); min_child_weight = min Σh in a child", "Missing values: try all-left and all-right at each split, keep the better as default direction".</div>
+
+<h2 id="interview">Interview questions</h2>
+
+<div class="q"><strong>1. How does XGBoost handle missing values?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>It uses sparsity-aware split finding. When it evaluates splits on a feature, it scans only the rows where the feature is present, and for each threshold it computes the gain twice: once with all missing rows added to the left child and once with them added to the right. It keeps the better direction as that node's default. At inference, a missing value follows the default branch, which can differ from node to node. So missingness is learned as information, no imputation is needed, and sparse inputs are fast. Caveats: if a feature had no missing values in training, its default direction is arbitrary, so new missingness in production should be monitored; and in a sparse matrix, absent entries are treated as missing, which is intended for one-hot data but can surprise you if zeros are meaningful.</p></div></details></div>
+
+<div class="q"><strong>2. What do λ and γ do?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Both come from the regularization term Ω = γT + ½λΣw². λ is an L2 penalty on leaf output values; it appears in the denominator of the leaf weight w* = −G/(H+λ), shrinking leaf values, especially for leaves with small hessian mass (few or very confident rows), and it also reduces the gain of splits that create such leaves. γ is a fixed cost per leaf: it's subtracted from every split's gain, so a split must reduce the loss by at least γ to be kept, and XGBoost prunes splits with negative net gain. In short, λ makes leaves less extreme, γ makes trees smaller. There's also α, an L1 penalty that soft-thresholds leaf weights to exactly zero. In tuning, I usually set structure first (max_depth, min_child_weight), then use λ and γ to pull back overfitting.</p></div></details></div>
+
+<div class="q"><strong>3. (Your project) Why did you choose XGBoost for Artemis, and what would you have compared it against?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<p>Use your real reasons. A strong answer has this shape:</p>
+<ul>
+<li><strong>Why XGBoost:</strong> strong default for tabular/dense features; handles mixed features (embedding dimensions plus metadata like sender domain, language, length) without scaling; built-in regularization and early stopping; fast inference on CPU at high email volume; native multi-class probabilities for a confidence threshold; mature tooling.</li>
+<li><strong>What it should have been compared against</strong> (and what you'd do now if you didn't): (1) a majority-class and a keyword/rules baseline; (2) multinomial logistic regression on the same embeddings, the cheapest strong baseline; (3) a small MLP head; (4) a fine-tuned BERT-style classifier on the raw text; (5) zero-/few-shot LLM classification, as an accuracy reference with cost and latency numbers.</li>
+<li><strong>How compared:</strong> same splits (grouped by thread/customer if relevant), macro-F1 and per-class recall, latency per email, cost per 1,000 emails.</li>
+<li><strong>Honest trade-off:</strong> "On dense embeddings, LR is often within a point or two of XGBoost. If so, I'd pick the simpler model unless XGBoost's extra features or calibration made the difference."</li>
+</ul></div></details></div>
+
+<div class="q"><strong>4. (Extra) Derive XGBoost's optimal leaf weight.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>At round t, we add tree f to current predictions. Expand the loss to second order: l(y, ŷ + f) ≈ l(y, ŷ) + g·f + ½h·f², with g and h the first and second derivatives at ŷ. For a fixed tree structure, every row in leaf j gets the same value wⱼ, so the objective becomes Σⱼ [Gⱼwⱼ + ½(Hⱼ + λ)wⱼ²] + γT, where Gⱼ and Hⱼ are the sums of g and h in the leaf. Each leaf is an independent quadratic; setting the derivative to zero gives wⱼ* = −Gⱼ/(Hⱼ + λ), and plugging back gives the structure score −½ΣGⱼ²/(Hⱼ+λ) + γT. The split gain is the reduction in that score from splitting one leaf into two, minus γ. For squared loss, h = 1, so w* is the mean residual shrunk by λ.</p></div></details></div>
+
+<div class="q"><strong>5. (Extra) What's the difference between <code>min_child_weight</code> and <code>min_samples_leaf</code>?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>min_samples_leaf (sklearn) counts rows. min_child_weight counts hessian mass: the sum of h over the rows in the child. For squared loss they coincide (h = 1). For logistic loss h = p(1−p), so rows the model is already confident about count for very little: at p = 0.01 one row contributes about 0.01, so min_child_weight = 1 needs about 100 such rows. It's a confidence-weighted leaf-size constraint, which is why raising it is a strong regularizer on imbalanced problems, and why it interacts with scale_pos_weight (which scales positives' hessians).</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+
+<div class="q"><span class="tag">Numerical</span> A leaf has gradients −2, −4, −3 (squared loss, h = 1 each), λ = 1. What is the leaf weight? What would it be with λ = 0, and with λ = 1, α = 2?
+<details><summary>Answer</summary><div class="answer">G = −9, H = 3. w* = −G/(H+λ) = 9/4 = <strong>2.25</strong>. λ = 0: 9/3 = 3.0 (the mean residual). λ = 1, α = 2: (|G| − α)/(H + λ) = 7/4 = <strong>1.75</strong>. (Before shrinkage by η.)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does <code>min_child_weight</code> mean in hessian terms? Give the row counts it implies for logistic loss at p = 0.5 and p = 0.01, with min_child_weight = 1.
+<details><summary>Answer</summary><div class="answer">It's the minimum sum of hessians Σhᵢ allowed in a child node; splits producing a lighter child are rejected. Logistic h = p(1−p): at p = 0.5, h = 0.25, so ≥ 4 rows. At p = 0.01, h = 0.0099, so ≥ 102 rows (1/0.0099 = 101.01, rounded up).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> At a node: G_L = −1.5, H_L = 0.75, G_R = 0.5, H_R = 0.75, λ = 1. Compute the gain. Is the split kept if γ = 0.6?
+<details><summary>Answer</summary><div class="answer">
+<div class="formula">½ [ 2.25/1.75 + 0.25/1.75 − 1.0/2.5 ] = ½ [1.2857 + 0.1429 − 0.4] = 0.514</div>
+With γ = 0.6, net gain = 0.514 − 0.6 = −0.086 &lt; 0, so the split is <strong>pruned</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Missing values: at a split, present rows give G_L = −1.5, H_L = 0.75, G_R = 0.5, H_R = 0.75. Two missing rows have total G = 1.0, H = 0.5. λ = 1. Which default direction is learned?
+<details><summary>Answer</summary><div class="answer">Left: G_L = −0.5, H_L = 1.25; gain = ½[0.25/2.25 + 0.25/1.75 − 0/3] = 0.127. Right: G_R = 1.5, H_R = 1.25; gain = ½[2.25/1.75 + 2.25/2.25 − 0] = 1.143. Default direction = <strong>right</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Train with <code>early_stopping_rounds=50</code> and report the best iteration (xgboost ≥ 2).
+<details><summary>Answer</summary><div class="answer">
+<pre><code>m = xgb.XGBClassifier(n_estimators=2000, learning_rate=0.05, eval_metric="aucpr",
+                      early_stopping_rounds=50, tree_method="hist")
+m.fit(X_tr, y_tr, eval_set=[(X_va, y_va)], verbose=False)
+print(m.best_iteration, m.best_score)</code></pre>
+Early-stopping args go in the constructor in xgboost ≥ 2. <code>predict</code>/<code>predict_proba</code> then use the best iteration automatically.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Train AUC 0.99, validation AUC 0.82. Name 4 knobs and the direction you'd turn each.
+<details><summary>Answer</summary><div class="answer">Overfitting. (1) ↓ <code>max_depth</code> (e.g. 8 → 4). (2) ↑ <code>min_child_weight</code> (1 → 5–20). (3) ↓ <code>subsample</code> and <code>colsample_bytree</code> (→ 0.7). (4) ↑ <code>reg_lambda</code> / <code>gamma</code> / <code>reg_alpha</code>. Also: ↓ learning_rate with early stopping on the validation metric. Before tuning, check that the gap isn't leakage or a train/validation distribution difference (e.g. time split), and that validation isn't tiny and noisy.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A multi-class XGBoost model with 12 classes stops early at best_iteration = 299 (0-indexed). How many trees does prediction use?
+<details><summary>Answer</summary><div class="answer">300 rounds × 12 classes = <strong>3,600 trees</strong>. (One tree per class per round with multi:softprob.)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> For logistic loss, why do hard, uncertain examples influence leaf values more than easy ones?
+<details><summary>Answer</summary><div class="answer">Leaf weight = −Σg/(Σh + λ). For an easy example (p close to the label), g = p − y ≈ 0, so it barely contributes to G. Its h = p(1 − p) is also small. Uncertain or wrong examples have large |g| and h near its 0.25 maximum, so they dominate both sums. It's a built-in form of focusing on hard examples, without AdaBoost's exponential reweighting.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://xgboost.readthedocs.io/en/stable/tutorials/model.html">XGBoost docs: Introduction to Boosted Trees</a> <span class="src">(the whole page; it's the derivation from today in the authors' notation)</span></li>
+<li><a href="https://arxiv.org/abs/1603.02754">Chen &amp; Guestrin (2016): XGBoost: A Scalable Tree Boosting System</a> <span class="src">(sections 2–3: objective, gain, weighted quantile sketch, sparsity-aware splitting with Algorithm 3)</span></li>
+<li><a href="https://xgboost.readthedocs.io/en/stable/parameter.html">XGBoost docs: Parameters</a> <span class="src">("Parameters for Tree Booster" and "Learning Task Parameters")</span></li>
+<li><a href="https://xgboost.readthedocs.io/en/stable/tutorials/param_tuning.html">XGBoost docs: Notes on Parameter Tuning</a> <span class="src">(short; overfitting knobs and imbalanced data)</span></li>
+<li><a href="https://xgboost.readthedocs.io/en/stable/python/sklearn_estimator.html">XGBoost docs: Using the scikit-learn estimator interface</a> <span class="src">(the "Early Stopping" section for the ≥ 2.0 API)</span></li>
+</ul>
+
+<div class="pager"><a href="day-24.html">← Day 24: Boosting &amp; gradient boosting</a><a href="day-26.html">Day 26: LightGBM, CatBoost &amp; choosing a GBM →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 25 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

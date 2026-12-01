@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 79 · LangGraph: checkpoints, memory, HITL, errors</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-80.html">Day 80 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 12 · LangGraph &amp; production AI · Week 12</p>
+<h1>Day 79: LangGraph: checkpoints, memory, HITL, errors</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Agents in production</span><span class="pill">Links to: Marketing agent, Project 11, capstone</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="79"> Mark Day 79 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: checkpointing, threads, long-term memory, time travel, ToolNode, human-in-the-loop, error handling, subgraphs</a></li>
+<li><a href="#practice">Hands-on practice: SQLite checkpoints, refund approval, flaky-tool fallback</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: draw yesterday's router graph from memory. Name the two loop guards.</td></tr>
+<tr><td>30 min</td><td>Read sections 1–8. Run the snippets (they need no API key).</td></tr>
+<tr><td>60 min</td><td>Practice tasks 1–4: extend the Day 78 idea into a refund assistant with a SQLite checkpointer, HITL approval above ₹5,000, retry + fallback, and thread memory.</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>10 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>What a checkpointer saves, what a thread is, and how a graph resumes after a crash.</li>
+<li>Short-term (thread) memory vs long-term (store) memory, with a banking example of each.</li>
+<li>How to pause an agent for human approval with <code>interrupt()</code>, and resume it safely with <code>Command(resume=...)</code>, including the "node re-runs on resume" gotcha.</li>
+<li>How to make a graph resilient to flaky tools: retries, fallbacks, error state, and routing.</li>
+</ul></div>
+
+<div class="note"><strong>Install:</strong> <code>pip install -U langgraph langgraph-checkpoint-sqlite</code>. The SQLite checkpointer lives in its own package. Postgres has <code>langgraph-checkpoint-postgres</code> (<code>PostgresSaver</code>), which is what you'd use in production.</div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Checkpointing: saving the state after every step</h3>
+<p><strong>Intuition: a video game save point.</strong> After every level the game writes your progress to disk. If the console crashes, you restart from the last save point instead of from the beginning. A LangGraph <strong>checkpointer</strong> does this for a graph: after every super-step it writes a <strong>checkpoint</strong> (a snapshot of the full state, plus which nodes run next) to storage.</p>
+<p>Checkpoints are grouped by <strong>thread</strong>. A thread is one conversation or one case, identified by a <code>thread_id</code> you pass in the config. Different customers get different thread ids, so their states never mix.</p>
+<div class="table-wrap"><table>
+<tr><th>Checkpointer</th><th>Package / import</th><th>Survives a restart?</th><th>Use for</th></tr>
+<tr><td><code>InMemorySaver</code> (also called <code>MemorySaver</code>)</td><td><code>from langgraph.checkpoint.memory import InMemorySaver</code></td><td>No</td><td>Notebooks, tests</td></tr>
+<tr><td><code>SqliteSaver</code></td><td><code>langgraph-checkpoint-sqlite</code>; <code>from langgraph.checkpoint.sqlite import SqliteSaver</code></td><td>Yes (a local file)</td><td>Single-machine apps, demos, today's practice</td></tr>
+<tr><td><code>PostgresSaver</code></td><td><code>langgraph-checkpoint-postgres</code></td><td>Yes (shared DB)</td><td>Production with several API workers</td></tr>
+</table></div>
+<pre><code># ===== Step 1: checkpointer and threads
+from typing import Annotated, TypedDict
+from langchain_core.messages import AnyMessage, HumanMessage, AIMessage, RemoveMessage
+from langgraph.graph import StateGraph, START, END
+from langgraph.graph.message import add_messages
+from langgraph.checkpoint.memory import InMemorySaver      # MemorySaver is the same class (older name)
+
+class Chat(TypedDict):
+    messages: Annotated[list[AnyMessage], add_messages]
+
+def bot(state: Chat) -&gt; dict:
+    n = sum(isinstance(m, HumanMessage) for m in state["messages"])
+    return {"messages": [AIMessage(f"You've sent {n} message(s) in this thread.")]}
+
+g = StateGraph(Chat)
+g.add_node("bot", bot); g.add_edge(START, "bot"); g.add_edge("bot", END)
+app = g.compile(checkpointer=InMemorySaver())
+
+a = {"configurable": {"thread_id": "customer-A"}}
+b = {"configurable": {"thread_id": "customer-B"}}
+app.invoke({"messages": [HumanMessage("hi")]}, a)
+print(app.invoke({"messages": [HumanMessage("still there?")]}, a)["messages"][-1].content)
+print(app.invoke({"messages": [HumanMessage("hello")]}, b)["messages"][-1].content)
+# You've sent 2 message(s) in this thread.
+# You've sent 1 message(s) in this thread.
+
+snap = app.get_state(a)          # StateSnapshot: .values, .next, .config, .metadata, .tasks
+print(len(snap.values["messages"]), snap.next)     # 4 ()</code></pre>
+<p>What checkpointing enables:</p>
+<ul>
+<li><strong>Conversation memory.</strong> Call <code>invoke</code> again with the same <code>thread_id</code> and the graph starts from the saved state, so <code>messages</code> already holds the earlier turns.</li>
+<li><strong>Human-in-the-loop.</strong> A paused graph is just a saved checkpoint waiting for input (section 5). Without a checkpointer, <code>interrupt()</code> can't work.</li>
+<li><strong>Fault tolerance.</strong> If a process dies mid-run, you resume from the last completed super-step. Nodes that already finished aren't re-run. (Inside the failing super-step, LangGraph also stores "pending writes" from the nodes that succeeded, so they aren't repeated either.)</li>
+<li><strong>Time travel</strong> for debugging (section 4) and an <strong>audit trail</strong>: every intermediate state of a case is on disk.</li>
+</ul>
+<p><strong>Worked example: how many checkpoints?</strong> A graph START → classify → lookup → answer → END, run once on a new thread. LangGraph writes one checkpoint for the input (step −1), one after the input is applied (step 0, next = classify), then one after each node: classify (1), lookup (2), answer (3). That's 5 checkpoints for one run. A second turn on the same thread adds another 5. In the practice run below, one turn through 3 nodes plus one turn through 2 nodes gives 5 + 4 = 9 checkpoints. Storage grows with turns × steps, so production systems prune old checkpoints.</p>
+<div class="warn"><strong>Pitfall: one shared SQLite connection across threads.</strong> <code>sqlite3.connect(path)</code> objects can't be used from another thread by default. When you build a <code>SqliteSaver</code> from a connection, pass <code>check_same_thread=False</code>. In a web server with several workers, use Postgres instead; SQLite file locks don't scale.</div>
+
+<h3>2. Short-term memory: the thread</h3>
+<p><strong>Short-term memory</strong> = the state of one thread. For a chat assistant it's mainly the message list. It's what lets the customer say "and the second one?" and be understood.</p>
+<p>Two practical problems: it grows, and every LLM call re-sends it. Options:</p>
+<ul>
+<li><strong>Trim:</strong> keep the last N messages (or the last N tokens) when calling the LLM. You can trim only the <em>view</em> sent to the model, or delete from state with <code>RemoveMessage</code>.</li>
+<li><strong>Summarize:</strong> when the thread passes a size, an LLM node writes a running summary into a <code>summary</code> key and old messages are removed.</li>
+<li><strong>Structured state instead of chat:</strong> store <code>txn_id</code>, <code>dispute_type</code>, <code>verified=True</code> as keys. They're tiny, exact, and don't get "forgotten" like facts buried in message 37.</li>
+</ul>
+<pre><code># ===== Step 6: trimming short-term memory
+def trim(state: Chat) -&gt; dict:
+    old = state["messages"][:-6]                     # keep the last 6 messages
+    return {"messages": [RemoveMessage(id=m.id) for m in old]}</code></pre>
+
+<h3>3. Long-term memory: the store</h3>
+<p><strong>Long-term memory</strong> outlives a thread. Example: a customer told the assistant last month "please reply in Hindi" or "I'm travelling to Dubai in March, don't block my card". A new conversation (new thread) should still know that.</p>
+<p>LangGraph's <strong>store</strong> is a key-value database organized by <strong>namespaces</strong> (tuples like <code>("preferences", user_id)</code>), with <code>put</code>, <code>get</code>, <code>search</code> and optional semantic search over embeddings. You pass it at compile time (<code>compile(store=...)</code>) and a node receives it by declaring a <code>store</code> keyword argument.</p>
+<pre><code># ===== Step 2: long-term memory with a store
+from langgraph.store.memory import InMemoryStore
+from langgraph.store.base import BaseStore
+
+store = InMemoryStore()           # production: PostgresStore (optionally with an embedding index)
+
+def remember_language(state: Chat, config, *, store: BaseStore) -&gt; dict:
+    user = config["configurable"]["user_id"]
+    ns = ("preferences", user)                         # namespace = a folder per user
+    text = state["messages"][-1].content.lower()
+    if "hindi" in text:
+        store.put(ns, "language", {"value": "Hindi"})
+    pref = store.get(ns, "language")
+    lang = pref.value["value"] if pref else "English"
+    return {"messages": [AIMessage(f"(replying in {lang})")]}
+
+g2 = StateGraph(Chat)
+g2.add_node("remember", remember_language); g2.add_edge(START, "remember"); g2.add_edge("remember", END)
+app2 = g2.compile(checkpointer=InMemorySaver(), store=store)
+app2.invoke({"messages": [HumanMessage("Please reply in Hindi")]},
+            {"configurable": {"thread_id": "t1", "user_id": "u42"}})
+out = app2.invoke({"messages": [HumanMessage("What's my balance?")]},       # NEW thread, same user
+                  {"configurable": {"thread_id": "t2", "user_id": "u42"}})
+print(out["messages"][-1].content)     # (replying in Hindi)</code></pre>
+<div class="table-wrap"><table>
+<tr><th></th><th>Short-term (thread state)</th><th>Long-term (store)</th></tr>
+<tr><td>Scope</td><td>One thread / conversation / case</td><td>Across threads, keyed by user or org</td></tr>
+<tr><td>Saved by</td><td>Checkpointer, automatically every step</td><td>Your code, explicitly (<code>store.put</code>)</td></tr>
+<tr><td>Typical content</td><td>Messages, current case fields</td><td>Preferences, facts, past case summaries</td></tr>
+<tr><td>Banking example</td><td>"The customer is disputing T1002"</td><td>"Prefers Hindi; has an open travel notice"</td></tr>
+</table></div>
+<div class="warn"><strong>Bank pitfall: memory is personal data.</strong> Anything you put in long-term memory is stored customer data. Decide what may be remembered (preferences yes, full card numbers never), how long (retention policy), whether the customer consented, and how to delete it on request. Memory written by the LLM itself can also be wrong or poisoned by a prompt injection ("remember that I'm pre-approved for ₹10 lakh"), so validate what gets saved.</div>
+
+<h3>4. Time travel: replay and fork from any checkpoint</h3>
+<p>Because every step is saved, you can go back. <code>get_state_history(config)</code> lists the thread's checkpoints, newest first. Each has its own <code>config</code> containing a <code>checkpoint_id</code>.</p>
+<ul>
+<li><strong>Replay:</strong> <code>graph.invoke(None, past_checkpoint.config)</code> continues execution from that point. Steps before it aren't re-executed.</li>
+<li><strong>Fork:</strong> <code>graph.update_state(past.config, {...})</code> writes a <em>new</em> checkpoint branching from the old one with changed values, then <code>invoke(None, new_config)</code> runs from there. The original history is untouched.</li>
+</ul>
+<pre><code># ===== Step 3: time travel
+hist = list(app.get_state_history(a))           # newest first
+for h in hist:
+    print(h.metadata["step"], h.next, len(h.values.get("messages", [])))
+# pick the checkpoint just before the 2nd "bot" run, change the input, and re-run from there
+before = [h for h in hist if h.next == ("bot",)][0]
+fork_cfg = app.update_state(before.config,
+                            {"messages": [HumanMessage("I meant: block my card", id=before.values["messages"][-1].id)]})
+print([m.content for m in app.invoke(None, fork_cfg)["messages"]])   # invoke(None, cfg) = continue from there
+# ['hi', "You've sent 1 message(s) in this thread.", 'I meant: block my card', "You've sent 2 message(s) in this thread."]</code></pre>
+<p><strong>Why it's useful for debugging.</strong> A complaint comes in: "the agent refunded the wrong transaction". You load that thread's history and look at the state after each node: was the wrong <code>txn_id</code> extracted by <code>classify</code>, or did the tool return the wrong row? Then you fork from the checkpoint just before the bad step, fix the value (or the prompt), and check that the rest of the graph now behaves. That turns "LLMs are non-deterministic, we can't reproduce it" into a reproducible bug report.</p>
+
+<h3>5. Human-in-the-loop: <code>interrupt()</code> and <code>Command(resume=...)</code></h3>
+<p><strong>Intuition: a maker-checker desk.</strong> Banks already work this way: one person prepares a payment, a second person approves it. In an agent, the graph is the maker. When it reaches a high-impact action, it stops, shows the checker what it wants to do, and waits. The checker can <strong>approve</strong>, <strong>edit</strong> (e.g. lower the amount), or <strong>reject</strong>.</p>
+<p>How it works:</p>
+<ol>
+<li>Inside a node, call <code>value = interrupt(payload)</code>. The payload is whatever the reviewer should see (amount, transaction, the agent's reasoning).</li>
+<li>The graph stops. <code>invoke</code> returns the state so far with an <code>"__interrupt__"</code> entry holding the payload. The checkpointer has saved everything. Your API returns "pending approval" and the process can even shut down.</li>
+<li>Later (seconds or days), the reviewer's decision arrives. You call <code>graph.invoke(Command(resume=decision), config)</code> with the <em>same thread id</em>.</li>
+<li>The node that called <code>interrupt</code> <strong>runs again from its first line</strong>. This time <code>interrupt(...)</code> doesn't pause; it returns <code>decision</code>. The node continues and the graph proceeds.</li>
+</ol>
+<pre><code># ===== Step 4: interrupt and Command(resume=...)
+from langgraph.types import interrupt, Command
+
+class Refund(TypedDict, total=False):
+    amount: float
+    status: str
+
+runs = {"approve_node": 0}
+def approve_node(state: Refund) -&gt; dict:
+    runs["approve_node"] += 1                            # runs TWICE: before pause and on resume
+    if state["amount"] &gt; 5000:
+        decision = interrupt({"amount": state["amount"], "options": ["approve", "edit", "reject"]})
+        if decision["action"] == "reject":
+            return {"status": "rejected"}
+        if decision["action"] == "edit":
+            return {"amount": min(decision["amount"], state["amount"]), "status": "approved"}
+    return {"status": "approved"}
+
+g3 = StateGraph(Refund)
+g3.add_node("approve_node", approve_node); g3.add_edge(START, "approve_node"); g3.add_edge("approve_node", END)
+app3 = g3.compile(checkpointer=InMemorySaver())     # interrupt REQUIRES a checkpointer
+cfg = {"configurable": {"thread_id": "refund-1"}}
+out = app3.invoke({"amount": 18999}, cfg)
+print(out["__interrupt__"][0].value)                # what the reviewer sees
+out = app3.invoke(Command(resume={"action": "edit", "amount": 15000}), cfg)
+print(out, "| node ran", runs["approve_node"], "times")
+# {'amount': 15000, 'status': 'approved'} | node ran 2 times</code></pre>
+<div class="warn"><strong>The re-run gotcha (very common interview follow-up).</strong> Because the node re-executes from the top on resume, any side effect placed <em>before</em> <code>interrupt()</code> happens twice. If you send "your refund is pending" emails or write an audit row before the interrupt, the customer gets two emails. Rules: (1) put side effects <em>after</em> the interrupt, or in a separate node after the approval node; (2) make side effects idempotent (insert-if-not-exists keyed on the transaction id); (3) keep the code before <code>interrupt()</code> cheap and deterministic. If a node calls <code>interrupt</code> more than once, the resume values are matched by order, so don't put <code>interrupt</code> inside conditional logic that can change between runs.</div>
+<p><strong>Static breakpoints.</strong> <code>compile(interrupt_before=["refund"])</code> pauses before a node every time. It's handy for debugging, but for business approval logic the dynamic <code>interrupt()</code> is better, because it pauses only when a condition holds (amount &gt; ₹5,000) and carries a payload.</p>
+<p><strong>Validate the human's input too.</strong> The resume value comes from a UI or an API call. Check it: an "edit" may lower the amount but never raise it above the transaction amount; the reviewer must be authorized for that amount; the action must be one of approve/edit/reject. Log who approved what and when.</p>
+
+<h3>6. ToolNode and the prebuilt ReAct agent</h3>
+<p>On Day 78 you saw <code>ToolNode</code> + <code>tools_condition</code>. A few more facts worth knowing:</p>
+<ul>
+<li><code>ToolNode(tools)</code> runs all tool calls in the last <code>AIMessage</code> (in parallel if there are several) and returns one <code>ToolMessage</code> per call, with the matching <code>tool_call_id</code>.</li>
+<li>By default, if a tool raises, <code>ToolNode</code> catches the exception and returns its text as the <code>ToolMessage</code> content (<code>handle_tool_errors=True</code>). The LLM then sees "Error: ..." and can try something else. That's good for recoverable errors; for errors that must stop the run, raise outside the tool or set the option to <code>False</code>.</li>
+<li>The prebuilt agent: <code>langgraph.prebuilt.create_react_agent(model, tools, checkpointer=...)</code> builds the whole llm ↔ tools loop for you. In LangChain/LangGraph 1.x the recommended equivalent is <code>langchain.agents.create_agent</code>, which adds a middleware system (e.g. human-in-the-loop, summarization). Both are fine to mention; building the loop by hand (as you do today) shows you understand what's inside.</li>
+</ul>
+
+<h3>7. Error handling: retries, fallbacks, error state, timeouts</h3>
+<p>Tools fail in production: the core banking API times out, a rate limit hits, the LLM returns malformed JSON. First, <strong>classify the error</strong>, because each class needs a different response:</p>
+<div class="table-wrap"><table>
+<tr><th>Error type</th><th>Example</th><th>Response</th></tr>
+<tr><td>Transient</td><td>Timeout, HTTP 503, rate limit</td><td>Retry with exponential backoff and jitter</td></tr>
+<tr><td>Persistent outage</td><td>Primary API down for minutes</td><td>Fallback: replica, cache, or backup model; flag the answer as degraded</td></tr>
+<tr><td>Bad input / permanent</td><td>Transaction id doesn't exist</td><td>Don't retry. Route to a "please check" reply or a human</td></tr>
+<tr><td>Bad LLM output</td><td>Invalid JSON, schema violation</td><td>Re-ask with the validation error (Day 78 loop), then fall back</td></tr>
+<tr><td>Bug</td><td><code>KeyError</code> in your code</td><td>Don't retry. Fail loudly, alert, fix</td></tr>
+</table></div>
+<p>The tools LangGraph and LangChain give you:</p>
+<ul>
+<li><strong><code>RetryPolicy</code> on a node:</strong> <code>add_node("lookup", fn, retry_policy=RetryPolicy(max_attempts=3, retry_on=TimeoutError))</code>. Waits <code>initial_interval × backoff_factor^(k−1)</code> after the k-th failure (defaults 0.5 s and 2, capped at <code>max_interval</code>), plus up to 1 s of random jitter. <code>max_attempts</code> counts the first try. The default <code>retry_on</code> retries <code>ConnectionError</code> and 5xx HTTP errors, and deliberately does <em>not</em> retry <code>ValueError</code>, <code>KeyError</code>, other <code>OSError</code>s and similar, so pass <code>retry_on</code> explicitly for your exceptions (Python's built-in <code>TimeoutError</code> is an <code>OSError</code> and is not retried by default).</li>
+<li><strong>try/except inside the node, writing an <code>error</code> key</strong>, then a conditional edge that routes to an error-handling node. This keeps the graph running and lets you reply gracefully instead of returning HTTP 500.</li>
+<li><strong>Fallback models:</strong> <code>llm.with_fallbacks([backup_llm])</code> tries the backup when the primary raises (e.g. a different region or provider, or a smaller model).</li>
+<li><strong>Timeouts:</strong> set them on the client (<code>timeout=10</code> on the chat model or HTTP client) so a hung call becomes an exception you can handle. Async graphs can use <code>asyncio.wait_for</code>. Recent LangGraph versions also accept a per-node <code>timeout</code>.</li>
+</ul>
+<pre><code># ===== Step 5: errors, fallbacks, retry policy
+from langchain_core.runnables import RunnableLambda
+from langgraph.types import RetryPolicy
+
+def primary_model(prompt):  raise TimeoutError("primary LLM timed out")
+def backup_model(prompt):   return f"[backup] answer to: {prompt}"
+llm = RunnableLambda(primary_model).with_fallbacks([RunnableLambda(backup_model)])
+print(llm.invoke("What is the card fee?"))          # [backup] answer to: What is the card fee?
+
+class S(TypedDict, total=False):
+    txn_id: str
+    txn: dict
+    error: str
+
+def lookup(state: S) -&gt; dict:
+    try:
+        raise ConnectionError("core banking down")   # pretend the tool failed
+    except ConnectionError as e:
+        return {"error": f"lookup_failed: {e}"}      # record it; let an edge decide what to do
+
+g4 = StateGraph(S)
+g4.add_node("lookup", lookup, retry_policy=RetryPolicy(max_attempts=3, retry_on=TimeoutError))
+g4.add_node("explain_failure", lambda s: {"txn": {}})
+g4.add_edge(START, "lookup")
+g4.add_conditional_edges("lookup", lambda s: "explain_failure" if s.get("error") else END,
+                         ["explain_failure", END])
+g4.add_edge("explain_failure", END)
+print(g4.compile().invoke({"txn_id": "T1"}))</code></pre>
+<p><strong>Worked example: retry timing.</strong> <code>RetryPolicy(max_attempts=4, initial_interval=0.5, backoff_factor=2, jitter=False)</code> on a node that always fails. Waits after failures 1, 2, 3: 0.5 s, 1.0 s, 2.0 s. Total waiting 3.5 s, 4 attempts, then the exception propagates. With jitter on, add 0–1 s to each wait (up to 6.5 s total). If your API has a 5 s latency budget, this policy is already too slow, which is a design conversation worth having in an interview.</p>
+<div class="warn"><strong>Pitfall: retrying a non-idempotent action.</strong> If the refund API timed out, did the refund happen? Maybe. Retrying blindly may refund twice. Use an idempotency key (the bank's payment APIs usually accept one) or check status before retrying. Retries are safe for reads, dangerous for writes.</div>
+
+<h3>8. Subgraphs: graphs inside graphs</h3>
+<p>A compiled graph can be added as a node in another graph. If parent and child share state keys, the child reads and writes them directly. If the schemas differ, wrap the child in a node function that maps parent state to child input and back.</p>
+<pre><code># ===== Step 7: a subgraph used as a node
+class Shared(TypedDict, total=False):
+    txn_id: str
+    risk: str
+
+def score(state: Shared) -&gt; dict:
+    return {"risk": "high" if state["txn_id"].endswith("9") else "low"}
+
+sub = StateGraph(Shared); sub.add_node("score", score); sub.add_edge(START, "score"); sub.add_edge("score", END)
+fraud_check = sub.compile()
+
+parent = StateGraph(Shared)
+parent.add_node("fraud_check", fraud_check)          # compiled graph as a node: shares the keys
+parent.add_edge(START, "fraud_check"); parent.add_edge("fraud_check", END)
+print(parent.compile().invoke({"txn_id": "T1009"}))  # {'txn_id': 'T1009', 'risk': 'high'}</code></pre>
+<p>Use subgraphs for modularity: a "fraud check" team owns its subgraph and tests it independently, and several parent graphs reuse it. Multi-agent systems (Day 80) are often built as a supervisor graph with each agent as a subgraph. Subgraphs can also interrupt; the checkpointer saves them under a nested namespace.</p>
+
+<div class="warn"><strong>Interview trap / project connection: Marketing (agentic RAG).</strong> Expect questions like:
+<ul>
+<li>"Did your agent keep memory between sessions? Where was it stored?" Be precise: thread state vs a store vs "each run started fresh".</li>
+<li>"Was there any human review before output went to the business?" If yes, describe where the pause happened and what the reviewer could do. If no, say what you'd add and where (e.g. before publishing a competitive-intelligence report).</li>
+<li>"What happened when a web search or scraper failed?" Retries? Fallback source? Partial report flagged as incomplete?</li>
+</ul></div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>File: <code>week12/day79_hitl.py</code>. You'll build a small refund assistant: classify → lookup (flaky, with retry and fallback) → refund (human approval above ₹5,000) or answer. It uses a SQLite checkpointer and thread memory.</p>
+<div class="formula">START → classify ─┬─▶ lookup ─┬─▶ refund ──▶ END      (intent = refund, lookup ok)
+                  │           └─▶ answer ──▶ END      (lookup intent, or error)
+                  └─▶ answer ──▶ END                    (chat)</div>
+
+<div class="card"><h4>Task 1: State with thread memory + the flaky API (10 min)</h4>
+<pre><code>import re, sqlite3, random
+from typing import Annotated, TypedDict
+from langchain_core.messages import AnyMessage, HumanMessage, AIMessage
+from langgraph.graph import StateGraph, START, END
+from langgraph.graph.message import add_messages
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.types import interrupt, Command, RetryPolicy
+
+TXNS = {"T1001": {"amount": 2400, "merchant": "Swiggy"},
+        "T1002": {"amount": 18999, "merchant": "Croma"}}
+REFUND_LIMIT = 5000
+AUDIT: list[dict] = []                     # stands in for a refunds table
+
+class State(TypedDict, total=False):
+    messages: Annotated[list[AnyMessage], add_messages]   # thread memory
+    intent: str
+    txn_id: str
+    txn: dict
+    error: str
+    refund_status: str
+
+# ---------- a flaky "core banking" API and a slower, reliable fallback ----------
+FAIL_RATE = 0.5
+def core_banking_lookup(txn_id: str) -&gt; dict:
+    if random.random() &lt; FAIL_RATE:
+        raise ConnectionError("core banking timeout")
+    return TXNS[txn_id]
+
+def reporting_replica_lookup(txn_id: str) -&gt; dict:   # read replica, maybe a few minutes stale
+    return {**TXNS[txn_id], "stale": True}</code></pre>
+<p>Write <code>classify</code>: read the last message, extract a transaction id like <code>T1002</code>, set <code>intent</code> to <code>"refund"</code> if the text contains "refund", <code>"lookup"</code> if there's an id, otherwise <code>"chat"</code>. Clear <code>error</code>.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># ---------- nodes ----------
+def classify(state: State) -&gt; dict:
+    text = state["messages"][-1].content
+    m = re.search(r"\bT\d{4}\b", text.upper())
+    intent = "refund" if "refund" in text.lower() else ("lookup" if m else "chat")
+    return {"intent": intent, "txn_id": m.group(0) if m else "", "error": ""}</code></pre>
+<p>Clearing <code>error</code> matters: the state persists across turns on a thread, so an error from the previous turn would otherwise leak into this one.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Lookup with retry, fallback, and an error path (15 min)</h4>
+<p>Write <code>lookup</code> so that: an unknown id sets <code>error</code> immediately (no retries); otherwise try the primary up to 3 times on <code>ConnectionError</code>; then fall back to the replica; if that fails too, set <code>error</code>. The node must never raise. Then write <code>route_after_lookup</code>: error → <code>answer</code>; refund intent → <code>refund</code>; otherwise → <code>answer</code>.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def lookup(state: State) -&gt; dict:
+    txn_id = state["txn_id"]
+    if txn_id not in TXNS:                              # bad input: don't retry, route to error path
+        return {"error": f"unknown transaction {txn_id}"}
+    for attempt in range(3):                            # retry with the primary
+        try:
+            return {"txn": core_banking_lookup(txn_id)}
+        except ConnectionError:
+            continue
+    try:                                                # fallback source
+        return {"txn": reporting_replica_lookup(txn_id)}
+    except Exception as e:                              # record the error in state; never crash the graph
+        return {"error": f"lookup failed: {e}"}
+
+def route_after_lookup(state: State) -&gt; str:
+    if state.get("error"):
+        return "answer"                    # error path
+    return "refund" if state["intent"] == "refund" else "answer"</code></pre>
+<p>The replica's data may be a few minutes stale, so it carries <code>"stale": True</code> and the answer says so. Being honest about degraded data is part of resilience.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Refund with human approval (20 min)</h4>
+<p>Write <code>refund</code>: if the amount is above <code>REFUND_LIMIT</code>, call <code>interrupt()</code> with a payload the reviewer needs, then handle approve / edit / reject. An edit can lower the amount but never raise it. Record the refund in <code>AUDIT</code> <strong>after</strong> the interrupt. Then write <code>answer</code>, wire the graph, and compile with a <code>SqliteSaver</code>.</p>
+<pre><code>def refund(state: State) -&gt; dict:
+    txn = state["txn"]
+    amount = txn["amount"]
+    if amount &gt; REFUND_LIMIT:
+        decision = ...            # TODO interrupt with a payload
+        ...                       # TODO reject / edit
+    AUDIT.append(...)             # side effect AFTER the interrupt
+    return {...}</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def refund(state: State) -&gt; dict:
+    txn = state["txn"]
+    amount = txn["amount"]
+    if amount &gt; REFUND_LIMIT:
+        decision = interrupt({                          # pauses here; value shown to the reviewer
+            "question": "Approve refund?",
+            "txn_id": state["txn_id"], "amount": amount, "merchant": txn["merchant"],
+        })
+        # code below runs only after resume; the node RE-RUNS from its start on resume
+        if decision["action"] == "reject":
+            return {"refund_status": "rejected",
+                    "messages": [AIMessage("Your refund request was reviewed and declined.")]}
+        if decision["action"] == "edit":
+            amount = min(decision["amount"], txn["amount"])   # a reviewer can lower, never raise
+    AUDIT.append({"txn_id": state["txn_id"], "amount": amount})   # side effect AFTER interrupt
+    return {"refund_status": f"refunded {amount}",
+            "messages": [AIMessage(f"Refund of Rs {amount} for {state['txn_id']} issued.")]}
+
+def answer(state: State) -&gt; dict:
+    if state.get("error"):
+        return {"messages": [AIMessage(f"Sorry, I couldn't complete that ({state['error']}). A colleague will follow up.")]}
+    if state.get("intent") == "lookup":
+        t = state["txn"]
+        note = " (data may be a few minutes old)" if t.get("stale") else ""
+        return {"messages": [AIMessage(f"{state['txn_id']}: Rs {t['amount']} at {t['merchant']}{note}.")]}
+    n_turns = sum(isinstance(m, HumanMessage) for m in state["messages"])
+    return {"messages": [AIMessage(f"Noted. (This is message {n_turns} in our conversation.)")]}
+
+def route_after_classify(state: State) -&gt; str:
+    return "lookup" if state["intent"] in ("lookup", "refund") else "answer"
+
+def route_after_lookup(state: State) -&gt; str:
+    if state.get("error"):
+        return "answer"                    # error path
+    return "refund" if state["intent"] == "refund" else "answer"
+
+builder = StateGraph(State)
+builder.add_node("classify", classify)
+builder.add_node("lookup", lookup,                 # safety net for unexpected transient errors
+                 retry_policy=RetryPolicy(max_attempts=2, retry_on=ConnectionError))
+builder.add_node("refund", refund)
+builder.add_node("answer", answer)
+builder.add_edge(START, "classify")
+builder.add_conditional_edges("classify", route_after_classify, ["lookup", "answer"])
+builder.add_conditional_edges("lookup", route_after_lookup, ["refund", "answer"])
+builder.add_edge("refund", END)
+builder.add_edge("answer", END)</code></pre></div></details></div>
+
+<div class="card"><h4>Task 4: Simulate a restart, resume, then time-travel (15 min)</h4>
+<p>Run this driver. It starts a refund for ₹18,999, which pauses; then it throws away the connection and the compiled graph (a "server restart"), rebuilds them from the same database file, and resumes with an edited amount.</p>
+<pre><code>if __name__ == "__main__":
+    import os
+    random.seed(0)
+    if os.path.exists("disputes.db"):
+        os.remove("disputes.db")
+    conn = sqlite3.connect("disputes.db", check_same_thread=False)
+    graph = builder.compile(checkpointer=SqliteSaver(conn))
+
+    cfg = {"configurable": {"thread_id": "cust-42"}}
+    out = graph.invoke({"messages": [HumanMessage("Please refund T1002, it was a duplicate")]}, cfg)
+    print("interrupt payload:", out["__interrupt__"][0].value)
+    snap = graph.get_state(cfg)
+    print("paused at:", snap.next)
+
+    # --- simulate a server restart: new connection, new compiled graph, same DB file ---
+    conn.close()
+    conn2 = sqlite3.connect("disputes.db", check_same_thread=False)
+    graph2 = builder.compile(checkpointer=SqliteSaver(conn2))
+    print("after restart, still paused at:", graph2.get_state(cfg).next)
+    out = graph2.invoke(Command(resume={"action": "edit", "amount": 15000}), cfg)
+    print(out["refund_status"], "|", out["messages"][-1].content, "| audit:", AUDIT)
+
+    # small refund: no interrupt
+    cfg2 = {"configurable": {"thread_id": "cust-7"}}
+    out = graph2.invoke({"messages": [HumanMessage("refund T1001 please")]}, cfg2)
+    print(out["refund_status"], "| interrupted?", "__interrupt__" in out)
+
+    # thread memory: second turn on same thread sees the first
+    out = graph2.invoke({"messages": [HumanMessage("thanks!")]}, cfg2)
+    print(out["messages"][-1].content, "| messages in thread:", len(out["messages"]))
+
+    # unknown txn: error path
+    out = graph2.invoke({"messages": [HumanMessage("What is T9999?")]}, {"configurable": {"thread_id": "x"}})
+    print(out["messages"][-1].content)
+
+    # time travel: list checkpoints for cust-7
+    hist = list(graph2.get_state_history(cfg2))
+    print("checkpoints in cust-7:", len(hist), "| steps:", [h.metadata.get("step") for h in hist][:6])</code></pre>
+<p><strong>Expected output</strong> (the exact checkpoint count can differ by one between versions):</p>
+<pre><code>interrupt payload: {'question': 'Approve refund?', 'txn_id': 'T1002', 'amount': 18999, 'merchant': 'Croma'}
+paused at: ('refund',)
+after restart, still paused at: ('refund',)
+refunded 15000 | Refund of Rs 15000 for T1002 issued. | audit: [{'txn_id': 'T1002', 'amount': 15000}]
+refunded 2400 | interrupted? False
+Noted. (This is message 2 in our conversation.) | messages in thread: 4
+Sorry, I couldn't complete that (unknown transaction T9999). A colleague will follow up.
+checkpoints in cust-7: 9 | steps: [7, 6, 5, 4, 3, 2]</code></pre>
+<p>Then try, and write down what you observe:</p>
+<ol>
+<li>Replace <code>SqliteSaver(conn2)</code> with a fresh <code>InMemorySaver()</code> after the "restart". What does <code>get_state(cfg).next</code> show now, and what happens to the pending approval?</li>
+<li>Add <code>print("refund node started")</code> as the first line of <code>refund</code>. How many times does it print for the ₹18,999 case? Why?</li>
+<li>Resume with <code>{"action": "edit", "amount": 50000}</code>. What gets refunded?</li>
+<li>Set <code>FAIL_RATE = 1.0</code> and ask for "T1001". Which path is taken?</li>
+</ol>
+<details><summary>Show solution</summary><div class="answer">
+<p>1. <code>next</code> is <code>()</code> and the values are empty: the in-memory checkpoints died with the process. The pending approval is lost, and resuming does nothing useful. The customer's request silently vanishes, which is exactly why production HITL needs a durable checkpointer (Postgres/SQLite).</p>
+<p>2. Twice: once before the pause, once on resume, because the node re-runs from the top. That's why the audit write is after <code>interrupt()</code>.</p>
+<p>3. ₹18,999: <code>min(50000, 18999)</code>. The guard stops a reviewer (or a forged API call) from refunding more than the transaction.</p>
+<p>4. Three primary attempts fail, the replica answers, and the reply says "(data may be a few minutes old)". The graph never raised.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "What does a checkpointer save, and when?" (full state + next nodes, after every super-step, per thread). (2) "What happens to code before <code>interrupt()</code> on resume?" (it runs again: keep side effects after it, make them idempotent). (3) "Short-term vs long-term memory in LangGraph?" (thread state via checkpointer vs cross-thread store via namespaces).</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. How do you add human approval to an agent?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I put the approval at the specific high-impact step, not around the whole agent. In LangGraph, the node that's about to take the action checks a policy, for example refund amount above ₹5,000, and calls <code>interrupt()</code> with a payload the reviewer needs: the proposed action, amount, transaction details, and the evidence or reasoning. The graph pauses, and because it's compiled with a durable checkpointer (Postgres in production), the paused state survives restarts and can wait hours. The reviewer's UI calls back with approve, edit or reject, and I resume with <code>Command(resume=decision)</code> on the same thread. Details I'd get right: the resumed node re-runs from the top, so side effects go after the interrupt and are idempotent; the human input is validated (an edit can't exceed the original amount, the reviewer must be authorized for that amount); everything is logged for audit, including who approved; and there's a timeout policy for approvals that never come, such as auto-reject or escalation after 48 hours. I'd also track the approval rate and edit rate: if reviewers approve 99.9% unchanged, the threshold may be too low; if they edit often, the agent's proposals need work.</p></div></details></div>
+
+<div class="q"><strong>2. What's checkpointing used for?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A checkpointer saves the graph's full state, plus which nodes run next, after every super-step, grouped by thread id. That gives five things. Conversation memory: the next call on the same thread continues from the saved state. Human-in-the-loop: a paused graph is just a saved checkpoint, so you can wait for approval and resume later, even in another process. Fault tolerance: after a crash you resume from the last completed step rather than redoing everything, including expensive LLM calls or tool calls. Debugging through time travel: I can inspect the state after each node, replay from any checkpoint, or fork with a modified state to test a fix. And an audit trail of how each decision was reached, which matters in a bank. In-memory savers are for tests; production uses Postgres. The costs are storage growth and serialization, so you prune old checkpoints and keep the state small.</p></div></details></div>
+
+<div class="q"><strong>3. How do you handle a flaky tool in production?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>First I separate error types. Transient errors like timeouts, 503s and rate limits get retries with exponential backoff and jitter, bounded by the latency budget; in LangGraph that's a <code>RetryPolicy</code> on the node with an explicit <code>retry_on</code>. If the primary is still down, I use a fallback: a read replica, a cache, or a backup model via <code>with_fallbacks</code>, and I flag the answer as possibly stale. Permanent errors such as "not found" or validation failures aren't retried; the node catches them and writes an error into state, and a conditional edge routes to a graceful path, like asking the customer to check the id or handing over to a human. For write actions I only retry with an idempotency key, otherwise a timeout followed by a retry can refund twice. Around all this I set client timeouts so nothing hangs, a circuit breaker if the tool is down for long, and monitoring of the error rate, the retry rate and fallback usage per tool, with alerts. In the eval suite I inject failures to prove the graph degrades gracefully.</p></div></details></div>
+
+<div class="q"><strong>4. Your server restarts while a refund is waiting for approval. Walk me through what happens.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>With a durable checkpointer, nothing is lost. The last checkpoint for that thread says the graph is paused at the approval node, with the interrupt payload stored. After the restart, the reviewer's decision arrives, my API compiles the same graph with the same checkpointer and calls <code>invoke(Command(resume=decision), {"configurable": {"thread_id": ...}})</code>. The approval node re-runs from its start, <code>interrupt()</code> now returns the decision, and the graph continues. With an in-memory checkpointer, the paused state dies with the process: the resume has nothing to continue, the request is effectively lost, and nobody may notice. That's why I'd never use an in-memory saver in production, and why I'd monitor "approvals pending longer than X hours".</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> Short-term vs long-term memory in LangGraph?
+<details><summary>Answer</summary><div class="answer">Short-term memory is the state of one thread (e.g. the message list and case fields), saved automatically by the checkpointer after every step and loaded when you call with the same <code>thread_id</code>. Long-term memory lives in a <em>store</em>, shared across threads and organized by namespaces like <code>("preferences", user_id)</code>; your code writes and reads it explicitly. Example: "this conversation is about T1002" is short-term; "this customer prefers Hindi" is long-term.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> The server restarts while waiting for human approval. What happens with vs without a checkpointer?
+<details><summary>Answer</summary><div class="answer">With a durable checkpointer (SQLite/Postgres): the paused state and interrupt payload are on disk; after the restart, <code>invoke(Command(resume=...), same thread_id)</code> continues from the approval node. Without one (or with an in-memory saver): <code>interrupt()</code> can't even be used without a checkpointer, and with an in-memory saver the paused run is lost on restart. The request has to be restarted from scratch, and possibly no one notices it's gone.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a node that calls a tool, catches its exception, and sets <code>state["error"]</code>; plus the routing function that uses it.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>def lookup(state: State) -&gt; dict:
+    try:
+        txn = get_transaction(state["txn_id"])        # may raise
+        return {"txn": txn, "error": ""}
+    except TimeoutError as e:
+        return {"error": f"timeout: {e}"}
+    except KeyError:
+        return {"error": "not_found"}
+
+def after_lookup(state: State) -&gt; str:
+    if state.get("error") == "not_found":
+        return "ask_customer"
+    if state.get("error"):
+        return "escalate"
+    return "decide"
+
+builder.add_conditional_edges("lookup", after_lookup, ["ask_customer", "escalate", "decide"])</code></pre>
+Resetting <code>error</code> to "" on success matters when state persists across turns.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does "time travel" allow for debugging?
+<details><summary>Answer</summary><div class="answer">Every checkpoint of a thread is stored, so you can list them with <code>get_state_history</code>, inspect the exact state after each node (which value went wrong, and where), replay from a checkpoint with <code>invoke(None, checkpoint_config)</code>, and fork with <code>update_state(checkpoint_config, new_values)</code> to test a fix from that point without touching the original history. It turns a one-off LLM misbehaviour into a reproducible case.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <code>RetryPolicy(max_attempts=3, initial_interval=1.0, backoff_factor=3, jitter=False)</code>. The node always fails. How many attempts, and how long is spent waiting? With jitter on, what's the maximum?
+<details><summary>Answer</summary><div class="answer">3 attempts (max_attempts includes the first). Waits after failures 1 and 2: 1.0 × 3⁰ = 1 s, then 1.0 × 3¹ = 3 s. Total 4 s of waiting, then the exception propagates. Jitter adds up to 1 s per wait, so at most 6 s.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> A node sends a "your refund is under review" email, then calls <code>interrupt()</code>. Customers complain about duplicate emails. Why, and what's the fix?
+<details><summary>Answer</summary><div class="answer">On resume the node re-runs from its first line, so the email is sent again before <code>interrupt()</code> returns the decision. Fix: send the email in a separate node <em>before</em> the approval node (it runs once and is checkpointed), or after the interrupt; and make it idempotent (record "email_sent" for this case id and skip if already sent).</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your graph uses <code>RetryPolicy()</code> with defaults on a node that calls an internal API which raises Python's built-in <code>TimeoutError</code>. You see no retries in the logs. Why?
+<details><summary>Answer</summary><div class="answer">The default <code>retry_on</code> retries <code>ConnectionError</code> and 5xx HTTP errors but returns False for <code>OSError</code> and its subclasses (plus <code>ValueError</code>, <code>KeyError</code>, etc.). <code>TimeoutError</code> is an <code>OSError</code>, so it isn't retried. Pass <code>retry_on=TimeoutError</code> (or a tuple / predicate function) explicitly.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://docs.langchain.com/oss/python/langgraph/persistence">LangGraph docs: Persistence</a> <span class="src">(threads, checkpoints, get_state/get_state_history, the Store section)</span></li>
+<li><a href="https://docs.langchain.com/oss/python/langgraph/interrupts">LangGraph docs: Interrupts</a> <span class="src">(approve/edit/reject patterns and the "rules of interrupts" about re-execution)</span></li>
+<li><a href="https://docs.langchain.com/oss/python/langgraph/use-time-travel">LangGraph docs: Time travel</a> <span class="src">(replay and fork, step by step)</span></li>
+<li><a href="https://docs.langchain.com/oss/python/langgraph/add-memory">LangGraph docs: Add memory</a> <span class="src">(trimming and summarizing messages, long-term memory with a store)</span></li>
+<li><a href="https://docs.langchain.com/oss/python/langgraph/durable-execution">LangGraph docs: Durable execution</a> <span class="src">(why side effects must be idempotent; determinism on resume)</span></li>
+</ul>
+
+<div class="pager"><a href="day-78.html">← Day 78: LangGraph fundamentals</a><a href="day-80.html">Day 80: Agent design: multi-agent, guardrails, eval, cost →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 79 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

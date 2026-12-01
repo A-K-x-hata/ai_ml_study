@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 45 · PyTorch &amp; the training loop</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-46.html">Day 46 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 7 · Deep learning · Week 7</p>
+<h1>Day 45: PyTorch &amp; the training loop</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">PyTorch</span><span class="pill">Code-heavy</span><span class="pill">Links to: Project 2 credit data, Project 6</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="45"> Mark Day 45 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: tensors &amp; devices, Dataset/DataLoader, nn.Module, the canonical loop, train/eval, checkpoints, debugging</a></li>
+<li><a href="#practice">Hands-on practice: MLP on credit-default data</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: backprop recipe, why <code>zero_grad()</code></td></tr>
+<tr><td>30 min</td><td>Read sections 1–7. Type the small snippets into a notebook as you go.</td></tr>
+<tr><td>60 min</td><td>Practice tasks 1–4: the full MLP training loop with validation, early stopping, checkpointing, and loss curves</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>10 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Tensors, dtypes and devices, and the errors you get when they don't match.</li>
+<li>What a <code>Dataset</code> and a <code>DataLoader</code> do, and why we train on mini-batches.</li>
+<li>How <code>nn.Module</code> registers parameters, and how to count them.</li>
+<li>Every line of the canonical training loop, and what goes wrong if each one is missing.</li>
+<li>What <code>model.train()</code>, <code>model.eval()</code> and <code>torch.no_grad()</code> change.</li>
+<li>How to save the best checkpoint and how to debug a model that won't learn.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Tensors, dtypes, and devices</h3>
+<p>A <strong>tensor</strong> is PyTorch's NumPy array, with two extras: it can live on a GPU, and it can record operations for autograd (Day 44). Most NumPy habits carry over: shapes, indexing, broadcasting, <code>@</code> for matrix multiply.</p>
+<pre><code>import torch
+t = torch.arange(6.).reshape(2, 3)     # tensor([[0.,1.,2.],[3.,4.,5.]])
+t.shape, t.dtype, t.device              # torch.Size([2, 3]) torch.float32 cpu
+t.mean(dim=0)                           # tensor([1.5, 2.5, 3.5])  (dim= instead of axis=)
+torch.tensor([1, 2]).dtype              # torch.int64</code></pre>
+<p><strong>Dtypes that matter:</strong></p>
+<div class="table-wrap"><table>
+<tr><th>Dtype</th><th>Use</th><th>Gotcha</th></tr>
+<tr><td><code>float32</code></td><td>Default for weights and inputs</td><td>NumPy defaults to <code>float64</code>; <code>torch.from_numpy</code> keeps it, so your model (float32) and data (float64) clash. Cast with <code>.float()</code> or <code>.astype("float32")</code>.</td></tr>
+<tr><td><code>int64</code> (long)</td><td>Class labels for <code>CrossEntropyLoss</code>, token IDs</td><td><code>CrossEntropyLoss</code> needs integer class indices; <code>BCEWithLogitsLoss</code> needs <em>float</em> 0/1 targets.</td></tr>
+<tr><td><code>float16</code> / <code>bfloat16</code></td><td>Mixed precision on GPU (faster, half the memory)</td><td>float16 overflows above ~65,504, so use <code>torch.autocast</code> with a gradient scaler. bfloat16 has float32's range and is the default choice for LLMs.</td></tr>
+</table></div>
+<p><strong>Devices.</strong> A tensor lives on one device: <code>"cpu"</code>, <code>"cuda"</code> (NVIDIA GPU, e.g. Colab's T4), or <code>"mps"</code> (Apple Silicon GPU). Every tensor in an operation must be on the same device.</p>
+<pre><code>device = "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
+model = model.to(device)          # moves parameters (in place for modules)
+xb = xb.to(device)                # tensors are NOT moved in place: you must reassign</code></pre>
+<div class="warn"><strong>Two classic errors.</strong> "Expected all tensors to be on the same device" means you moved the model but not the batch (or vice versa). "expected scalar type Float but found Double" means float64 data hit float32 weights. Also: <code>torch.from_numpy(a)</code> <em>shares memory</em> with the array. Change the array and the tensor changes too. Use <code>torch.tensor(a)</code> for a copy.</div>
+
+<h3>2. Dataset and DataLoader: feeding the model</h3>
+<p><strong>Intuition.</strong> A <code>Dataset</code> is a catalogue: it knows how many items there are and how to fetch item <em>i</em>. A <code>DataLoader</code> is the warehouse worker: it shuffles the order, grabs items in groups (batches), stacks them into tensors, and can use several worker processes so the GPU isn't waiting for data.</p>
+<pre><code>from torch.utils.data import Dataset, DataLoader, TensorDataset
+
+class CreditDataset(Dataset):
+    def __init__(self, X, y):
+        self.X = torch.as_tensor(X, dtype=torch.float32)
+        self.y = torch.as_tensor(y, dtype=torch.float32)
+    def __len__(self):
+        return len(self.y)
+    def __getitem__(self, i):
+        return self.X[i], self.y[i]
+
+ds = CreditDataset(X_train, y_train)        # or TensorDataset(X_tensor, y_tensor) for in-memory data
+dl = DataLoader(ds, batch_size=64, shuffle=True, num_workers=0, drop_last=False)
+xb, yb = next(iter(dl))                      # xb: (64, n_features), yb: (64,)</code></pre>
+<ul>
+<li><code>shuffle=True</code> for training (each epoch sees batches in a new order, so the gradient noise is unbiased); <code>False</code> for validation and test.</li>
+<li><code>num_workers</code>: parallel loading processes. Use 2–4 for image data with on-the-fly transforms. For small in-memory tabular data, 0 is fine. In Jupyter on macOS/Windows, values &gt; 0 may need your <code>Dataset</code> defined in a <code>.py</code> file.</li>
+<li><code>drop_last=True</code> drops a final tiny batch. Useful with BatchNorm, which fails on a batch of 1 in training mode.</li>
+</ul>
+<p><strong>Why mini-batches?</strong> Three reasons. (1) <strong>Hardware:</strong> a GPU processes 64 rows in about the same time as 1, because the work is one matrix multiply. (2) <strong>Memory:</strong> the full dataset (and its activations for backprop) won't fit. (3) <strong>Optimization:</strong> a batch gradient is a noisy but unbiased estimate of the full gradient. You get many updates per epoch, and the noise helps escape sharp minima (Day 46). Typical sizes are 32–512 for tabular and vision, and the largest that fits for LLM fine-tuning.</p>
+<p>Number of steps per epoch = ceil(N / batch_size). With 640 training rows and batch 64, that's 10 steps per epoch.</p>
+
+<h3>3. nn.Module, nn.Sequential, and counting parameters</h3>
+<p>An <code>nn.Module</code> is a container that (a) holds parameters and sub-modules, and (b) defines <code>forward()</code>. Any <code>nn.Parameter</code> or sub-module you assign as an attribute in <code>__init__</code> is <strong>registered</strong> automatically, so <code>model.parameters()</code> finds it, <code>.to(device)</code> moves it, and <code>state_dict()</code> saves it.</p>
+<pre><code>import torch.nn as nn
+
+class MLP(nn.Module):
+    def __init__(self, d_in, hidden=64, p_drop=0.2):
+        super().__init__()                    # required, or registration breaks
+        self.fc1 = nn.Linear(d_in, hidden)
+        self.fc2 = nn.Linear(hidden, 1)
+        self.drop = nn.Dropout(p_drop)
+    def forward(self, x):
+        x = self.drop(torch.relu(self.fc1(x)))
+        return self.fc2(x).squeeze(1)         # raw logits, shape (batch,)
+
+# The same thing without writing a class:
+model = nn.Sequential(nn.Linear(61, 64), nn.ReLU(), nn.Dropout(0.2), nn.Linear(64, 1))</code></pre>
+<div class="warn"><strong>Pitfall:</strong> storing layers in a plain Python list (<code>self.layers = [nn.Linear(...), ...]</code>) does <em>not</em> register them. The optimizer never sees their weights, and they never train. Use <code>nn.ModuleList</code> or <code>nn.Sequential</code>. Also call <code>model(x)</code>, not <code>model.forward(x)</code>: the call runs hooks that <code>forward</code> skips.</div>
+<p><strong>Parameter counting.</strong> <code>nn.Linear(in, out)</code> has <code>in·out + out</code> parameters.</p>
+<div class="formula">Linear(784, 128): 784·128 + 128 = 100,352 + 128 = 100,480
+Linear(128, 10):  128·10  + 10  =   1,280 + 10  =   1,290
+Total                                            = 101,770</div>
+<pre><code>n_params = sum(p.numel() for p in model.parameters())
+n_trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)</code></pre>
+<p>Why count? It tells you about overfitting risk relative to data size (101k parameters on 1,000 credit rows is a lot), memory (4 bytes per float32 parameter, roughly 4× that again during training with Adam's two moment buffers and the gradients), and it's a standard interview warm-up.</p>
+
+<h3>4. The canonical training loop, line by line</h3>
+<p>Almost every PyTorch training script, from a tabular MLP to an LLM fine-tune, is this loop with extras bolted on.</p>
+<pre><code>for epoch in range(n_epochs):
+    model.train()                                  # (1) training-mode behaviour
+    for xb, yb in train_dl:                        # (2) iterate mini-batches
+        xb, yb = xb.to(device), yb.to(device)      # (3) same device as the model
+        logits = model(xb)                         # (4) forward
+        loss = loss_fn(logits, yb)                 # (5) scalar loss
+        optimizer.zero_grad()                      # (6) clear old gradients
+        loss.backward()                            # (7) compute new gradients
+        optimizer.step()                           # (8) update the weights
+    val_loss = evaluate(model, val_dl)             # (9) eval mode + no_grad inside</code></pre>
+<div class="table-wrap"><table>
+<tr><th>Line</th><th>If you forget it</th></tr>
+<tr><td>(1) <code>model.train()</code></td><td>After the first evaluation, the model stays in eval mode: dropout is off and BatchNorm stops updating its statistics. It trains, but without regularization, and BN behaves wrongly.</td></tr>
+<tr><td>(3) <code>.to(device)</code></td><td>A device-mismatch error. (Not silent, at least.)</td></tr>
+<tr><td>(5) the wrong loss/target types</td><td><code>CrossEntropyLoss</code> with float one-hot targets is interpreted as class probabilities (allowed, but different); BCE with integer targets throws an error; shapes (64, 1) vs (64,) silently broadcast to a (64, 64) loss in some losses: always squeeze.</td></tr>
+<tr><td>(6) <code>zero_grad()</code></td><td>Gradients accumulate across steps: updates overshoot, training oscillates or diverges (Day 44, Task 3).</td></tr>
+<tr><td>(7) <code>backward()</code></td><td><code>.grad</code> is <code>None</code>, so <code>step()</code> does nothing. The loss stays flat. No error!</td></tr>
+<tr><td>(8) <code>step()</code></td><td>Gradients are computed but weights never change. The loss stays flat. No error!</td></tr>
+<tr><td><code>step()</code> <em>before</em> <code>backward()</code></td><td>Each step uses the previous batch's gradients (or does nothing on the first step, since grads are None, and nothing at all if <code>zero_grad</code> ran in between). Typically: <code>zero_grad → step → backward</code> means weights never change; <code>step → zero_grad → backward</code> means updates lag one batch behind.</td></tr>
+<tr><td>(9) evaluation inside <code>no_grad</code> and <code>eval()</code></td><td>Without <code>no_grad</code>: wasted memory, possibly out-of-memory on big validation sets. Without <code>eval()</code>: dropout makes validation scores noisy and pessimistic, and BN uses batch statistics.</td></tr>
+</table></div>
+<div class="tip">Also log <code>loss.item()</code> (a Python float), not <code>loss</code> itself. Appending the tensor to a list keeps the whole graph alive and leaks memory.</div>
+
+<h3>5. Train vs eval mode, and torch.no_grad</h3>
+<p>These are two independent switches that people often confuse:</p>
+<div class="table-wrap"><table>
+<tr><th></th><th><code>model.train()</code> / <code>model.eval()</code></th><th><code>torch.no_grad()</code> / <code>torch.inference_mode()</code></th></tr>
+<tr><td>What it changes</td><td>The <em>behaviour</em> of certain layers</td><td>Whether autograd records the graph</td></tr>
+<tr><td>Affects</td><td><code>Dropout</code> (on in train, identity in eval); <code>BatchNorm</code> (batch stats + update running stats in train; running stats in eval)</td><td>Every operation inside the block: no <code>grad_fn</code>, no saved activations</td></tr>
+<tr><td>Why use it</td><td>Correct, deterministic predictions</td><td>Speed and memory during evaluation</td></tr>
+<tr><td>Use at evaluation?</td><td>Yes, <code>eval()</code></td><td>Yes, both together</td></tr>
+</table></div>
+<p><code>model.eval()</code> does <em>not</em> turn off gradients, and <code>no_grad()</code> does <em>not</em> turn off dropout. You need both for evaluation. <code>torch.inference_mode()</code> is a stricter, slightly faster <code>no_grad</code> for pure inference (tensors created inside can't be used in autograd later).</p>
+<pre><code>def evaluate(model, dl):
+    model.eval()
+    total, n, correct = 0.0, 0, 0
+    with torch.no_grad():
+        for xb, yb in dl:
+            xb, yb = xb.to(device), yb.to(device)
+            logits = model(xb)
+            total += loss_fn(logits, yb).item() * len(yb)
+            correct += ((logits &gt; 0).float() == yb).sum().item()    # binary: logit &gt; 0 ⇔ p &gt; 0.5
+            n += len(yb)
+    return total / n, correct / n</code></pre>
+
+<h3>6. Saving and loading: state_dict and checkpoints</h3>
+<p>A <code>state_dict</code> is an ordered dictionary from parameter and buffer names to tensors: <code>{"fc1.weight": ..., "fc1.bias": ..., "bn.running_mean": ...}</code>. It holds the numbers, not the code. To load, you build the same architecture and pour the numbers in.</p>
+<pre><code>torch.save(model.state_dict(), "best_mlp.pt")                  # weights only (recommended)
+
+model = MLP(d_in=61)                                           # same architecture
+model.load_state_dict(torch.load("best_mlp.pt", weights_only=True))
+model.eval()
+
+# A resumable training checkpoint stores more:
+torch.save({"epoch": epoch, "model": model.state_dict(),
+            "optimizer": optimizer.state_dict(), "best_val": best}, "ckpt.pt")</code></pre>
+<ul>
+<li>Save the <code>state_dict</code>, not the whole model with <code>torch.save(model)</code>. Pickling the whole object ties the file to your exact class path and code version.</li>
+<li><code>weights_only=True</code> (the default since PyTorch 2.6) refuses arbitrary pickled objects. Loading untrusted pickle files can execute code, which matters for a bank's security review.</li>
+<li>To <strong>resume</strong> training you also need the optimizer state (Adam's moment estimates), the epoch, the scheduler state, and ideally the random-number-generator state.</li>
+<li>Save your preprocessing too (the fitted <code>ColumnTransformer</code>, via <code>joblib</code>). A model without its scaler is useless in production.</li>
+</ul>
+
+<h3>7. Early stopping, and debugging a model that won't learn</h3>
+<p><strong>Early stopping</strong> is the simplest regularizer for neural nets: track validation loss each epoch, save a checkpoint whenever it improves, and stop when it hasn't improved for <code>patience</code> epochs. Then reload the best checkpoint. The number of epochs becomes a hyperparameter chosen on validation data, so the test set stays untouched.</p>
+<p><strong>The debugging ladder</strong>, in order. Each step rules out a class of bugs cheaply:</p>
+<ol>
+<li><strong>Check the loss at initialization.</strong> For balanced binary BCE it should be about ln 2 ≈ 0.693; for K-class CE about ln K (77 classes: ln 77 ≈ 4.34). Much higher means the init or the output layer is off.</li>
+<li><strong>Overfit one batch.</strong> Take a single batch of 32–64 rows and train on it repeatedly with no regularization. A correct model and loop should drive the loss to almost 0 within a few hundred steps. If it can't, the bug is in the model, the loss, or the loop (wrong targets, a missing <code>step()</code>, a detached tensor, a sigmoid applied twice), not in the data size or the hyperparameters.</li>
+<li><strong>Check the data:</strong> are features scaled? Are labels aligned with rows after shuffling? Any NaNs? Plot a few inputs.</li>
+<li><strong>Learning rate sweep:</strong> try 1e-4, 1e-3, 1e-2. A loss that's flat suggests the LR is too low or there's a bug; a loss that explodes means it's too high.</li>
+<li><strong>Look at gradients:</strong> per-layer gradient norms (Day 47). All zeros means a broken graph; huge values mean instability.</li>
+</ol>
+<p><strong>Loss is NaN.</strong> The usual suspects: (1) learning rate too high → exploding weights → overflow; (2) <code>log(0)</code> or division by zero in a hand-written loss (use the <code>WithLogits</code> losses, add an epsilon, clamp); (3) NaN or inf in the input data (e.g. a ratio feature with a zero denominator, unscaled huge values); (4) float16 overflow in mixed precision without a gradient scaler; (5) exploding gradients in a deep or recurrent net (clip the gradient norm). Use <code>torch.autograd.set_detect_anomaly(True)</code> to find the operation that first produced the NaN, and assert <code>torch.isfinite(x).all()</code> on inputs.</p>
+<div class="warn"><strong>Interview trap / project connection.</strong> Your Invoice Quality work is PySpark data engineering and your Artemis model is XGBoost. An interviewer may ask "Have you written a training loop yourself? What does each line do?" Today's loop is that answer. Be ready to say what <code>model.eval()</code> changes, why you'd overfit one batch first, and how you chose the epoch count (early stopping on validation, not on test).</div>
+
+<h2 id="practice">Hands-on practice: MLP on credit-default data</h2>
+<p>Notebook: <code>week07/day45_pytorch_loop.ipynb</code>. You'll reuse this code on Days 46, 47 and 49, so keep it tidy.</p>
+<p><strong>Data:</strong> the German Credit dataset (1,000 loan applicants, 20 features, 30% "bad"), the same one as Project 2, loaded from <a href="https://www.openml.org/d/31">OpenML</a>. If you'd rather use the larger Kaggle <a href="https://www.kaggle.com/c/GiveMeSomeCredit">Give Me Some Credit</a> data, the same code works after you swap the loader. If you're offline, the fallback generator below gives you a similar shape of problem.</p>
+
+<div class="card"><h4>Task 1: Load, split, scale, and wrap in DataLoaders (15 min)</h4>
+<pre><code>import numpy as np, torch, torch.nn as nn
+from torch.utils.data import TensorDataset, DataLoader
+from sklearn.datasets import fetch_openml, make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.metrics import roc_auc_score
+
+torch.manual_seed(42); np.random.seed(42)
+try:
+    d = fetch_openml("credit-g", version=1, as_frame=True)
+    X = d.data
+    y = (d.target == "bad").astype(int).to_numpy()           # 1 = bad credit (the event we predict)
+except Exception:                                            # offline fallback
+    import pandas as pd
+    Xa, y = make_classification(n_samples=1000, n_features=20, n_informative=8,
+                                weights=[0.7], random_state=42)
+    X = pd.DataFrame(Xa, columns=[f"f{i}" for i in range(20)])
+
+num = X.select_dtypes("number").columns
+cat = X.select_dtypes(exclude="number").columns
+
+# 64% train / 16% validation / 20% test, stratified
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, stratify=y, random_state=42)
+X_tr, X_va, y_tr, y_va = train_test_split(X_tr, y_tr, test_size=0.2, stratify=y_tr, random_state=42)
+
+pre = ColumnTransformer([("num", StandardScaler(), num),
+                         ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), cat)])
+# TODO: fit pre on TRAIN only, transform all three, cast to float32
+# TODO: build train_dl (batch 64, shuffle) and val_dl / test_dl (batch 256, no shuffle)
+# Expect shapes (640, 61), (160, 61), (200, 61) with the real data</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>Xtr = pre.fit_transform(X_tr).astype("float32")
+Xva = pre.transform(X_va).astype("float32")
+Xte = pre.transform(X_te).astype("float32")
+
+def to_ds(X, y):
+    return TensorDataset(torch.from_numpy(X), torch.from_numpy(y.astype("float32")))
+
+train_dl = DataLoader(to_ds(Xtr, y_tr), batch_size=64, shuffle=True)
+val_dl   = DataLoader(to_ds(Xva, y_va), batch_size=256)
+test_dl  = DataLoader(to_ds(Xte, y_te), batch_size=256)
+print(Xtr.shape, Xva.shape, Xte.shape)</code></pre>
+<p>Fitting the scaler on train only avoids leakage (Day 21). Targets are float32 because <code>BCEWithLogitsLoss</code> needs float targets.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Build the model and count parameters (5 min)</h4>
+<p>Build <code>Linear(61, 64) → ReLU → Dropout(0.2) → Linear(64, 32) → ReLU → Linear(32, 1)</code>. Predict the parameter count by hand, then check with code.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>device = "cuda" if torch.cuda.is_available() else "cpu"
+model = nn.Sequential(nn.Linear(Xtr.shape[1], 64), nn.ReLU(), nn.Dropout(0.2),
+                      nn.Linear(64, 32), nn.ReLU(), nn.Linear(32, 1)).to(device)
+print(sum(p.numel() for p in model.parameters()))   # 6081</code></pre>
+<p>By hand: 61·64 + 64 = 3,968; 64·32 + 32 = 2,080; 32·1 + 1 = 33; total 6,081. That's about 9.5 parameters per training row, so regularization and early stopping matter.</p></div></details></div>
+
+<div class="card"><h4>Task 3: The full loop with validation, early stopping, and the best checkpoint (25 min)</h4>
+<p>Write the loop: Adam (lr 1e-3), <code>BCEWithLogitsLoss</code>, up to 200 epochs, patience 10 on validation loss, save the best <code>state_dict</code> to <code>best_mlp.pt</code>, and record (train loss, val loss, val AUC) per epoch. At the end, reload the best weights and report test loss and test ROC-AUC.</p>
+<pre><code>loss_fn = nn.BCEWithLogitsLoss()
+opt = torch.optim.Adam(model.parameters(), lr=1e-3)
+
+def evaluate(dl):
+    # TODO: eval mode, no_grad, return (mean loss, ROC-AUC)
+    ...
+
+best, patience, bad_epochs, hist = float("inf"), 10, 0, []
+for epoch in range(200):
+    # TODO: train one epoch, evaluate, early-stopping logic, checkpoint
+    ...</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def evaluate(dl):
+    model.eval(); tot, n, ps, ys = 0.0, 0, [], []
+    with torch.no_grad():
+        for xb, yb in dl:
+            xb, yb = xb.to(device), yb.to(device)
+            logits = model(xb).squeeze(1)
+            tot += loss_fn(logits, yb).item() * len(yb); n += len(yb)
+            ps.append(torch.sigmoid(logits).cpu()); ys.append(yb.cpu())
+    return tot / n, roc_auc_score(torch.cat(ys), torch.cat(ps))
+
+best, patience, bad_epochs, hist = float("inf"), 10, 0, []
+for epoch in range(200):
+    model.train(); tot, n = 0.0, 0
+    for xb, yb in train_dl:
+        xb, yb = xb.to(device), yb.to(device)
+        logits = model(xb).squeeze(1)          # (B,1) → (B,) to match yb
+        loss = loss_fn(logits, yb)
+        opt.zero_grad(); loss.backward(); opt.step()
+        tot += loss.item() * len(yb); n += len(yb)
+    va_loss, va_auc = evaluate(val_dl)
+    hist.append((tot / n, va_loss, va_auc))
+    if va_loss &lt; best - 1e-4:
+        best, bad_epochs = va_loss, 0
+        torch.save(model.state_dict(), "best_mlp.pt")
+    else:
+        bad_epochs += 1
+        if bad_epochs &gt;= patience:
+            print(f"early stop at epoch {epoch}"); break
+
+model.load_state_dict(torch.load("best_mlp.pt", weights_only=True))
+print("best val loss", round(best, 4), "test (loss, AUC)", evaluate(test_dl))</code></pre>
+<p><strong>What to expect</strong> with the real data: early stopping after roughly 15–40 epochs, best validation loss around 0.50–0.56, test ROC-AUC around 0.75–0.80. Exact numbers vary with the seed and library versions. On 1,000 rows, a different split can move AUC by ±0.03, so don't over-read small differences (Project 6 deals with this properly).</p></div></details></div>
+
+<div class="card"><h4>Task 4: Plot the curves and overfit one batch (15 min)</h4>
+<pre><code>import matplotlib.pyplot as plt
+h = np.array(hist)
+plt.plot(h[:, 0], label="train loss"); plt.plot(h[:, 1], label="val loss")
+plt.axvline(int(np.argmin(h[:, 1])), ls="--", c="gray", label="best epoch")
+plt.xlabel("epoch"); plt.ylabel("BCE"); plt.legend(); plt.show()</code></pre>
+<p><strong>Observe:</strong> training loss keeps falling; validation loss falls, bottoms out, then drifts up. The gap is overfitting, and the dashed line is the checkpoint you kept.</p>
+<p>Then do the debugging sanity check: take one batch (<code>xb, yb = next(iter(train_dl))</code>), build a fresh model <em>without dropout</em>, and train on that batch alone for 300 steps with Adam lr 1e-2. Print the loss every 100 steps.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>xb, yb = next(iter(train_dl))
+m = nn.Sequential(nn.Linear(Xtr.shape[1], 64), nn.ReLU(), nn.Linear(64, 32), nn.ReLU(), nn.Linear(32, 1))
+o = torch.optim.Adam(m.parameters(), lr=1e-2)
+for step in range(300):
+    loss = loss_fn(m(xb).squeeze(1), yb)
+    o.zero_grad(); loss.backward(); o.step()
+    if step % 100 == 0: print(step, round(loss.item(), 5))
+# starts near 0.69, reaches ~0.0000 by step 100</code></pre>
+<p>A loss near 0 proves the model, the loss and the loop can learn. Now break something on purpose (comment out <code>o.step()</code>, or add <code>nn.Sigmoid()</code> at the end) and watch the check fail. That's how you'd use it on a real bug.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards, for example: "The 5 lines inside the training step, in order", "model.eval() vs torch.no_grad()", "Parameters of Linear(in, out)". Save your loop as <code>train_utils.py</code>; Days 46, 47 and 49 reuse it.</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. What do <code>model.train()</code> and <code>model.eval()</code> change?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>They set a <code>training</code> flag on the module and all its children, which changes the behaviour of layers that act differently in training and inference. The two main ones: <strong>Dropout</strong> randomly zeroes activations and rescales the rest in train mode, and is the identity in eval mode. <strong>BatchNorm</strong> normalizes with the current batch's mean and variance and updates its running averages in train mode, and uses the stored running averages in eval mode, so a prediction doesn't depend on what else is in the batch. They don't touch gradients: for evaluation you also wrap the code in <code>torch.no_grad()</code> or <code>inference_mode()</code> to skip building the graph, which saves memory and time. Forgetting <code>eval()</code> gives noisy, pessimistic validation scores; forgetting <code>train()</code> after evaluation silently turns off dropout for the rest of training.</p></div></details></div>
+
+<div class="q"><strong>2. What's in a DataLoader, and why do we train in batches?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A DataLoader wraps a Dataset (which knows its length and how to fetch item i) and handles sampling order (shuffling for training), grouping items into batches, collating them into stacked tensors, optional parallel loading with worker processes, and pinned memory for faster GPU transfer. We batch because a GPU processes a batch in roughly the time of one example, the full dataset and its activations don't fit in memory, and a mini-batch gradient is an unbiased, cheap estimate of the full gradient. That means many updates per epoch, and some noise that helps generalization. Batch size trades off throughput and memory against gradient noise. When you change it a lot, you usually retune the learning rate.</p></div></details></div>
+
+<div class="q"><strong>3. How do you debug a model that won't learn?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I work from cheap to expensive. First, check the loss at initialization matches the theory, e.g. ln K for K balanced classes. Second, overfit a single small batch with regularization off: a correct pipeline drives the loss to nearly zero. If it can't, the bug is in the code: wrong labels or shapes, a missing <code>optimizer.step()</code> or <code>zero_grad()</code>, an activation applied twice before a logits loss, a detached tensor, or parameters not registered with the optimizer. Third, check the data: scaling, NaNs, label alignment, leakage. Fourth, sweep the learning rate over orders of magnitude. Fifth, look at per-layer gradient norms and activation statistics to find vanishing or exploding gradients or dead units. Only after all that do I look at architecture and regularization.</p></div></details></div>
+
+<div class="q"><strong>4. You train an MLP and an XGBoost model on the same credit data. The MLP's validation AUC jumps around by 0.02 from epoch to epoch. How do you report its performance fairly?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Pick the epoch by early stopping on validation loss (not on test, and not the best AUC epoch after the fact), reload that checkpoint, and evaluate once on the test set. Because neural nets vary with the seed and small datasets vary with the split, repeat over several seeds or splits (or use cross-validation) and report the mean and standard deviation, plus a bootstrap confidence interval on the test metric. Do the same for XGBoost. Then compare: if the intervals overlap, say the models are statistically indistinguishable and choose on other grounds like latency, interpretability, and maintenance.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> How many parameters do <code>Linear(784, 128)</code> + <code>Linear(128, 10)</code> have?
+<details><summary>Answer</summary><div class="answer">784·128 + 128 = 100,480 and 128·10 + 10 = 1,290. Total 101,770.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What happens if you call <code>optimizer.step()</code> before <code>loss.backward()</code>?
+<details><summary>Answer</summary><div class="answer">The step uses whatever is currently in <code>.grad</code>. On the very first iteration that's <code>None</code>, so nothing changes. If the order is <code>zero_grad → step → backward</code>, every step sees zeroed gradients, so the weights never change and the loss stays flat with no error. If the order is <code>step → zero_grad → backward</code>, each update uses the <em>previous</em> batch's gradients, so learning lags one step behind (it may still roughly work, which makes the bug hard to spot). The correct order is <code>zero_grad → backward → step</code> (or <code>backward → step → zero_grad</code>).</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write the evaluation loop with <code>no_grad</code> that computes accuracy for a multi-class model.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>def accuracy(model, dl, device):
+    model.eval()
+    correct = total = 0
+    with torch.no_grad():
+        for xb, yb in dl:
+            xb, yb = xb.to(device), yb.to(device)
+            preds = model(xb).argmax(dim=1)          # logits (B, K) → class index (B,)
+            correct += (preds == yb).sum().item()
+            total += yb.size(0)
+    return correct / total</code></pre>
+Key points: <code>model.eval()</code> for dropout/BN, <code>no_grad</code> for memory, <code>argmax</code> on logits (softmax isn't needed for the argmax), <code>.item()</code> to get Python numbers, and dividing by the true total (the last batch may be smaller). Call <code>model.train()</code> again before resuming training.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Loss is NaN after 3 epochs. Give 4 causes and what you'd check.
+<details><summary>Answer</summary><div class="answer">
+<ol>
+<li><strong>Learning rate too high / exploding gradients:</strong> the loss rises before it becomes NaN. Lower the LR, add warmup, clip the gradient norm, log gradient norms.</li>
+<li><strong>log(0) or division by zero in the loss:</strong> e.g. <code>torch.log(torch.sigmoid(z))</code> for a large negative z. Use <code>BCEWithLogitsLoss</code>/<code>CrossEntropyLoss</code>, add epsilons, clamp.</li>
+<li><strong>Bad input data:</strong> NaN/inf in some rows (a ratio with zero denominator, a missing value never imputed), or unscaled huge features. Assert <code>torch.isfinite(xb).all()</code> per batch; it appearing at epoch 3 can mean one bad row reached a batch later on.</li>
+<li><strong>Mixed-precision overflow:</strong> float16 overflows above ~65,504. Use <code>torch.autocast</code> with <code>GradScaler</code>, or bfloat16.</li>
+</ol>
+Also: a variance of 0 in a custom normalization, or <code>sqrt</code> of a negative number. <code>torch.autograd.set_detect_anomaly(True)</code> points to the operation that produced the first NaN.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 1,000 training rows, batch size 64, 30 epochs. How many optimizer steps? How many with <code>drop_last=True</code>?
+<details><summary>Answer</summary><div class="answer">ceil(1000/64) = 16 steps per epoch (15 full batches + one batch of 40), so 16 × 30 = 480 steps. With <code>drop_last=True</code>: 15 × 30 = 450 steps.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> A binary classifier's initial loss is 3.8 with <code>BCEWithLogitsLoss</code> on balanced data. Is that a problem?
+<details><summary>Answer</summary><div class="answer">Yes. A freshly initialized model should output logits near 0 (p ≈ 0.5), so the loss should be near ln 2 ≈ 0.693 (or the entropy of the base rate for imbalanced data, e.g. ≈ 0.611 for 30% positives). A loss of 3.8 means the initial logits are large and confidently wrong: likely unscaled inputs (huge feature values), a bad custom initialization, or the wrong label encoding. Fix that before tuning anything.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://pytorch.org/tutorials/beginner/basics/intro.html">PyTorch "Learn the Basics" tutorial</a> <span class="src">(Tensors, Datasets &amp; DataLoaders, Build the Neural Network, Optimization, Save &amp; Load: about 1 hour total)</span></li>
+<li><a href="https://pytorch.org/tutorials/beginner/saving_loading_models.html">PyTorch: Saving and loading models</a> <span class="src">(state_dict vs whole model, and the general checkpoint for resuming)</span></li>
+<li><a href="https://karpathy.github.io/2019/04/25/recipe/">Andrej Karpathy: A Recipe for Training Neural Networks</a> <span class="src">(the "set up the end-to-end skeleton" and "overfit" sections; the best debugging checklist)</span></li>
+<li><a href="https://pytorch.org/docs/stable/data.html">PyTorch docs: torch.utils.data</a> <span class="src">(map-style datasets, samplers, num_workers, pin_memory)</span></li>
+</ul>
+
+<div class="pager"><a href="day-44.html">← Day 44: Loss functions &amp; backpropagation</a><a href="day-46.html">Day 46: Optimizers, learning rates, initialization →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 45 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

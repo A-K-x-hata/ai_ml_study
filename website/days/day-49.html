@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 49 · Project 6 and SQL CTEs</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-50.html">Day 50 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 7 · Deep learning · Week 7 · Project + review day</p>
+<h1>Day 49: Project 6: Neural nets vs GBMs + SQL CTEs</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Project 6</span><span class="pill">SQL practice</span><span class="pill">Review of Days 43–48</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="49"> Mark Day 49 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#project">Project 6: brief, steps, deliverables</a></li>
+<li><a href="#sql">SQL practice: CTEs, cohort retention, top-N per group</a></li>
+<li><a href="#talk">How to talk about this in an interview</a></li>
+<li><a href="#explain">Explain-out-loud prompts</a></li>
+<li><a href="#quiz">Quiz: Days 43–48 (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>75 min</td><td>Project 6: MLP vs XGBoost on credit data (steps 1–5), CNN curves (step 6), write-up (step 7)</td></tr>
+<tr><td>30 min</td><td>SQL: three problems (CTE, cohort retention, top-N per group). Write your own query before opening the solution.</td></tr>
+<tr><td>15 min</td><td>Quiz on Days 43–48, then explain-out-loud prompts if time remains</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can:</strong>
+<ul>
+<li>Show, with numbers from your own runs, how a regularized MLP compares with XGBoost on tabular credit data, and explain why GBMs usually win.</li>
+<li>Present CNN training curves (FashionMNIST, ResNet18 transfer) and say what they show about over/underfitting.</li>
+<li>Write a CTE query, a monthly-cohort retention query, and a top-N-per-group query with <code>ROW_NUMBER()</code>.</li>
+<li>Answer mixed questions on neural-network fundamentals through CNNs.</li>
+</ul></div>
+
+<h2 id="project">Project 6: Neural nets vs GBMs on tabular data, plus a CNN mini-benchmark</h2>
+<p>Spec on the projects page: <a href="../pages/projects.html#p6">Projects → P6</a>. Talking point: <strong>"I know when <em>not</em> to use deep learning."</strong></p>
+
+<h3>Goal</h3>
+<p>Compare a well-regularized PyTorch MLP (BatchNorm, dropout, AdamW, early stopping) with XGBoost on the same credit-default data you used in Project 2, using the same split and metrics. Then show training curves for a small CNN on FashionMNIST and a ResNet18 transfer run (Day 48). The point is an <em>honest</em> comparison with a clear explanation, not a win for deep learning.</p>
+
+<h3>Dataset</h3>
+<p>German Credit from <a href="https://www.openml.org/d/31">OpenML</a> (1,000 rows, 20 features, 30% "bad"). You can use the larger Kaggle <a href="https://www.kaggle.com/c/GiveMeSomeCredit">Give Me Some Credit</a> instead (150k rows; swap the loader). The loader below falls back to synthetic data if OpenML is unreachable.</p>
+<pre><code>import numpy as np, pandas as pd
+from sklearn.datasets import fetch_openml, make_classification
+
+def load_credit():
+    try:
+        d = fetch_openml("credit-g", version=1, as_frame=True)
+        X = d.data
+        y = (d.target == "bad").astype(int).to_numpy()
+    except Exception:
+        Xn, y = make_classification(n_samples=3000, n_features=20, n_informative=8,
+                                    weights=[0.7, 0.3], flip_y=0.03, random_state=0)
+        X = pd.DataFrame(Xn, columns=[f"f{i}" for i in range(20)])
+    return X, y
+X, y = load_credit()
+print(X.shape, y.mean())</code></pre>
+
+<h3>Deliverable checklist</h3>
+<ul>
+<li>A notebook <code>week07/p6_nn_vs_gbm.ipynb</code> (steps below, runs top to bottom).</li>
+<li>A results table: model, ROC-AUC, PR-AUC, training time, parameters or trees, mean ± std over 5 splits.</li>
+<li>Training and validation loss curves for the MLP (with the early-stopping epoch marked) and for the CNN runs.</li>
+<li>A "why GBMs usually win on tabular data" write-up (300 words) tied to <em>your</em> numbers, in the README.</li>
+<li>A README (template below) pushed to your repo.</li>
+</ul>
+
+<h3>Step 1: Split and preprocess (10 min)</h3>
+<p>Use a stratified 80/20 train/test split. Build one <code>ColumnTransformer</code> (one-hot for categoricals, standard scaling for numerics) fit on train only. The MLP and the logistic-regression reference use the preprocessed matrix. XGBoost can use the same matrix, which keeps the comparison fair.</p>
+<pre><code>from sklearn.model_selection import train_test_split
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+# TODO: cat_cols / num_cols from dtypes; build pre = ColumnTransformer(...)
+# TODO: split with stratify=y, random_state=seed; fit pre on train; transform both
+# Return Xtr, Xte (float32 numpy arrays), ytr, yte</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def make_data(seed):
+    Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.2, stratify=y, random_state=seed)
+    cat = Xtr.select_dtypes(include=["object", "category"]).columns.tolist()
+    num = [c for c in Xtr.columns if c not in cat]
+    pre = ColumnTransformer([
+        ("num", StandardScaler(), num),
+        ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), cat),
+    ])
+    Xtr_p = pre.fit_transform(Xtr).astype("float32")
+    Xte_p = pre.transform(Xte).astype("float32")
+    return Xtr_p, Xte_p, ytr, yte
+
+Xtr, Xte, ytr, yte = make_data(0)
+print(Xtr.shape)        # about (800, 61) for credit-g</code></pre></div></details>
+
+<h3>Step 2: XGBoost baseline with early stopping (10 min)</h3>
+<p>Carve 20% of the training data as validation for early stopping. Report ROC-AUC and PR-AUC (average precision) on the test set.</p>
+<pre><code>from xgboost import XGBClassifier
+from sklearn.metrics import roc_auc_score, average_precision_score
+# TODO: split train into fit/val (stratified), train XGBClassifier with
+# n_estimators=1000, learning_rate=0.05, max_depth=3, subsample=0.8, colsample_bytree=0.8,
+# early_stopping_rounds=50, eval_metric="auc"; return test AUC, AP, n trees used</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def run_xgb(Xtr, Xte, ytr, yte, seed=0):
+    Xf, Xv, yf, yv = train_test_split(Xtr, ytr, test_size=0.2, stratify=ytr, random_state=seed)
+    clf = XGBClassifier(n_estimators=1000, learning_rate=0.05, max_depth=3, subsample=0.8,
+                        colsample_bytree=0.8, eval_metric="auc", early_stopping_rounds=50,
+                        random_state=seed, n_jobs=-1)
+    clf.fit(Xf, yf, eval_set=[(Xv, yv)], verbose=False)
+    p = clf.predict_proba(Xte)[:, 1]
+    return roc_auc_score(yte, p), average_precision_score(yte, p), clf.best_iteration + 1</code></pre>
+<p><code>early_stopping_rounds</code> goes in the constructor in xgboost 2.x. The final model uses the best iteration for prediction.</p></div></details>
+
+<h3>Step 3: The MLP (20 min)</h3>
+<p>Architecture: <code>Linear(d, 64) → BatchNorm1d → ReLU → Dropout(0.3) → Linear(64, 32) → BatchNorm1d → ReLU → Dropout(0.3) → Linear(32, 1)</code>. Loss <code>BCEWithLogitsLoss</code>, optimizer <code>AdamW(lr=1e-3, weight_decay=1e-2)</code>, batch size 64, up to 200 epochs, early stopping on validation loss with patience 15, restoring the best weights. Record per-epoch train and validation loss.</p>
+<pre><code>import torch, torch.nn as nn, copy
+device = "cpu"      # tabular data this small does not need a GPU
+
+class MLP(nn.Module):
+    def __init__(self, d):
+        super().__init__()
+        # TODO
+        ...
+    def forward(self, x): ...
+
+def run_mlp(Xtr, Xte, ytr, yte, seed=0, patience=15, max_epochs=200):
+    # TODO: torch.manual_seed(seed); validation split; loop with early stopping;
+    # return test AUC, AP, best epoch, history dict(train=[], val=[])
+    ...</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>class MLP(nn.Module):
+    def __init__(self, d):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(d, 64), nn.BatchNorm1d(64), nn.ReLU(), nn.Dropout(0.3),
+            nn.Linear(64, 32), nn.BatchNorm1d(32), nn.ReLU(), nn.Dropout(0.3),
+            nn.Linear(32, 1))
+    def forward(self, x): return self.net(x).squeeze(1)
+
+def run_mlp(Xtr, Xte, ytr, yte, seed=0, patience=15, max_epochs=200):
+    torch.manual_seed(seed)
+    Xf, Xv, yf, yv = train_test_split(Xtr, ytr, test_size=0.2, stratify=ytr, random_state=seed)
+    t = lambda a, dt=torch.float32: torch.tensor(np.asarray(a), dtype=dt)
+    Xf, Xv, Xt = t(Xf), t(Xv), t(Xte); yf, yv = t(yf), t(yv)
+    dl = torch.utils.data.DataLoader(torch.utils.data.TensorDataset(Xf, yf),
+                                     batch_size=64, shuffle=True, drop_last=True)
+    model = MLP(Xf.shape[1])
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-2)
+    lossf = nn.BCEWithLogitsLoss()
+    best, best_state, best_ep, bad = float("inf"), None, 0, 0
+    hist = {"train": [], "val": []}
+    for ep in range(max_epochs):
+        model.train(); tot = 0
+        for xb, yb in dl:
+            loss = lossf(model(xb), yb)
+            opt.zero_grad(); loss.backward(); opt.step()
+            tot += loss.item() * len(xb)
+        model.eval()
+        with torch.no_grad(): vl = lossf(model(Xv), yv).item()
+        hist["train"].append(tot / (len(dl) * 64)); hist["val"].append(vl)
+        if vl &lt; best - 1e-4:
+            best, best_state, best_ep, bad = vl, copy.deepcopy(model.state_dict()), ep, 0
+        else:
+            bad += 1
+            if bad &gt;= patience: break
+    model.load_state_dict(best_state); model.eval()
+    with torch.no_grad(): p = torch.sigmoid(model(Xt)).numpy()
+    return roc_auc_score(yte, p), average_precision_score(yte, p), best_ep + 1, hist</code></pre>
+<p><code>drop_last=True</code> avoids a final batch of size 1, which breaks BatchNorm in train mode. Note the key habits from Days 45–47: <code>model.train()</code>/<code>eval()</code>, <code>no_grad</code>, restore best weights.</p></div></details>
+
+<h3>Step 4: Run on 5 different splits and tabulate (10 min)</h3>
+<pre><code># TODO: for seed in range(5): make_data(seed), run_xgb, run_mlp; also logistic regression as a reference
+# Build a DataFrame with mean and std of AUC, AP per model; add training time
+</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import time
+from sklearn.linear_model import LogisticRegression
+rows = []
+for seed in range(5):
+    Xtr, Xte, ytr, yte = make_data(seed)
+    t0 = time.time(); a, b, n = run_xgb(Xtr, Xte, ytr, yte, seed)
+    rows.append(("XGBoost", seed, a, b, time.time() - t0))
+    t0 = time.time(); a, b, ep, h = run_mlp(Xtr, Xte, ytr, yte, seed)
+    rows.append(("MLP", seed, a, b, time.time() - t0))
+    t0 = time.time(); lr = LogisticRegression(max_iter=2000).fit(Xtr, ytr); p = lr.predict_proba(Xte)[:, 1]
+    rows.append(("LogReg", seed, roc_auc_score(yte, p), average_precision_score(yte, p), time.time() - t0))
+res = pd.DataFrame(rows, columns=["model", "seed", "roc_auc", "pr_auc", "secs"])
+print(res.groupby("model")[["roc_auc", "pr_auc", "secs"]].agg(["mean", "std"]).round(3))</code></pre>
+<p>Expect on German Credit: all three within about 0.02 AUC of each other (roughly 0.76–0.80), with a standard deviation across splits of about 0.02, which is often <em>larger than the gaps between models</em>. That is a finding in itself. With only 200 test rows, don't claim a winner from a 0.01 difference.</p></div></details>
+
+<h3>Step 5: Plot the MLP curves and test the "GBMs win" hypothesis (10 min)</h3>
+<p>Plot train vs validation loss for one seed and mark the early-stopping epoch. Then run two quick experiments that test <em>why</em> GBMs tend to win, and record the results:</p>
+<ul>
+<li><strong>Irrelevant features:</strong> append 30 pure-noise columns to the features. Rerun both models. Tree models usually degrade less, because they pick splits on informative features, while an MLP mixes every input into every unit.</li>
+<li><strong>Feature scale / monotone transforms:</strong> multiply a numeric column by 1,000 <em>without</em> rescaling. XGBoost doesn't care (splits are order-based). The MLP is hurt unless you scale.</li>
+</ul>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import matplotlib.pyplot as plt
+Xtr, Xte, ytr, yte = make_data(0)
+a, b, ep, h = run_mlp(Xtr, Xte, ytr, yte, 0)
+plt.plot(h["train"], label="train"); plt.plot(h["val"], label="val")
+plt.axvline(ep - 1, ls="--", c="gray", label="early-stop epoch"); plt.legend(); plt.xlabel("epoch"); plt.show()
+
+rng = np.random.default_rng(0)
+noise_tr = rng.normal(size=(len(Xtr), 30)).astype("float32")
+noise_te = rng.normal(size=(len(Xte), 30)).astype("float32")
+Xtr_n, Xte_n = np.hstack([Xtr, noise_tr]), np.hstack([Xte, noise_te])
+print("XGB + noise", run_xgb(Xtr_n, Xte_n, ytr, yte)[:2])
+print("MLP + noise", run_mlp(Xtr_n, Xte_n, ytr, yte)[:2])
+
+Xtr_s, Xte_s = Xtr.copy(), Xte.copy(); Xtr_s[:, 0] *= 1000; Xte_s[:, 0] *= 1000   # unscaled column
+print("XGB big scale", run_xgb(Xtr_s, Xte_s, ytr, yte)[:2])
+print("MLP big scale", run_mlp(Xtr_s, Xte_s, ytr, yte)[:2])</code></pre>
+<p>XGBoost's numbers should barely move in the scale test (same ordering of values, same splits). The MLP will usually drop. BatchNorm after the first layer softens but does not remove the problem. Report what you actually see, even if it's less clean than the textbook story.</p></div></details>
+
+<h3>Step 6: CNN mini-benchmark curves (10 min)</h3>
+<p>Reuse Day 48's notebook (Colab). Modify <code>fit</code> to record per-epoch train loss and test accuracy for (a) <code>SmallCNN</code> from scratch on 5,000 images, (b) ResNet18 frozen head, (c) ResNet18 fine-tuned. Save a single figure with the three accuracy curves. Add one sentence per curve: is it still improving, overfitting, or flat?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def fit_log(model, dl, epochs, lr, test_loader, freeze_bn=False):
+    opt = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=lr)
+    log = {"loss": [], "acc": []}
+    for ep in range(epochs):
+        model.train()
+        if freeze_bn:
+            for m in model.modules():
+                if isinstance(m, nn.BatchNorm2d): m.eval()
+        tot, n = 0.0, 0
+        for x, y in dl:
+            x, y = x.to(device), y.to(device)
+            loss = F.cross_entropy(model(x), y)
+            opt.zero_grad(); loss.backward(); opt.step()
+            tot += loss.item() * len(x); n += len(x)
+        log["loss"].append(tot / n); log["acc"].append(accuracy_dl(model, test_loader))
+    return log
+# run the three configurations with Day 48's data loaders, then:
+# plt.plot(log_a["acc"], label="small CNN"); ... plt.legend(); plt.savefig("cnn_curves.png")</code></pre>
+<p>Expect the frozen head to plateau early at a moderate accuracy, fine-tuning to climb higher, and the small CNN to improve steadily and potentially overfit the 5,000-image subset (train loss falling while test accuracy flattens).</p></div></details>
+
+<h3>Step 7: Write-up and README (5 min)</h3>
+<p>A strong "why GBMs usually win on tabular data" section covers (use your measured numbers):</p>
+<ul>
+<li><strong>Heterogeneous features.</strong> Tabular columns (age, count, category code) have different meaning and scale. Trees handle each column on its own terms. MLPs assume a smooth function over a mixed space and need careful scaling and encoding.</li>
+<li><strong>Axis-aligned, thresholdy structure.</strong> Credit rules look like "utilization &gt; 0.8 and missed payments &gt; 2". Trees represent these directly. MLPs approximate sharp thresholds with smooth units and need more data.</li>
+<li><strong>Irrelevant features and robustness.</strong> Trees ignore uninformative columns, and are insensitive to monotone transforms and outliers.</li>
+<li><strong>Small data.</strong> Thousands of rows are not enough for many MLP parameters to generalize. GBMs with shallow trees and shrinkage are strongly regularized by construction.</li>
+<li><strong>Tuning and cost.</strong> GBMs are strong near defaults, train in seconds on CPU, and have mature tooling (SHAP, monotonic constraints). MLPs need architecture, LR, regularization and seed choices.</li>
+<li><strong>The honest caveat.</strong> MLPs can match or beat GBMs with very large data, many high-cardinality categoricals (embeddings), multi-task or multi-modal inputs, or when you need end-to-end learning with text/images. Say that, and say your experiment didn't test it.</li>
+</ul>
+<pre><code># P6: Neural nets vs GBMs on tabular credit data + CNN mini-benchmark
+
+## Question
+Does a regularized MLP beat XGBoost on German Credit? When is deep learning worth it?
+
+## Data and setup
+German Credit (OpenML credit-g): 1,000 rows, 30% bad. Stratified 80/20 split, 5 seeds.
+Same preprocessing for all models. Early stopping on a held-out validation slice of train.
+
+## Results (mean ± std over 5 splits, test set)
+| Model | ROC-AUC | PR-AUC | Train time | Size |
+|-------|---------|--------|-----------|------|
+| LogReg | | | | |
+| XGBoost | | | | trees: |
+| MLP (BN, dropout 0.3, AdamW, early stop) | | | | params: |
+
+Stress tests: +30 noise columns -> ...; unscaled column -> ...
+
+## CNN mini-benchmark (FashionMNIST, 5,000-image subset, Colab T4)
+| Model | Test acc | Train time | Trainable params |
+|-------|----------|-----------|------------------|
+(figure: cnn_curves.png)
+
+## Why GBMs usually win on tabular data (with my evidence)
+...
+
+## Limitations
+Small test set (n=200): differences under ~0.02 AUC are noise. One dataset. No tuning budget parity.
+
+## How to run
+pip install xgboost scikit-learn torch torchvision; open notebooks in order.</code></pre>
+
+<h2 id="sql">SQL practice (30 min)</h2>
+<p>All three problems run in SQLite (3.25+ for window functions; Python's built-in <code>sqlite3</code> is fine). Create a scratch database, paste the setup, and try your own query before opening the solution:</p>
+<pre><code>import sqlite3
+con = sqlite3.connect(":memory:")
+con.executescript(SETUP_SQL)               # paste one of the setups below as a string
+for row in con.execute("YOUR QUERY"): print(row)</code></pre>
+
+<div class="card"><h4>SQL 1: CTEs. Customers whose total spend is above the average customer's total (8 min)</h4>
+<p><strong>Schema and data (also used by SQL 3):</strong></p>
+<pre><code>CREATE TABLE txns(txn_id INTEGER PRIMARY KEY, customer_id INTEGER, category TEXT, amount REAL, txn_date TEXT);
+INSERT INTO txns VALUES
+(1,101,'grocery',120.0,'2025-03-01'),(2,101,'travel',900.0,'2025-03-03'),(3,102,'grocery',60.0,'2025-03-04'),
+(4,102,'travel',450.0,'2025-03-09'),(5,103,'travel',450.0,'2025-03-10'),(6,103,'grocery',200.0,'2025-03-11'),
+(7,104,'grocery',35.0,'2025-03-12'),(8,104,'dining',80.0,'2025-03-13'),(9,101,'dining',150.0,'2025-03-14'),
+(10,105,'dining',95.0,'2025-03-15'),(11,105,'grocery',310.0,'2025-03-16'),(12,102,'dining',40.0,'2025-03-17');</code></pre>
+<p><strong>Question.</strong> Compute each customer's total spend. Return the customers whose total is strictly greater than the average of all customers' totals, with their total and the average, highest first. Use CTEs.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>WITH cust AS (
+  SELECT customer_id, SUM(amount) AS total
+  FROM txns
+  GROUP BY customer_id
+),
+avg_t AS (
+  SELECT AVG(total) AS avg_total FROM cust
+)
+SELECT c.customer_id, c.total, ROUND(a.avg_total, 2) AS avg_total
+FROM cust c CROSS JOIN avg_t a
+WHERE c.total &gt; a.avg_total
+ORDER BY c.total DESC;</code></pre>
+<p><strong>Result:</strong> <code>(101, 1170.0, 578.0)</code> and <code>(103, 650.0, 578.0)</code>.</p>
+<p><strong>Check by hand:</strong> totals are 101 → 1170, 102 → 550, 103 → 650, 104 → 115, 105 → 405. The mean of the five totals is 2890 / 5 = 578. Customers above 578 are 101 and 103.</p>
+<p><strong>Why a CTE:</strong> the first CTE aggregates per customer, the second aggregates <em>those aggregates</em>. You can't nest <code>AVG(SUM(...))</code>. Note that the average is over <em>customers</em>, not over transactions (the average transaction would be 2890/12 ≈ 240.8, a common mistake). CTEs make each step readable and testable on its own.</p></div></details></div>
+
+<div class="card"><h4>SQL 2: Cohort retention by signup month (12 min)</h4>
+<p><strong>Schema and data:</strong></p>
+<pre><code>CREATE TABLE users(user_id INTEGER PRIMARY KEY, signup_date TEXT);
+INSERT INTO users VALUES (1,'2025-01-05'),(2,'2025-01-20'),(3,'2025-01-28'),(4,'2025-02-02'),(5,'2025-02-14'),(6,'2025-03-01');
+CREATE TABLE activity(user_id INTEGER, activity_date TEXT);
+INSERT INTO activity VALUES
+(1,'2025-01-06'),(1,'2025-02-10'),(1,'2025-03-11'),
+(2,'2025-01-21'),(2,'2025-02-03'),
+(3,'2025-01-29'),
+(4,'2025-02-03'),(4,'2025-03-15'),
+(5,'2025-02-15'),(5,'2025-02-20'),(5,'2025-04-01'),
+(6,'2025-03-02');</code></pre>
+<p><strong>Question.</strong> Group users into cohorts by signup month. For each cohort and each month offset m = 0, 1, 2 (months since signup month; m = 0 is the signup month), return the cohort size, the number of distinct users active in that month offset, and the retention rate (active / cohort size, rounded to 3 decimals). Only return rows where at least one user was active.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>WITH cohort AS (
+  SELECT user_id, strftime('%Y-%m', signup_date) AS cohort_month
+  FROM users
+),
+sizes AS (
+  SELECT cohort_month, COUNT(*) AS cohort_size FROM cohort GROUP BY cohort_month
+),
+act AS (
+  SELECT DISTINCT a.user_id,
+         (CAST(strftime('%Y', a.activity_date) AS INTEGER) * 12 + CAST(strftime('%m', a.activity_date) AS INTEGER))
+       - (CAST(strftime('%Y', u.signup_date)   AS INTEGER) * 12 + CAST(strftime('%m', u.signup_date)   AS INTEGER))
+         AS month_offset
+  FROM activity a JOIN users u USING (user_id)
+)
+SELECT c.cohort_month, s.cohort_size, a.month_offset,
+       COUNT(DISTINCT a.user_id) AS active_users,
+       ROUND(1.0 * COUNT(DISTINCT a.user_id) / s.cohort_size, 3) AS retention
+FROM cohort c
+JOIN sizes s USING (cohort_month)
+JOIN act a ON a.user_id = c.user_id
+WHERE a.month_offset BETWEEN 0 AND 2
+GROUP BY c.cohort_month, a.month_offset
+ORDER BY c.cohort_month, a.month_offset;</code></pre>
+<p><strong>Result:</strong></p>
+<div class="table-wrap"><table>
+<tr><th>cohort_month</th><th>cohort_size</th><th>month_offset</th><th>active_users</th><th>retention</th></tr>
+<tr><td>2025-01</td><td>3</td><td>0</td><td>3</td><td>1.0</td></tr>
+<tr><td>2025-01</td><td>3</td><td>1</td><td>2</td><td>0.667</td></tr>
+<tr><td>2025-01</td><td>3</td><td>2</td><td>1</td><td>0.333</td></tr>
+<tr><td>2025-02</td><td>2</td><td>0</td><td>2</td><td>1.0</td></tr>
+<tr><td>2025-02</td><td>2</td><td>1</td><td>1</td><td>0.5</td></tr>
+<tr><td>2025-02</td><td>2</td><td>2</td><td>1</td><td>0.5</td></tr>
+<tr><td>2025-03</td><td>1</td><td>0</td><td>1</td><td>1.0</td></tr>
+</table></div>
+<p><strong>Explanation.</strong> The month offset is computed as a difference of "year × 12 + month" numbers, which handles year boundaries. <code>SELECT DISTINCT</code> in <code>act</code> collapses several activities in the same offset month (user 5 has two in February) so a user is counted once. Check: January cohort = users 1, 2, 3. At offset 1 (February): user 1 (Feb 10) and user 2 (Feb 3) are active → 2/3. At offset 2 (March): only user 1 → 1/3. The February cohort (users 4, 5): offset 1 is March, user 4 only → 1/2; offset 2 is April, user 5 → 1/2.</p>
+<p><strong>Gotchas:</strong> (1) Retention by <em>calendar month</em> vs "within 30 days of signup" are different definitions, so state which one you use. (2) The 2025-03 cohort has no rows at offsets 1 and 2 because nobody was active. If you need explicit zeros, build a grid of cohort × offset first and <code>LEFT JOIN</code> to it. (3) The cohort size must be computed from <code>users</code>, not from users who happened to be active, or retention is overstated.</p></div></details></div>
+
+<div class="card"><h4>SQL 3: Top-N per group (10 min)</h4>
+<p>Use the <code>txns</code> table from SQL 1.</p>
+<p><strong>Question A.</strong> For each category, return the 2 largest transactions (txn_id, customer_id, amount), breaking ties by the lower txn_id, so exactly 2 rows per category. <strong>Question B.</strong> What changes if you want <em>all</em> transactions that rank in the top 2 by amount, so that ties are kept?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>-- A: exactly 2 rows per category
+WITH r AS (
+  SELECT txn_id, category, customer_id, amount,
+         ROW_NUMBER() OVER (PARTITION BY category ORDER BY amount DESC, txn_id) AS rn
+  FROM txns
+)
+SELECT category, txn_id, customer_id, amount
+FROM r
+WHERE rn &lt;= 2
+ORDER BY category, rn;</code></pre>
+<p><strong>Result:</strong> dining → (9, 101, 150.0), (10, 105, 95.0); grocery → (11, 105, 310.0), (6, 103, 200.0); travel → (2, 101, 900.0), (4, 102, 450.0).</p>
+<p><strong>Why not <code>WHERE ROW_NUMBER() ... &lt;= 2</code>?</strong> Window functions are evaluated after <code>WHERE</code>, so you must compute the rank in a CTE or subquery and filter outside.</p>
+<p><strong>B:</strong> travel has two 450.0 transactions (txn 4 and txn 5) tied for 2nd. <code>ROW_NUMBER</code> arbitrarily keeps one (txn 4 because of the tiebreak). With <code>RANK() OVER (PARTITION BY category ORDER BY amount DESC)</code> and <code>WHERE rk &lt;= 2</code>, both tied rows get rank 2, so travel returns 3 rows (900, 450, 450). <code>DENSE_RANK</code> differs from <code>RANK</code> only after a tie (no gap in the numbers). Use <code>ROW_NUMBER</code> when you need exactly N, <code>RANK</code> when ties should all be included. State your choice out loud in an interview.</p>
+<pre><code>-- B
+WITH r AS (
+  SELECT txn_id, category, customer_id, amount,
+         RANK() OVER (PARTITION BY category ORDER BY amount DESC) AS rk
+  FROM txns
+)
+SELECT category, txn_id, customer_id, amount, rk FROM r WHERE rk &lt;= 2 ORDER BY category, rk, txn_id;</code></pre></div></details>
+<p>LeetCode equivalent (free): <a href="https://leetcode.com/problems/department-top-three-salaries/">Department Top Three Salaries</a>. Given an Employee table with salary and departmentId, return the employees whose salary is among the top three <em>distinct</em> salaries in their department (that wording is <code>DENSE_RANK() &lt;= 3</code>).</p></div>
+
+<div class="tip"><strong>Flashcards to add:</strong> "ROW_NUMBER vs RANK vs DENSE_RANK on ties", "How to compute cohort retention month offset in SQL", "Why do GBMs usually beat MLPs on tabular data? (3 reasons)".</div>
+
+<h2 id="talk">How to talk about this in an interview</h2>
+<div class="q"><strong>1. "Tell me about a project where you compared deep learning with tree models."</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I took a credit-default dataset and compared a regularized MLP (BatchNorm, dropout, AdamW, early stopping on a validation slice) against XGBoost and a logistic-regression reference, with the same stratified split and preprocessing, across five random splits. The differences were within about one standard deviation of split noise, with XGBoost slightly ahead and training in seconds, and the MLP needing more tuning. I also stress-tested: adding noise features hurt the MLP more, and rescaling a column didn't affect XGBoost. My conclusion was that for tabular data of this size a GBM, or even logistic regression, is the better default, and I'd move to a neural net only for large data, high-cardinality categorical embeddings, or multi-modal inputs. I also built a CNN benchmark on FashionMNIST and showed transfer learning with a ResNet18 beating a small CNN trained from scratch on a limited labelled subset.</p></div></details></div>
+<div class="q"><strong>2. "Why do tree ensembles often beat neural nets on tabular data?"</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Tabular features are heterogeneous, with mixed scales and meanings. Decision rules are often sharp thresholds and interactions, which trees represent directly while MLPs approximate them with smooth functions. Trees ignore irrelevant features and are invariant to monotone transforms and outliers. On small and medium data, boosted shallow trees with shrinkage are strongly regularized, while MLPs overfit unless carefully tuned. GBMs also have strong defaults, fast CPU training, and mature explainability. Exceptions: very large datasets, embeddings for high-cardinality IDs, learned representations shared across tasks, or when tabular data is combined with text or images.</p></div></details></div>
+<div class="q"><strong>3. "Is a 0.01 AUC difference between two models meaningful?"</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Not without uncertainty estimates. On a test set of 200 rows, AUC has a standard error of a few points, and variation across splits can be as large. I'd use repeated stratified CV or bootstrap CIs, compare the models on the <em>same</em> folds (paired differences), and also weigh operating cost, interpretability, latency and monitoring. A bank may prefer the simpler model if the gap is within noise.</p></div></details></div>
+
+<h2 id="explain">Explain-out-loud prompts</h2>
+<p>For each, speak for 60 seconds, then compare with the key points.</p>
+<div class="q"><strong>1. Walk through one training step in PyTorch and what breaks if a line is missing.</strong>
+<details><summary>Key points</summary><div class="answer">Forward pass → loss → <code>opt.zero_grad()</code> → <code>loss.backward()</code> → <code>opt.step()</code>. Missing zero_grad: gradients accumulate across batches and updates are wrong. Missing backward: no gradients, step does nothing. Missing <code>model.eval()</code>/<code>no_grad</code> at inference: dropout stays on, BN uses batch statistics, memory grows from the autograd graph.</div></details></div>
+<div class="q"><strong>2. Why softmax + cross-entropy for 77 classes, and what loss should you see at initialization?</strong>
+<details><summary>Key points</summary><div class="answer">Softmax gives a probability distribution over mutually exclusive classes. Cross-entropy is the negative log-likelihood, and the combined gradient w.r.t. logits is ŷ − y. At random initialization the model is close to uniform, so the loss is about ln(77) ≈ 4.34. If you don't see that, suspect a bug (wrong loss, wrong labels, input scaling).</div></details></div>
+<div class="q"><strong>3. Why does Adam usually need less LR tuning than SGD, and why AdamW instead of Adam with L2?</strong>
+<details><summary>Key points</summary><div class="answer">Adam rescales each parameter's step by a running estimate of gradient magnitude and uses momentum, so it adapts to gradient scale. In Adam, L2 added to the gradient gets rescaled by the adaptive denominator, so regularization strength differs per parameter. AdamW decouples weight decay and applies it directly to the weights, which regularizes consistently.</div></details></div>
+<div class="q"><strong>4. Vanishing gradients: causes and four remedies.</strong>
+<details><summary>Key points</summary><div class="answer">Saturating activations (sigmoid derivative at most 0.25) multiplied across many layers, plus poor initialization. Remedies: ReLU-family activations, He/Xavier initialization, BatchNorm/LayerNorm, residual connections, gradient clipping for the exploding case, and gated architectures (LSTM) for sequences.</div></details></div>
+<div class="q"><strong>5. Convolution vs dense layer: parameter count and inductive bias.</strong>
+<details><summary>Key points</summary><div class="answer">Conv: C_out·(C_in·k·k) + C_out parameters, independent of image size (weight sharing), local connectivity, translation equivariance. Dense on a 224×224×3 image into 1,000 units: about 150 million weights, no spatial prior. CNNs generalize better from less image data.</div></details></div>
+
+<h2 id="quiz">Quiz: Days 43–48 (mixed)</h2>
+<p>Ten questions plus two extras. Write your answers first.</p>
+
+<div class="q"><span class="tag">Numerical</span> (Day 43) w = [0.5, −1], b = 0.2, x = [2, 1]. Compute z, ReLU(z), σ(z).
+<details><summary>Answer</summary><div class="answer">z = 0.5·2 + (−1)·1 + 0.2 = 1 − 1 + 0.2 = <strong>0.2</strong>. ReLU(0.2) = <strong>0.2</strong>. σ(0.2) = 1 / (1 + e<sup>−0.2</sup>) ≈ <strong>0.5498</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> (Day 43) What output activation and loss do you use for 77-class intent classification?
+<details><summary>Answer</summary><div class="answer">77 output logits, softmax, categorical cross-entropy. In PyTorch: <code>nn.Linear(h, 77)</code> with <code>nn.CrossEntropyLoss()</code> on raw logits and integer labels (it applies log-softmax internally; don't add a softmax layer before it).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> (Day 44) ŷ = wx + b, L = (ŷ − y)², w = 2, b = 0, x = 3, y = 5. Compute L, ∂L/∂w, ∂L/∂b, and the new w with η = 0.01.
+<details><summary>Answer</summary><div class="answer">ŷ = 2·3 + 0 = 6. Error = ŷ − y = 1, so L = 1² = <strong>1</strong>. ∂L/∂ŷ = 2(ŷ − y) = 2. ∂L/∂w = 2 · x = 2 · 3 = <strong>6</strong>. ∂L/∂b = 2 · 1 = <strong>2</strong>. New w = 2 − 0.01 · 6 = <strong>1.94</strong> (and b becomes −0.02).</div></details></div>
+
+<div class="q"><span class="tag">Code</span> (Day 44) Use autograd to get the gradient of f(x) = x³ + 2x at x = 2.
+<details><summary>Answer</summary><div class="answer"><pre><code>x = torch.tensor(2.0, requires_grad=True)
+f = x**3 + 2*x
+f.backward()
+print(x.grad)   # tensor(14.)   since f'(x) = 3x² + 2 = 3·4 + 2 = 14</code></pre></div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> (Day 45) Parameters of <code>Linear(784,128)</code> followed by <code>Linear(128,10)</code>?
+<details><summary>Answer</summary><div class="answer">First: 784 × 128 + 128 = 100,480. Second: 128 × 10 + 10 = 1,290. Total <strong>101,770</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> (Day 45) A model's loss becomes NaN after 3 epochs. Give four causes.
+<details><summary>Answer</summary><div class="answer">(1) Learning rate too high, so the loss diverges to inf. (2) NaN/inf in the data or unscaled features with huge values. (3) log(0) or division by zero in a hand-written loss (use <code>BCEWithLogitsLoss</code> / <code>CrossEntropyLoss</code> on logits for numerical stability). (4) Exploding gradients with no clipping, or bad initialization. Also: mixed precision overflow, BatchNorm with batch size 1.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> (Day 47) The max sigmoid derivative is 0.25. What is the upper bound of the gradient factor through 10 sigmoid layers?
+<details><summary>Answer</summary><div class="answer">0.25<sup>10</sup> ≈ <strong>9.5 × 10<sup>−7</sup></strong> (ignoring weight factors). The gradient shrinks by about a million-fold, so early layers barely learn.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> (Day 47) Inverted dropout with p = 0.5 (probability of dropping). What is the scaling factor during training, and what happens at test time?
+<details><summary>Answer</summary><div class="answer">Surviving activations are multiplied by 1/(1 − p) = <strong>2</strong> during training so the expected activation stays the same. At test time (<code>model.eval()</code>) dropout is off and no scaling is applied.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> (Day 48) Input 32×32, kernel 5, stride 1: output size with padding 0, and with padding 2? And parameters of <code>Conv2d(3→16, 3×3)</code>?
+<details><summary>Answer</summary><div class="answer">Padding 0: (32 − 5)/1 + 1 = <strong>28</strong>. Padding 2: (32 + 4 − 5)/1 + 1 = <strong>32</strong>. Conv2d(3→16, 3×3): 16 × 27 + 16 = <strong>448</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> (Days 46–47) Why does BatchNorm behave differently at inference, and why do transformers use LayerNorm instead?
+<details><summary>Answer</summary><div class="answer">In training BN normalizes with the current mini-batch's mean and variance. At inference there may be one sample, and results shouldn't depend on other samples, so it uses running averages collected during training. This is why <code>eval()</code> matters. LayerNorm normalizes across the features of each single sample, so it doesn't depend on batch size or batch composition and works the same at train and test time. That suits variable-length sequences and small batches.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> (Days 43–48) You have 5,000 rows of tabular loan data. A colleague proposes a 5-layer MLP. What do you do?
+<details><summary>Answer</summary><div class="answer">Start with logistic regression and a GBM as baselines on the same CV folds; these are strong, fast and explainable. Try the MLP only as a comparison, with scaling, BN/dropout, weight decay and early stopping, and judge the difference against split-to-split variance. With 5,000 rows I expect the GBM to match or beat it. Pick the MLP only if it gives a clearly better metric <em>and</em> the extra complexity is justified (e.g. an ensemble or embedding use case).</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> (Day 48) Your frozen ResNet18 head gets erratic validation accuracy on 500 images. What do you check?
+<details><summary>Answer</summary><div class="answer">BN layers in the frozen backbone still updating their statistics (put them in eval mode). Input normalization matching ImageNet's mean/std and 3-channel input. Whether the validation set is tiny and noisy (confidence intervals). Learning rate for the head, and data leakage between splits.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://arxiv.org/abs/2207.08815">Grinsztajn et al., Why do tree-based models still outperform deep learning on tabular data? (arXiv)</a> <span class="src">(abstract and the section on the three inductive-bias explanations)</span></li>
+<li><a href="https://arxiv.org/abs/2106.11959">Gorishniy et al., Revisiting Deep Learning Models for Tabular Data (arXiv)</a> <span class="src">(the MLP and ResNet baselines compared with GBMs)</span></li>
+<li><a href="https://xgboost.readthedocs.io/en/stable/python/python_api.html">XGBoost Python API</a> <span class="src">(<code>XGBClassifier</code> parameters including <code>early_stopping_rounds</code>)</span></li>
+<li><a href="https://www.sqlite.org/windowfunctions.html">SQLite: Window functions</a> <span class="src">(ROW_NUMBER, RANK, DENSE_RANK and PARTITION BY)</span></li>
+<li><a href="https://www.sqlite.org/lang_with.html">SQLite: WITH clause (CTEs)</a> <span class="src">(the syntax and the recursive form)</span></li>
+<li><a href="https://pytorch.org/docs/stable/generated/torch.optim.AdamW.html">PyTorch AdamW docs</a> <span class="src">(the decoupled weight-decay formulation)</span></li>
+</ul>
+
+<div class="pager"><a href="day-48.html">← Day 48: CNNs &amp; transfer learning</a><a href="day-50.html">Day 50: RNNs, LSTMs, GRUs &amp; choosing architectures →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 49 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

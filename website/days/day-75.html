@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 75 · Project 10: Evaluated RAG + SmartSOP defense</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-76.html">Day 76 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 11 · RAG, LangChain, agents · Week 11</p>
+<h1>Day 75: Project 10: Evaluated RAG assistant + SmartSOP defense</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Project day</span><span class="pill">LangChain · hybrid · rerank · eval</span><span class="pill">Links to: SmartSOP</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="75"> Mark Day 75 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#brief">Project brief: goal, data, deliverables</a></li>
+<li><a href="#build">Build steps (each with starter code and a solution)</a></li>
+<li><a href="#eval">Evaluation required and the README template</a></li>
+<li><a href="#talk">How to talk about this project in an interview</a></li>
+<li><a href="#defense">SmartSOP defense sheet (20 min)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>5 min</td><td>Skim your Day 73 and 74 results. Create the project folder.</td></tr>
+<tr><td>85 min</td><td><strong>Project 10</strong>: steps 1–7 below. Start the slow experiments (step 4) early and let them run while you do steps 5–7.</td></tr>
+<tr><td>20 min</td><td><strong>SmartSOP defense sheet</strong></td></tr>
+<tr><td>10 min</td><td>Present out loud (3 minutes, recorded), then quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you have:</strong>
+<ul>
+<li>A LangChain RAG assistant over bank policy documents with hybrid retrieval, a reranker, enforced citations and an "I don't know" path.</li>
+<li>A 30–50 question eval report with retrieval and generation metrics, plus a before/after table showing what each improvement did.</li>
+<li>A failure analysis that names the biggest cause of wrong answers and one fix with measured effect.</li>
+<li>A one-page SmartSOP defense sheet and a 3-minute spoken version you can give on demand.</li>
+</ul></div>
+
+<h2 id="brief">Project brief</h2>
+<p><strong>Why this project.</strong> Your resume says SmartSOP is a RAG system that took a process from 6 weeks to under an hour. Interviewers will ask how you know its answers were right. P10 is SmartSOP done with a measurable eval story: the same kind of system, with numbers you can defend. It also becomes the "FAQ/policy RAG" box in the capstone (Days 85–87). Full spec: <a href="../pages/projects.html#p10">Projects page, P10</a>.</p>
+<p><strong>Goal.</strong> Policy PDFs → structure-aware chunking with metadata → hybrid retrieval + rerank → citation-enforced prompt + "I don't know" → eval (context recall, faithfulness, correctness) → advanced-RAG ablations.</p>
+
+<h3>Data</h3>
+<p><strong>Required baseline:</strong> the fictional Northwind Bank corpus (<code>policies/*.md</code>, <code>make_corpus.py</code> from Day 71), with the 38-question set you built in Days 73–74 (<code>ALL = GOLDEN + HARD</code>). It's fully labelled, so your numbers are exact.</p>
+<p><strong>Optional extension (recommended if you have 20 spare minutes tonight):</strong> download 2–3 real public bank policy PDFs from any Indian bank's website (a schedule of charges, a customer grievance redressal policy, a fixed-deposit or KYC policy) and add 10 hand-written questions with the page number of each answer. This is where tables and scanned pages bite. Load them like this and keep <code>page</code> in metadata (the section ID for the eval becomes <code>file#p3</code>):</p>
+<pre><code>pip install pypdf
+from pathlib import Path
+from pypdf import PdfReader
+from langchain_core.documents import Document
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+def load_pdf_chunks(path, chunk_size=800, overlap=100):
+    stem = Path(path).stem.lower().replace(" ", "_")
+    splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=overlap)
+    out = []
+    for page_no, page in enumerate(PdfReader(path).pages, start=1):
+        text = (page.extract_text() or "").strip()
+        for n, piece in enumerate(splitter.split_text(text)):
+            out.append(Document(page_content=piece, metadata={
+                "source": stem, "page": page_no, "effective": None, "chunk_id": f"{stem}#p{page_no}-{n}"}))
+    return out</code></pre>
+<p>Check a few pages by eye: if a fee table came out as a stream of numbers with no labels, note it as a failure mode in your write-up. Day 71 covered what to do about it.</p>
+
+<h3>Architecture</h3>
+<pre><code>policies/*.md ──► load_and_split (headers + size cap, metadata, chunk_id)
+                         │
+                         ▼
+        ┌──────── retriever (config-driven) ────────┐
+question ─► [multi-query?] ─► dense | hybrid (RRF) ─► [cross-encoder rerank?] ─► top-k chunks
+        └────────────────────────────────────────────┘
+                         │
+                         ▼
+   prompt (rules + labelled chunks) ─► LLM with structured output
+        PolicyAnswer{answerable, answer, citations}
+                         │
+                         ▼
+   validate: citations ⊆ retrieved IDs ? else retry once, else abstain
+                         │
+                         ▼
+   "answer [chunk_id]"  or  "I don't know based on the available policies."</code></pre>
+
+<h3>Deliverable checklist</h3>
+<ul>
+<li>☐ <code>p10/</code> repo with <code>config.py</code>, <code>pipeline.py</code>, <code>answer.py</code>, <code>run_experiments.py</code>, and the Day 72–74 modules (<code>rag72.py</code>, <code>rag74.py</code>, <code>evalkit.py</code>, <code>golden.py</code>, <code>golden_hard.py</code>).</li>
+<li>☐ Hybrid retrieval, a cross-encoder reranker, citations enforced in code, and an "I don't know" path.</li>
+<li>☐ Eval on 30–50 questions, with at least 4 unanswerable ones and at least 6 multi-section or vague ones.</li>
+<li>☐ Ablation table: one row per configuration, with before/after for each improvement.</li>
+<li>☐ Failure analysis with taxonomy counts, and one fix with measured before/after.</li>
+<li>☐ <code>results/*.csv</code> saved, and a README (template below) with results, limitations and next steps.</li>
+<li>☐ SmartSOP defense sheet (<code>defense/smartsop.md</code>) and a recorded 3-minute talk.</li>
+</ul>
+
+<h2 id="build">Build steps</h2>
+<p>Create <code>p10/</code> and copy the Day 72–74 modules into it (or put it inside <code>week11/</code>). Every step lists its time budget.</p>
+
+<div class="card"><h4>Step 1: A config object that drives the pipeline (5 min)</h4>
+<p>Experiments are only comparable if each variant is one switch away from the baseline. Define a frozen dataclass <code>Cfg</code> with <code>name</code>, <code>retrieval</code> ("dense" or "hybrid"), <code>multi_query</code>, <code>rerank</code>, <code>parent</code> (booleans) and <code>k_final</code>. Then write <code>build_retriever(cfg, chunks, llm)</code> that assembles the retriever from the Day 72 and 74 pieces: a wider candidate pool (15) when reranking or multi-query is on, and exactly <code>k_final</code> chunks out.</p>
+<pre><code>from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Cfg:
+    name: str
+    retrieval: str = "hybrid"
+    multi_query: bool = False
+    rerank: bool = False
+    parent: bool = False
+    k_final: int = 5
+
+def build_retriever(cfg, chunks, llm): ...</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># config.py
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Cfg:
+    name: str
+    retrieval: str = "hybrid"      # "dense" | "hybrid"
+    multi_query: bool = False
+    rerank: bool = False
+    parent: bool = False           # standalone: small-to-big instead of the options above
+    k_final: int = 5
+
+# pipeline.py
+from rag72 import build_retrievers
+from rag74 import make_multi_query, make_reranker, make_parent_retriever
+
+def build_retriever(cfg, chunks, llm):
+    if cfg.parent:
+        return make_parent_retriever(chunks, top_n=cfg.k_final)
+    pool = 15 if (cfg.rerank or cfg.multi_query) else cfg.k_final
+    vs, dense, hybrid = build_retrievers(chunks, k=pool)
+    base = dense if cfg.retrieval == "dense" else hybrid
+    if cfg.multi_query:
+        base = make_multi_query(base, llm, top_n=pool if cfg.rerank else cfg.k_final)
+    if cfg.rerank:
+        base = make_reranker(base, top_n=cfg.k_final)
+    return base</code></pre>
+<p>Each switch maps to one technique from Day 74. Keep the combinations honest: if you turn on both multi-query and rerank, the multi-query stage returns the wider pool and the reranker makes the final cut.</p></div></details></div>
+
+<div class="card"><h4>Step 2: The citation-enforced answer chain with an abstain path (15 min)</h4>
+<p>Use structured output (Day 72) so the model returns <code>{answerable, answer, citations}</code> instead of free text. Then validate in code: if the answer is claimed answerable, the citation list must be non-empty and every cited ID must be in the retrieved set. Retry once. If it still fails, <strong>abstain</strong> rather than return an unverifiable answer. Return the final string in the same shape the Day 73 harness expects: the answer followed by <code>[chunk_id]</code> markers, or exactly "I don't know based on the available policies."</p>
+<pre><code>from pydantic import BaseModel, Field
+
+class PolicyAnswer(BaseModel): ...        # answerable: bool, answer: str, citations: list[str]
+def make_answer_chain(retriever, llm, max_retries=1): ...   # returns {"docs","question","answer"}</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># answer.py
+from pydantic import BaseModel, Field
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableLambda, RunnableParallel, RunnablePassthrough
+from rag72 import format_docs
+from evalkit import IDK
+
+class PolicyAnswer(BaseModel):
+    answerable: bool = Field(description="False if the context does not contain the answer")
+    answer: str = Field(description="Concise answer using only the context, numbers quoted exactly. Empty if not answerable.")
+    citations: list[str] = Field(description="IDs of the context chunks that support the answer, copied exactly")
+
+SYSTEM = """You are Northwind Bank's policy assistant. Answer ONLY from the context chunks.
+Each chunk starts with its ID in square brackets.
+- If the context does not contain the answer, set answerable=false.
+- Otherwise answer briefly and list the supporting chunk IDs in citations, copied exactly.
+- Quote numbers (fees, days, limits) exactly as written. If the question's wording is ambiguous
+  (e.g. calendar vs working days), say so in the answer."""
+prompt = ChatPromptTemplate.from_messages([("system", SYSTEM),
+                                           ("human", "Context:\n{context}\n\nQuestion: {question}")])
+
+def make_answer_chain(retriever, llm, max_retries=1):
+    structured = prompt | llm.with_structured_output(PolicyAnswer)
+
+    def run(x):
+        docs, q = x["docs"], x["question"]
+        ids = {d.metadata["chunk_id"] for d in docs}
+        ctx = format_docs(docs)
+        out = None
+        for _ in range(max_retries + 1):
+            out = structured.invoke({"context": ctx, "question": q})
+            if not out.answerable or (out.citations and set(out.citations) &lt;= ids):
+                break                                    # abstained, or valid citations
+        if (not out.answerable) or (not out.citations) or not set(out.citations) &lt;= ids:
+            return IDK + "."                             # cannot verify, so abstain
+        return out.answer.strip() + " " + " ".join(f"[{c}]" for c in out.citations)
+
+    return (RunnableParallel(docs=retriever, question=RunnablePassthrough())
+            .assign(answer=RunnableLambda(run)))</code></pre>
+<p>Design choice to defend later: <em>abstain on invalid citations</em>. A confident answer without valid evidence is worse than "I don't know" in a bank. The cost is a little over-abstention, which your eval measures. If your local model can't produce the schema reliably, wrap the structured call with <code>.with_retry(stop_after_attempt=2)</code> and report the failure rate.</p></div></details></div>
+
+<div class="card"><h4>Step 3: Define the experiment grid (5 min)</h4>
+<p>Define the configurations. Keep it to five so the whole thing runs in your time budget: A = dense baseline; B = hybrid; C = hybrid + rerank; D = hybrid + multi-query + rerank; E = hybrid + parent-document.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>CONFIGS = [
+    Cfg("A dense",                   retrieval="dense"),
+    Cfg("B hybrid"),
+    Cfg("C hybrid + rerank",         rerank=True),
+    Cfg("D hybrid + mq + rerank",    multi_query=True, rerank=True),
+    Cfg("E hybrid + parent-doc",     parent=True, k_final=4),
+]</code></pre></div></details></div>
+
+<div class="card"><h4>Step 4: Run the eval for every config (25 min, mostly waiting)</h4>
+<p>Write <code>run_experiment(cfg, ...)</code>. For every config run <code>retrieval_eval</code> (no LLM judge, so it is fast). For the configs you care most about (A and D at minimum) also run <code>generation_eval</code> with your judge, then add the failure labels. Save per-question results to <code>results/&lt;name&gt;.csv</code> and summary rows to a list. Generation eval costs 3 LLM calls per question (answer, faithfulness, correctness), so on a local model run A and D in a separate terminal while you write the rest.</p>
+<pre><code>def run_experiment(cfg, golden, chunks, llm, judge, with_generation=False): ...   # returns one summary dict</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># run_experiments.py
+import time, pathlib
+import pandas as pd
+from golden_hard import ALL
+from rag72 import load_and_split
+from evalkit import retrieval_eval, generation_eval, diagnose, get_llm
+from config import Cfg
+from pipeline import build_retriever
+from answer import make_answer_chain
+
+pathlib.Path("results").mkdir(exist_ok=True)
+
+def run_experiment(cfg, golden, chunks, llm, judge, with_generation=False):
+    retr = build_retriever(cfg, chunks, llm)
+    s, rdf = retrieval_eval(lambda q: retr.invoke(q), golden, k=cfg.k_final)
+    t0 = time.perf_counter()
+    for g in golden[:10]:
+        retr.invoke(g["q"])
+    row = dict(config=cfg.name, recall=s["recall"], hit=s["hit"], mrr=s["rr"],
+               ctx_chars=round(s["ctx_chars"]), retr_s=(time.perf_counter() - t0) / 10)
+    rdf.to_csv(f"results/{cfg.name.replace(' ', '_')}_retrieval.csv", index=False)
+    if with_generation:
+        gdf = generation_eval(make_answer_chain(retr, llm), golden, judge, k=cfg.k_final)
+        gdf["failure"] = gdf.apply(diagnose, axis=1)
+        gdf.to_csv(f"results/{cfg.name.replace(' ', '_')}_generation.csv", index=False)
+        ans, un = gdf[gdf.answerable], gdf[~gdf.answerable]
+        row.update(faith=ans.faith.mean(), correct=(ans.verdict == "correct").mean(),
+                   abstain_recall=un.idk.mean(), over_abstain=ans.idk.mean())
+    return row
+
+if __name__ == "__main__":
+    from config import CONFIGS          # put CONFIGS from step 3 into config.py
+    chunks, llm, judge = load_and_split(), get_llm(), get_llm()
+    rows = [run_experiment(c, ALL, chunks, llm, judge, with_generation=c.name[0] in "AD") for c in CONFIGS]
+    table = pd.DataFrame(rows).round(3)
+    table.to_csv("results/ablation.csv", index=False)
+    print(table.to_string(index=False))</code></pre>
+<p><code>c.name[0] in "AD"</code> runs generation only for configs A and D. Move that to a command-line flag if you want to run them in parallel. Make sure <code>diagnose</code> is in <code>evalkit.py</code> (from Day 73 Task 4).</p></div></details></div>
+
+<div class="card"><h4>Step 5: The before/after table (10 min)</h4>
+<p>Turn <code>results/ablation.csv</code> into a Markdown table for the README, with an extra column <code>Δ vs previous</code> for the headline metric of the change (recall for retrieval changes, MRR for reranking). Write one sentence under it per row: <em>what changed, which metric moved, by how much, at what cost</em>. If a row didn't help, say so. A table template to fill in with <strong>your own measured numbers</strong>:</p>
+<pre><code>| Config                    | Recall@5 | MRR | Faithfulness | Correct (%) | Abstain recall | Over-abstain | Retrieval s/query | Ctx chars |
+|---------------------------|---------:|----:|-------------:|------------:|---------------:|-------------:|------------------:|----------:|
+| A dense                   |    ?     |  ?  |      ?       |      ?      |       ?        |      ?       |         ?         |     ?     |
+| B hybrid                  |    ?     |  ?  |      -       |      -      |       -        |      -       |         ?         |     ?     |
+| C hybrid + rerank         |    ?     |  ?  |      -       |      -      |       -        |      -       |         ?         |     ?     |
+| D hybrid + mq + rerank    |    ?     |  ?  |      ?       |      ?      |       ?        |      ?       |         ?         |     ?     |
+| E hybrid + parent-doc     |    ?     |  ?  |      -       |      -      |       -        |      -       |         ?         |     ?     |</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import pandas as pd
+t = pd.read_csv("results/ablation.csv")
+
+def to_md(df):
+    cols = list(df.columns)
+    lines = ["| " + " | ".join(cols) + " |", "|" + "|".join("---" for _ in cols) + "|"]
+    for _, r in df.iterrows():
+        lines.append("| " + " | ".join("" if pd.isna(v) else (f"{v:.3f}" if isinstance(v, float) else str(v)) for v in r) + " |")
+    return "\n".join(lines)
+
+t["d_recall_vs_prev"] = t.recall.diff()
+t["d_mrr_vs_prev"] = t.mrr.diff()
+print(to_md(t))</code></pre>
+<p>Row-over-row differences are only meaningful if the rows are in a sensible order (each config adds one thing to the one above). A and E are not on that chain, so compare E to B directly. With 38 questions, differences under about 0.05 are noise (Day 73), so say "no clear change" when that's the case.</p></div></details></div>
+
+<div class="card"><h4>Step 6: Failure analysis and one measured fix (10 min)</h4>
+<p>Take the generation results for the best config (D). Count the <code>failure</code> labels. Look at the 3–5 worst rows (the retrieved sections, the answer, the judge's verdict). Pick the biggest cause and make <em>one</em> targeted change: a prompt rule, <code>k_final</code>, a contextual header, a rewriter instruction, or a metadata filter. Re-run that config and use <code>flips()</code> to list the questions that changed verdict, in both directions.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import pandas as pd
+from collections import Counter
+
+before = pd.read_csv("results/D_hybrid_+_mq_+_rerank_generation.csv")
+print(Counter(before.failure).most_common())
+print(before[before.failure != "ok"][["id", "type", "failure", "q"]].to_string())
+
+def flips(before, after):
+    m = before[["id", "q", "verdict"]].merge(after[["id", "verdict"]], on="id", suffixes=("_before", "_after"))
+    changed = m[m.verdict_before != m.verdict_after]
+    return changed[["id", "q", "verdict_before", "verdict_after"]]
+
+# after a fix, save to results/D2_generation.csv, then:
+# print(flips(before, pd.read_csv("results/D2_generation.csv")).to_string())</code></pre>
+<p>Typical fixes by label: <em>missed top-k</em> on vague questions → keep multi-query, improve the rewrite instruction; <em>lost in context / over-abstained</em> → reduce <code>k_final</code> to 3 or reorder so the best chunk comes first; <em>hallucinated</em> → stricter grounding rule, or abstain when faithfulness checks fail; <em>incomplete</em> on two-part questions → add decomposition. Whatever you change, report both the questions that got fixed and the ones that broke.</p></div></details></div>
+
+<div class="card"><h4>Step 7: README and one chart (5 min)</h4>
+<p>Fill the README template below. If time allows, add a bar chart of recall and MRR per config (one matplotlib call). Commit with a message that says what the project is.</p></div>
+
+<h2 id="eval">Evaluation required</h2>
+<ul>
+<li><strong>Retrieval:</strong> recall@5 (section level), hit@5, MRR, average context size, for every config. Reported overall and for the vague or multi-section subset.</li>
+<li><strong>Generation (at least baseline and final):</strong> faithfulness (claim-level judge), correctness (judge versus reference), citation validity, abstention recall on unanswerable questions, over-abstention on answerable ones.</li>
+<li><strong>Judge check:</strong> hand-label 10 answers yourself, compare with the judge, and report agreement. If it's below about 80%, say the judge numbers are indicative only.</li>
+<li><strong>Costs:</strong> retrieval seconds per query and the number of LLM calls per query for each config (D makes 2 per question before judging).</li>
+<li><strong>Honesty:</strong> state the sample size and that 38 questions give about ±0.13 at 95% confidence.</li>
+</ul>
+
+<h3>README template</h3>
+<pre><code># P10: Evaluated RAG assistant over bank policy documents
+
+One-line summary: what it does, what corpus, and the headline result (fill in your measured numbers).
+
+## Problem
+Staff and customers ask policy questions (fees, disputes, KYC, FDs). Answers must be correct, cited, and
+the system must say "I don't know" when the policies don't contain the answer.
+
+## Data
+- Corpus: 5 Northwind Bank policy documents (fictional, written to look like Indian bank policies), N chunks.
+- Eval set: 38 questions (26 answerable single/multi-section, 8 vague/multi-part, 4 unanswerable).
+  Gold labels at section level; reference answers; regex key-facts.
+
+## System
+[diagram]  structure-aware chunking -&gt; hybrid (dense + BM25, RRF) -&gt; [multi-query] -&gt; cross-encoder rerank
+           -&gt; structured answer (answerable, answer, citations) -&gt; citation validation -&gt; abstain if unverifiable
+
+## Results (38 questions, k=5)
+| Config | Recall@5 | MRR | Faithfulness | Correct | Abstain recall | Over-abstain | s/query |
+(table)
+What each change did, in one line each. What did NOT help.
+
+## Failure analysis
+Taxonomy counts for the final config. The top cause, the fix, the before/after, and questions that flipped each way.
+
+## Limitations
+Small eval set (CI about +-0.13); synthetic fictional corpus; judge is an LLM (agreement with my labels: X/10);
+no tables-in-PDF stress test; no access control; no freshness tests beyond a toy example.
+
+## What I would do next
+Larger golden set from real questions; calibrate the judge on more labels; online feedback loop;
+version-aware index; monitoring of abstention and citation-invalid rates.
+
+## Reproduce
+pip install -r requirements.txt; python make_corpus.py; export LLM_* ; python run_experiments.py</code></pre>
+
+<h2 id="talk">How to talk about this in an interview</h2>
+<p>Use the 7-part template (<code>01_Resume_Gap_Analysis.md</code> §8, about 3 minutes). A good spoken version has numbers you measured. The shape, with brackets to fill in:</p>
+<div class="q"><strong>"Tell me about a RAG system you built and how you evaluated it."</strong>
+<details><summary>Model answer (fill in the brackets with your real results)</summary><div class="answer">
+<p>I built a policy Q&amp;A assistant over bank policy documents, mainly to give my SmartSOP experience a measurable evaluation story. The corpus is five policy documents; I split them by heading so each chunk carries its section and version, and embedded them with a small open model plus a BM25 index for exact terms. Retrieval is hybrid with reciprocal rank fusion, then a cross-encoder reranker; the answer is generated as structured output with citations, and in code I verify that every cited ID was actually retrieved, otherwise it abstains.</p>
+<p>The key part is evaluation. I built a [38]-question golden set with section-level labels, including unanswerable and vague questions, and measured retrieval and generation separately. Dense-only gave recall@5 of [x]; adding hybrid moved it to [y] mostly on [type of question]; the reranker moved MRR from [a] to [b] at a cost of [c] seconds per query; multi-query helped the vague questions by [d] points. Faithfulness went from [e] to [f]. The biggest failure category was [label], and a [specific change] fixed [n] questions while breaking [m]. I'm careful about the limits: [38] questions is about ±0.13 at 95% confidence, so I treat differences under 0.05 as noise, and I checked the LLM judge against my own labels on 10 answers [agreement]. Next I'd grow the set from real questions and add version-aware retrieval.</p></div></details></div>
+
+<div class="q"><strong>"What did the ablations teach you?"</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Three things. First, that gains are specific: hybrid search helped lookups with exact terms, query transformation helped vague questions, and the reranker helped ranking and faithfulness but not recall. Averages hid that, so I report by question type. Second, that some techniques didn't pay for themselves on this corpus ([name one if true], for example parent-document retrieval, because the sections were already short), and I'd rather drop them than carry the complexity. Third, that faithfulness and correctness diverge: a few answers were faithful to a wrong chunk, which is why I track retrieval recall alongside them.</p></div></details></div>
+
+<div class="q"><strong>"How would this change with real, messy data?"</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Ingestion would dominate. PDFs lose structure and tables, scans need OCR, and there'd be many near-duplicate versions of documents. I'd invest in parsing and table handling, version and effective-date metadata with filters, and de-duplication, then rebuild the golden set from real questions with SME-labelled answers. I'd add access-control filtering at the retrieval layer, monitoring (abstention rate, invalid-citation rate, user feedback), and a regression suite on every change. The evaluation structure stays the same, but the numbers would be lower and the failure taxonomy more interesting.</p></div></details></div>
+
+<h2 id="defense">SmartSOP defense sheet (20 min)</h2>
+<p>Write this as one page in <code>defense/smartsop.md</code>. Use your <strong>real</strong> details. Where you don't know something, write how you would measure it. Don't overclaim: interviewers probe exactly the numbers on your resume, and the line "6 weeks → under 1 hour" will be one of them.</p>
+<pre><code># SmartSOP (RAG): defense sheet
+
+## 1. Problem and why it mattered (1 sentence + 1 number)
+Who needed answers from SOPs: ___ (role, team)   Corpus: ___ documents, ___ pages, formats ___
+Before: ___ (what took 6 weeks? what exactly was the task and who did it)
+After: ___ (what takes under an hour? same task, same quality bar?)
+How "6 weeks" and "under 1 hour" were measured: ___ (sample, who timed it, how many cases)
+
+## 2. Data
+Document types: ___ (PDF, Word, scanned?)   Tables / images: ___ How handled: ___
+Metadata per chunk: ___   Document versions / freshness: ___   Access control: ___
+
+## 3. Approach and architecture (4-6 boxes)
+[ingestion/parsing] -&gt; [chunking] -&gt; [embedding + vector store] -&gt; [retrieval (+rerank?)] -&gt; [prompt + LLM] -&gt; [post-checks / UI]
+Chunk size / overlap / strategy: ___ because ___
+Embedding model: ___ chosen how: ___    Vector store: ___ because ___
+LLM and prompt rules (citations? "I don't know"?): ___
+
+## 4. Choices and alternatives rejected
+Chunking: ___ vs ___    Retrieval: dense only vs hybrid: ___   Reranking: ___
+Why RAG and not fine-tuning or long context: ___
+
+## 5. Evaluation
+Golden set? ___ (how many questions, who wrote them)   Retrieval metric: ___   Answer quality: ___
+Hallucination control: ___ (grounding rule, citations, abstain path, checks)
+If informal: what was actually checked ___; what I would build now (P10: golden set, recall@k, faithfulness, regression suite)
+
+## 6. Limitations and what I would do next
+___ (known failure cases, tables, stale documents, no eval set, no monitoring) -&gt; ___ (what I'd add)
+
+## 7. Impact and how it was measured
+___ (6 weeks -&gt; &lt;1 hour: baseline, method, sample size; adoption: users, queries/week)</code></pre>
+
+<h3>The likely questions, and what a strong answer contains</h3>
+<div class="q"><strong>1. Walk through ingestion → chunking → embedding → retrieval → generation.</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>A clear, ordered pipeline in about 90 seconds, with one design decision named at each stage (not a list of tools).</li>
+<li>Ingestion: what formats, how you parsed them, what you cleaned (headers, footers, duplicates), what metadata you attached.</li>
+<li>Chunking and embedding choices with reasons, and retrieval details (top-k, filters, hybrid, rerank). Generation details: prompt rules, citations, "I don't know".</li>
+<li>One thing that went wrong and how you fixed it. It makes the walk-through credible.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>2. Chunk size and overlap: why? What about tables in PDFs?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>The reasoning (a typical answer should fit in one chunk; structure-aware splits; the recall-versus-precision trade-off), not just "we used 500 with 50 overlap". If it was chosen by convention, say so and say how you'd tune it now (the Day 71 experiment).</li>
+<li>Tables: what you actually did (even "nothing special"), the failure that causes (numbers detached from their headers), and what you'd do now (Markdown tables or row linearization with headers, table-aware parsers, golden questions that target table cells).</li>
+</ul></div></details></div>
+
+<div class="q"><strong>3. How did you evaluate retrieval and answer quality? Was there a golden set?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>The truth about what existed. If there was a labelled set, give its size, who built it, and the metrics. If evaluation was informal (users and SMEs trying it), say so plainly and quantify what you can (number of cases reviewed, error types found).</li>
+<li>Then the bridge: "I've since built this properly on a public analogue (P10): recall@k by question type, a calibrated faithfulness judge, abstention precision and recall, and a regression suite, and here is what I'd apply to SmartSOP."</li>
+<li>No invented accuracy numbers. A number with a denominator is credible; a number without one is a red flag.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>4. How did you prevent hallucination? Citations?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>Layers, in order: retrieval quality, grounding instruction, labelled chunks with IDs, required citations, an explicit abstain sentence, low temperature, and code-level checks (cited IDs exist, answer has a citation).</li>
+<li>Which layers SmartSOP had, and which you'd add. Name the limit: citation validity doesn't prove the claim matches the cited text, so a claim-level faithfulness check on samples is the next layer.</li>
+<li>What happens when the system isn't sure: abstain and route to a human, and how you measured it.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>5. How was "6 weeks" measured?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>A precise statement of what the 6 weeks and the under-1-hour were. (Confirm from your own records: the elapsed time for one end-to-end task? effort hours? time to produce a particular deliverable?) A baseline from a real process, with how it was timed, and what the "after" included (review time, setup, corrections).</li>
+<li>A like-for-like comparison: same task, same quality bar. If the new process needs a human check, include it.</li>
+<li>Sample size, and what you'd say if pressed ("these were n cases, so the range is …"). If the numbers are estimates, call them estimates.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+
+<div class="q"><span class="tag">Concept</span> Why change one thing per row in the ablation table?
+<details><summary>Answer</summary><div class="answer">So that any change in the metrics can be attributed to that change. If row D adds multi-query and a reranker at once, you can't tell which helped or whether one cancelled the other. A chain of single changes (A → B → C → D) also makes the cost of each step visible, which is what you need to justify keeping it.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> The reranker raises MRR by 0.06 on 38 questions and nothing else changes. Do you keep it?
+<details><summary>Answer</summary><div class="answer">Don't decide from 0.06 on 38 questions: the noise is about ±0.13. Look at the per-question flips (how many improved, how many got worse), check faithfulness and context size (a reranker usually cuts distractors), and check the latency cost. If it's consistent on the subset where ranking matters and the latency is acceptable, keep it, and say it's a small, unconfirmed gain. Grow the eval set to confirm. Be willing to drop it if it doesn't clearly help.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a function that computes abstention recall and over-abstention from a results DataFrame with boolean columns <code>answerable</code> and <code>idk</code>.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>def abstention_metrics(df):
+    un = df[~df.answerable]              # unanswerable rows: the system SHOULD abstain
+    ans = df[df.answerable]              # answerable rows: the system should NOT abstain
+    return {"abstain_recall": un.idk.mean() if len(un) else None,
+            "over_abstain": ans.idk.mean() if len(ans) else None}</code></pre>
+Report both. A system that always says "I don't know" has abstain recall 1.0 and over-abstain 1.0.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Multi-query adds one LLM call per question of 150 input tokens and 60 output tokens. At $0.15 per million input tokens and $0.60 per million output tokens, what does that add per query, and per day at 100,000 queries?
+<details><summary>Answer</summary><div class="answer">Input: 150 × 0.15 / 1,000,000 = $0.0000225. Output: 60 × 0.60 / 1,000,000 = $0.000036. Total = $0.0000585 per query, so 100,000 queries cost about $5.85 a day (prices illustrative). The money is small; the bigger cost is the extra latency of one more model call and the N extra retrievals, so measure seconds, not just dollars.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> An interviewer says: "Your resume says 6 weeks to under 1 hour. Prove it." You have no formal measurement. What do you say?
+<details><summary>Answer</summary><div class="answer">Be precise and honest: state exactly what the two durations were and where they came from (a team's estimate of the manual process; an observed run of the new one), what they include and exclude, and how many cases you actually saw. Say what you'd have measured with more time (a timed sample of n tasks, same quality bar, including human review). Don't defend a number you can't back. "This was the observed gain on the cases we ran; a formal measurement would look like this" is a strong answer. Defending an unverifiable claim hard is a weak one.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://python.langchain.com/docs/tutorials/rag/">LangChain: Build a RAG app (tutorial)</a> <span class="src">(compare its structure with your pipeline; note what it leaves out: eval, citations, abstention)</span></li>
+<li><a href="https://docs.ragas.io/">RAGAS documentation</a> <span class="src">(the metrics list and the test-set generation guide)</span></li>
+<li><a href="https://pypdf.readthedocs.io/en/stable/">pypdf documentation</a> <span class="src">(text extraction and its limits)</span></li>
+<li><a href="https://docs.pytest.org/en/stable/getting-started.html">pytest: getting started</a> <span class="src">(to put the golden set into CI)</span></li>
+<li><a href="https://www.anthropic.com/news/contextual-retrieval">Anthropic: Introducing Contextual Retrieval</a> <span class="src">(a technique to try as an extra ablation row)</span></li>
+</ul>
+
+<div class="pager"><a href="day-74.html">← Day 74: Advanced RAG</a><a href="day-76.html">Day 76: Agents, tool calling &amp; when not to use them →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 75 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

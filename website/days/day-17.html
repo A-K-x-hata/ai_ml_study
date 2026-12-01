@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 17 · Bias-variance, overfitting, regularization</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-18.html">Day 18 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 3 · ML foundations &amp; linear models · Week 3</p>
+<h1>Day 17: Bias-variance, overfitting, regularization</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Model complexity</span><span class="pill">Ridge · Lasso · ElasticNet</span><span class="pill">Links to: Artemis XGBoost on embeddings</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="17"> Mark Day 17 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: bias–variance, over/underfitting, learning and validation curves, Ridge, Lasso, ElasticNet, α, scaling</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: flashcards from Days 15–16 (OLS, R², residual plots, train/val/test)</td></tr>
+<tr><td>40 min</td><td>Read the 8 sections below. Redo the two worked examples (bias–variance table, soft-thresholding) on paper.</td></tr>
+<tr><td>45 min</td><td>Practice tasks 1–4: polynomial degree sweep, Ridge vs Lasso paths, learning curves, RidgeCV/LassoCV</td></tr>
+<tr><td>10 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>The bias–variance decomposition, with a picture and with numbers.</li>
+<li>How to tell overfitting from underfitting using learning curves and validation curves.</li>
+<li>What Ridge, Lasso, and ElasticNet add to the loss, and the exact form sklearn uses.</li>
+<li>Why Lasso sets coefficients to exactly zero (diamond geometry and soft-thresholding) while Ridge only shrinks them.</li>
+<li>Why you must scale features before regularizing, and how α is chosen.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The core problem: you fit one sample, you are judged on the next</h3>
+<p>Every model is trained on one finite sample of data. That sample is a mixture of <strong>signal</strong> (the real pattern, for example "higher debt-to-income means higher default risk") and <strong>noise</strong> (random quirks of these particular 2,000 customers). You want the model to learn the signal and ignore the noise, but the training algorithm can't tell them apart. It just minimizes training error.</p>
+<p>Picture three students preparing for an exam from a set of past papers:</p>
+<ul>
+<li><strong>Student A</strong> learns one rule: "the answer is usually C". Bad on the past papers, bad on the real exam. That's <strong>underfitting</strong>: the model is too simple to capture the pattern.</li>
+<li><strong>Student B</strong> memorizes every past paper, including the typos. Perfect on past papers, poor on new questions. That's <strong>overfitting</strong>: the model has learned the noise of this particular sample.</li>
+<li><strong>Student C</strong> learns the underlying concepts. Good on both. That's the goal.</li>
+</ul>
+<p>The bias–variance decomposition is the mathematical version of this story. Regularization is one of the main tools for turning Student B into Student C.</p>
+
+<h3>2. The bias–variance decomposition</h3>
+<p><strong>Intuition: the dartboard.</strong> Imagine you could redraw your training set many times from the same population and retrain the model each time. Each retrained model makes a prediction at the same input x₀. Those predictions are darts thrown at the true value f(x₀), the bullseye.</p>
+<ul>
+<li><strong>Bias</strong> is how far the <em>centre</em> of the darts is from the bullseye. It's a systematic error: the model family can't represent the truth (a straight line through a curve).</li>
+<li><strong>Variance</strong> is how <em>spread out</em> the darts are. It measures how much the model changes when the training sample changes.</li>
+<li><strong>Irreducible noise</strong> is the fact that even the bullseye moves: the observed y = f(x) + ε, and no model can predict ε.</li>
+</ul>
+<p><strong>The math.</strong> Assume y = f(x) + ε with E[ε] = 0 and Var(ε) = σ². Let f̂(x₀) be the prediction of a model trained on a random training set D. Taking the expectation over both D and the noise in the new y:</p>
+<div class="formula">E[(y − f̂(x₀))²] = (E[f̂(x₀)] − f(x₀))²  +  E[(f̂(x₀) − E[f̂(x₀)])²]  +  σ²
+                  =        Bias²            +           Variance            +  Noise</div>
+<p>The derivation is short: write y − f̂ = (f − E f̂) + (E f̂ − f̂) + ε, square it, and take expectations. The cross terms vanish because E[f̂ − E f̂] = 0 and ε is independent of the training set. This decomposition is exact for squared error. For classification losses there are analogous but messier versions; the intuition carries over.</p>
+
+<p><strong>Worked numeric example.</strong> True value f(x₀) = 10, noise variance σ² = 1. You retrain two models on 4 different training sets and record their predictions at x₀.</p>
+<div class="table-wrap"><table>
+<tr><th>Model</th><th>Predictions on 4 training sets</th><th>Mean</th><th>Bias</th><th>Bias²</th><th>Variance</th><th>Expected MSE = Bias² + Var + σ²</th></tr>
+<tr><td>Simple (straight line)</td><td>7, 7.5, 7, 7.5</td><td>7.25</td><td>−2.75</td><td>7.5625</td><td>0.0625</td><td>7.5625 + 0.0625 + 1 = <strong>8.625</strong></td></tr>
+<tr><td>Complex (degree-12 polynomial)</td><td>6, 14, 9, 13</td><td>10.5</td><td>+0.5</td><td>0.25</td><td>10.25</td><td>0.25 + 10.25 + 1 = <strong>11.5</strong></td></tr>
+</table></div>
+<p>Variance for the complex model: deviations from 10.5 are −4.5, 3.5, −1.5, 2.5; squares 20.25, 12.25, 2.25, 6.25; mean = 41 / 4 = 10.25. The complex model is right <em>on average</em> but swings wildly from sample to sample, so its expected error is worse. Here, the biased model wins.</p>
+
+<p><strong>The trade-off.</strong> As model complexity grows (more features, higher polynomial degree, deeper trees, weaker regularization), bias typically falls and variance typically rises. Total error is U-shaped. The sweet spot is where the sum is smallest, and you find it empirically with a validation set or cross-validation.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>High bias (underfitting)</th><th>High variance (overfitting)</th></tr>
+<tr><td>Training error</td><td>High</td><td>Low (often far below the noise level)</td></tr>
+<tr><td>Validation error</td><td>High, close to training error</td><td>Much higher than training error</td></tr>
+<tr><td>Gap (val − train)</td><td>Small</td><td>Large</td></tr>
+<tr><td>Fixes</td><td>More features, more flexible model, less regularization, train longer</td><td>More data, fewer features, more regularization, simpler model, bagging, early stopping</td></tr>
+<tr><td>More data helps?</td><td>Barely</td><td>Yes</td></tr>
+</table></div>
+<div class="note"><strong>Modern caveat.</strong> Very large neural networks can show "double descent": validation error rises near the point where the model can just interpolate the data, then falls again as the model grows further. This doesn't break the decomposition; it shows that the number of parameters is a poor measure of effective complexity when training has implicit regularization (SGD, early stopping). For tabular models in a bank, the classical U-curve is what you'll see.</div>
+<div class="warn"><strong>Pitfall:</strong> "bias" here is <em>statistical</em> bias of an estimator. It's not the same as fairness bias (a model treating groups differently), and not the intercept term (also called "bias" in neural nets). In interviews, say which one you mean.</div>
+
+<h3>3. Underfitting vs overfitting in practice</h3>
+<p>The standard demo: data from y = sin(3x) + noise (σ = 0.2, so σ² = 0.04), 15 training points, and polynomial fits of increasing degree. Here are the actual numbers from Task 1 below:</p>
+<div class="table-wrap"><table>
+<tr><th>Degree</th><th>Train MSE</th><th>Validation MSE</th><th>Diagnosis</th></tr>
+<tr><td>1</td><td>0.130</td><td>0.316</td><td>Underfit: a line can't bend</td></tr>
+<tr><td>3</td><td>0.020</td><td>0.051</td><td>About right</td></tr>
+<tr><td>6</td><td>0.015</td><td>0.052</td><td>Still fine</td></tr>
+<tr><td>9</td><td>0.010</td><td>0.824</td><td>Overfitting starts</td></tr>
+<tr><td>15</td><td>0.002</td><td>≈42</td><td>Wildly overfit</td></tr>
+</table></div>
+<p>Two things to notice. First, training error <strong>only ever goes down</strong> as degree increases, because a degree-15 model can do everything a degree-3 model can. Training error never tells you when to stop. Second, the degree-15 training MSE (0.002) is far <em>below</em> the noise variance (0.04). No honest model can beat the noise floor on new data, so a training error below σ² is a sign that the model has memorized noise.</p>
+<p><strong>In industry:</strong> a credit model with hundreds of bureau features and a few thousand defaults is a classic high-variance setting. A propensity model with only "age" and "income" is a classic high-bias setting. Deep trees, kNN with k = 1, and unregularized high-degree polynomials are high variance by default; linear models with few features are high bias.</p>
+
+<h3>4. Learning curves: does more data help?</h3>
+<p>A <strong>learning curve</strong> plots training and validation error against the <em>training-set size</em>, with model complexity fixed. sklearn's <code>learning_curve</code> trains the model on increasing fractions of the data inside cross-validation.</p>
+<ul>
+<li><strong>High bias:</strong> both curves flatten quickly and meet at a <em>high</em> error. Adding data won't help; the curves have already converged. You need a more flexible model.</li>
+<li><strong>High variance:</strong> training error is low, validation error is much higher, and the gap is still <em>shrinking</em> at the right edge. More data will likely help.</li>
+<li><strong>Good fit:</strong> the curves meet at a low error with a small gap.</li>
+</ul>
+<p><strong>Worked example (diabetes data, Ridge α = 1, Task 3).</strong> With 35 training rows, train MSE ≈ 2,054 and validation MSE ≈ 4,110. At 353 rows, train ≈ 2,847 and validation ≈ 2,995. Training error <em>rises</em> as you add data (it gets harder to fit more points), validation error falls, and the two nearly meet. The gap at the end (~150) is small compared with the error level (~3,000). That says: a linear model on these 10 features is bias-limited. More rows won't help much; better features or a more flexible model would.</p>
+<div class="tip"><strong>Why this matters in a bank:</strong> labelling data is expensive (manual review of fraud cases, waiting 12 months to observe default). A learning curve tells you whether buying or waiting for more labels is worth it before you spend the money.</div>
+
+<h3>5. Validation curves: how complex should the model be?</h3>
+<p>A <strong>validation curve</strong> plots training and validation scores against one <em>hyperparameter</em> (polynomial degree, regularization α, tree depth), with the data fixed. sklearn's <code>validation_curve(estimator, X, y, param_name=..., param_range=..., cv=5)</code> returns <code>(train_scores, test_scores)</code>.</p>
+<ul>
+<li>At the "simple" end (high α, low degree), both scores are bad: high bias.</li>
+<li>At the "complex" end (low α, high degree), training is great and validation is bad: high variance.</li>
+<li>Pick the hyperparameter at the best validation score, or the simplest model within one standard error of the best (the "one-standard-error rule"), which tends to generalize more robustly.</li>
+</ul>
+<div class="table-wrap"><table>
+<tr><th></th><th>Learning curve</th><th>Validation curve</th></tr>
+<tr><td>x-axis</td><td>Training-set size</td><td>One hyperparameter</td></tr>
+<tr><td>Question it answers</td><td>Will more data help?</td><td>What complexity is best?</td></tr>
+<tr><td>sklearn function</td><td><code>learning_curve</code></td><td><code>validation_curve</code></td></tr>
+</table></div>
+<div class="warn"><strong>Pitfall:</strong> sklearn scorers are "higher is better", so for regression you pass <code>scoring="neg_mean_squared_error"</code> and get <em>negative</em> numbers. Flip the sign before plotting, or your curves will look upside down.</div>
+
+<h3>6. Regularization: Ridge (L2), Lasso (L1), ElasticNet</h3>
+<p><strong>Intuition.</strong> Overfit models usually have <em>huge, offsetting coefficients</em>: +4,000 on x⁷ and −3,900 on x⁸, cancelling on the training points and exploding between them. Regularization adds a penalty on coefficient size to the loss, so the model has to "pay" for every unit of weight. It will only use a large weight if it buys a real reduction in training error. This deliberately adds a little bias to remove a lot of variance.</p>
+<p>In Bayesian terms (Day 11), Ridge is MAP estimation with a Gaussian prior on the weights, and Lasso is MAP with a Laplace prior. The penalty is the negative log of the prior.</p>
+<p><strong>The objectives, exactly as sklearn writes them</strong> (n = number of rows, w = coefficients, intercept not penalized):</p>
+<div class="formula">Ridge:       minimize  ‖y − Xw‖₂²  +  α ‖w‖₂²
+Lasso:       minimize  (1 / 2n) ‖y − Xw‖₂²  +  α ‖w‖₁
+ElasticNet:  minimize  (1 / 2n) ‖y − Xw‖₂²  +  α·ρ ‖w‖₁  +  ½ α (1 − ρ) ‖w‖₂²       (ρ = l1_ratio)</div>
+<div class="warn"><strong>Trap:</strong> Ridge's loss is <em>not</em> divided by n but Lasso's is. So <code>Ridge(alpha=1)</code> and <code>Lasso(alpha=1)</code> are not "equally strong", and the same α means a different strength on a different dataset size for Ridge vs Lasso. Never copy α values between the two; tune each with CV. Also, <code>LogisticRegression</code> uses <code>C</code>, which is the <em>inverse</em> of regularization strength (Day 18).</div>
+<div class="table-wrap"><table>
+<tr><th></th><th>Ridge (L2)</th><th>Lasso (L1)</th><th>ElasticNet</th></tr>
+<tr><td>Penalty</td><td>Σ wⱼ²</td><td>Σ |wⱼ|</td><td>Mix of both</td></tr>
+<tr><td>Effect on coefficients</td><td>Shrinks all smoothly towards 0, never exactly 0</td><td>Shrinks and sets many exactly to 0</td><td>Sparse, but more stable</td></tr>
+<tr><td>Feature selection?</td><td>No</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Correlated features</td><td>Spreads weight evenly across the group</td><td>Picks one somewhat arbitrarily; choice can flip between samples</td><td>Tends to keep or drop the group together</td></tr>
+<tr><td>Closed form?</td><td>Yes: w = (XᵀX + αI)⁻¹ Xᵀy</td><td>No (coordinate descent)</td><td>No</td></tr>
+<tr><td>Typical use</td><td>Many small, real effects; multicollinearity</td><td>Believe few features matter; want a short model</td><td>p ≫ n, or groups of correlated features</td></tr>
+</table></div>
+<p><strong>Ridge fixes multicollinearity.</strong> In OLS, w = (XᵀX)⁻¹Xᵀy. If two features are nearly identical (income and income-after-tax), XᵀX is nearly singular, its inverse has huge entries, and the coefficients swing wildly between samples (Day 3). Adding αI to XᵀX lifts every eigenvalue by α, so the matrix becomes well-conditioned and the solution stable.</p>
+
+<h3>7. Why L1 gives exact zeros: diamond geometry and soft-thresholding</h3>
+<p><strong>Geometry.</strong> Regularized regression is equivalent to a constrained problem: minimize the squared error subject to ‖w‖ ≤ t. In 2-D (two coefficients w₁, w₂):</p>
+<ul>
+<li>The L2 constraint region w₁² + w₂² ≤ t² is a <strong>circle</strong>.</li>
+<li>The L1 constraint region |w₁| + |w₂| ≤ t is a <strong>diamond</strong> with corners on the axes.</li>
+<li>The contours of the squared error are <strong>ellipses</strong> centred on the OLS solution.</li>
+</ul>
+<p>The solution is where the smallest ellipse first touches the constraint region. A circle is smooth everywhere, so the touching point is almost never exactly on an axis. A diamond has sharp corners that stick out towards the ellipses, so the first contact is very often at a corner, where one coordinate is exactly 0. In high dimensions the L1 ball has many corners and edges, all lying on coordinate subspaces, so many coefficients land on exactly zero.</p>
+<p><strong>Algebra: soft-thresholding.</strong> Take the simplest case, where the features are orthonormal (XᵀX = I), and write the penalties in textbook form with λ:</p>
+<div class="formula">Lasso:  minimize ½‖y − Xw‖² + λ‖w‖₁       ⇒   wⱼ = sign(ŵⱼ) · max(|ŵⱼ| − λ, 0)      (soft-thresholding)
+Ridge:  minimize ½‖y − Xw‖² + ½λ‖w‖²       ⇒   wⱼ = ŵⱼ / (1 + λ)                       (proportional shrinkage)
+        where ŵ is the OLS solution</div>
+<p>Lasso <em>subtracts</em> a fixed amount λ from every coefficient's magnitude and clips at zero. Ridge <em>divides</em> by a constant, so a small coefficient stays small but never reaches zero. Why the difference? The L1 penalty's slope is ±λ no matter how small w is, so it keeps pushing with constant force right up to zero. The L2 penalty's slope is λw, which fades as w → 0, so the push dies away before it gets there.</p>
+<p><strong>Worked example.</strong> OLS coefficients ŵ = [3, 0.8, −0.4, −2], λ = 1.</p>
+<div class="formula">Lasso:  |3|−1 = 2 → 2      |0.8|−1 &lt; 0 → 0      |−0.4|−1 &lt; 0 → 0      |−2|−1 = 1 → −1
+        w_lasso = [2, 0, 0, −1]
+
+Ridge:  divide by (1 + 1) = 2
+        w_ridge = [1.5, 0.4, −0.2, −1]</div>
+<p>Lasso dropped the two weak features entirely and shifted the strong ones by 1. Ridge kept all four and halved them. (Verified with sklearn: with (1/n)XᵀX = I, <code>Lasso(alpha=1)</code> returns exactly [2, 0, 0, −1], and <code>Ridge(alpha=n)</code> returns [1.5, 0.4, −0.2, −1], because of the different scalings in section 6.)</p>
+<div class="warn"><strong>Pitfalls with Lasso:</strong>
+<ul>
+<li>Lasso also <em>shrinks</em> the surviving coefficients (3 became 2), so they're biased towards zero. A common fix is "relaxed Lasso": use Lasso to select features, then refit OLS or a lightly regularized model on them.</li>
+<li>With correlated features, which one Lasso keeps can change with a different random sample. Don't over-interpret "Lasso dropped feature X" as "X doesn't matter". Check stability across bootstrap samples.</li>
+<li>Lasso can select at most n features when p &gt; n. ElasticNet doesn't have that limit.</li>
+</ul></div>
+
+<h3>8. Regularization strength α and feature scaling</h3>
+<p><strong>α is the dial on the bias–variance trade-off.</strong> α = 0 is plain OLS (lowest bias, highest variance). As α → ∞, all coefficients go to 0 and the model predicts the mean of y (maximum bias, zero variance). Plotting the coefficients against α on a log scale gives the <strong>regularization path</strong>. On the diabetes dataset (10 standardized features, Task 2), Lasso keeps all 10 at α = 0.04, 8 at α ≈ 0.5, 4 at α ≈ 7, 2 at α ≈ 27, and none at α = 100. Ridge keeps all 10 nonzero even at α = 1,000.</p>
+<p><strong>Choosing α:</strong> search a log-spaced grid (e.g. <code>np.logspace(-3, 3, 61)</code>) with cross-validation. sklearn has efficient built-ins: <code>RidgeCV</code> (uses fast leave-one-out by default), <code>LassoCV</code> and <code>ElasticNetCV</code> (compute the whole path with warm starts). After fitting, the chosen value is in <code>.alpha_</code>. On diabetes, <code>RidgeCV</code> picks α ≈ 2.0 and <code>LassoCV</code> picks α ≈ 0.079, dropping one feature (s3).</p>
+<p><strong>Why scaling is mandatory.</strong> The penalty α Σ wⱼ² treats every coefficient equally, but a coefficient's size depends on the feature's units. Suppose income is measured in rupees (values ~500,000) and number of late payments in counts (values 0–5). The income coefficient will be tiny (e.g. 0.00002 per rupee) and the late-payments coefficient large (e.g. 0.4 per payment). The penalty barely touches the income weight and crushes the late-payments weight, purely because of units. Rescale income to lakhs and the penalty changes, so the model changes. That's arbitrary.</p>
+<p>Standardizing every feature (subtract mean, divide by standard deviation) puts all coefficients on the same "per one standard deviation" scale, so the penalty compares like with like. Unregularized OLS doesn't need this (its predictions are unit-invariant), but Ridge, Lasso, ElasticNet, logistic regression with a penalty, SVMs, kNN, and neural nets all do.</p>
+<pre><code>from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import Ridge
+
+model = make_pipeline(StandardScaler(), Ridge(alpha=1.0))   # scaler is fit on training folds only
+model.fit(X_train, y_train)</code></pre>
+<div class="warn"><strong>Pitfalls:</strong>
+<ul>
+<li>Fit the scaler inside a <code>Pipeline</code>, so in cross-validation it's fit only on the training folds. Fitting it on all the data first leaks information from the validation folds (Day 20).</li>
+<li>One-hot dummy columns: practitioners differ on whether to standardize them. Either is defensible; be consistent and know that it changes how strongly they're penalized.</li>
+<li>After standardizing, coefficients are "per standard deviation". To explain them in original units (as a credit-risk team must), divide by the feature's standard deviation.</li>
+</ul></div>
+
+<div class="warn"><strong>Artemis connection, and an interview trap.</strong> Artemis fed embeddings (hundreds of dimensions) into XGBoost. Expect these questions:
+<ul>
+<li>"With hundreds of embedding dimensions and some rare classes, how did you know you weren't overfitting?" A strong answer cites a held-out test set (or CV), the train-vs-validation gap, and per-class metrics for the rare classes, where variance is worst.</li>
+<li>"How is XGBoost regularized?" It has L2 (<code>reg_lambda</code>) and L1 (<code>reg_alpha</code>) penalties on leaf weights, plus <code>max_depth</code>, <code>min_child_weight</code>, <code>subsample</code>, <code>colsample_bytree</code>, learning rate and early stopping (Day 25). Know which ones you tuned.</li>
+<li>"Would a regularized logistic regression on the same embeddings have done as well?" Embeddings are often close to linearly separable for topic classification, so this is a fair baseline. If you didn't run it, say how you would and what result would change your choice.</li>
+<li>"Would more labelled emails help?" That's a learning-curve question. Say you'd plot one before paying for more labels.</li>
+</ul>
+Write your honest answers down; they feed the Artemis defense sheet on Day 28.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week03/day17_regularization.ipynb</code>. Everything runs on CPU in seconds.</p>
+
+<div class="card"><h4>Task 1: Polynomial degrees 1–15, train vs validation error (15 min)</h4>
+<p>Generate data from y = sin(3x) + noise with only 15 training points and a large validation set. Fit polynomials of degree 1 to 15 and plot both errors against degree.</p>
+<pre><code>import numpy as np, matplotlib.pyplot as plt
+from sklearn.preprocessing import PolynomialFeatures, StandardScaler
+from sklearn.linear_model import LinearRegression, Ridge
+from sklearn.pipeline import make_pipeline
+from sklearn.metrics import mean_squared_error
+
+rng = np.random.default_rng(0)
+def make_data(n):
+    x = rng.uniform(-1, 1, n)
+    return x.reshape(-1, 1), np.sin(3 * x) + rng.normal(0, 0.2, n)   # noise variance 0.04
+
+X_tr, y_tr = make_data(15)
+X_va, y_va = make_data(200)
+
+degrees, train_err, val_err = range(1, 16), [], []
+for d in degrees:
+    # TODO: pipeline of PolynomialFeatures(d, include_bias=False) + LinearRegression
+    # TODO: append train and validation MSE
+    ...
+
+# TODO: plot both on a log y-axis; mark the noise level 0.04 with axhline</code></pre>
+<p><strong>What to observe:</strong> train MSE falls every step; validation MSE is lowest around degree 3–6 (≈0.05) and explodes past degree 9 (≈0.8 at degree 9, ≈40 at degree 15). Then refit degree 15 with <code>Ridge</code> for α in [1e-6, 1e-4, 1e-2, 0.1, 1, 10] (add a <code>StandardScaler</code> after the polynomial features) and watch the validation error drop to ≈0.10 at α = 0.1, then rise again as α gets too big.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>for d in degrees:
+    m = make_pipeline(PolynomialFeatures(d, include_bias=False), LinearRegression()).fit(X_tr, y_tr)
+    train_err.append(mean_squared_error(y_tr, m.predict(X_tr)))
+    val_err.append(mean_squared_error(y_va, m.predict(X_va)))
+
+plt.semilogy(degrees, train_err, "o-", label="train")
+plt.semilogy(degrees, val_err, "o-", label="validation")
+plt.axhline(0.04, ls="--", c="grey", label="noise σ² = 0.04")
+plt.xlabel("polynomial degree"); plt.ylabel("MSE"); plt.legend(); plt.show()
+
+for a in [1e-6, 1e-4, 1e-2, 0.1, 1, 10]:
+    m = make_pipeline(PolynomialFeatures(15, include_bias=False), StandardScaler(),
+                      Ridge(alpha=a)).fit(X_tr, y_tr)
+    print(f"alpha={a:g}  train={mean_squared_error(y_tr, m.predict(X_tr)):.4f}  "
+          f"val={mean_squared_error(y_va, m.predict(X_va)):.4f}")
+# alpha=1e-06 val≈4.89 · alpha=0.01 val≈0.29 · alpha=0.1 val≈0.10 · alpha=1 val≈0.17 · alpha=10 val≈0.47</code></pre>
+<p>Exact numbers depend on your NumPy version's random stream, but the shapes won't. Note that regularized degree 15 (≈0.10) still doesn't beat plain degree 3 (≈0.05) here: choosing the right model family is often better than regularizing the wrong one.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Ridge vs Lasso coefficient paths (12 min)</h4>
+<p>Use the diabetes dataset (442 patients, 10 features, target = disease progression). Standardize, then plot each coefficient against α (log scale) for Ridge and Lasso side by side.</p>
+<pre><code>from sklearn.datasets import load_diabetes
+from sklearn.linear_model import Lasso
+
+X, y = load_diabetes(return_X_y=True, as_frame=True)
+Xs = StandardScaler().fit_transform(X)   # fine here: we're only plotting paths, not evaluating
+
+ridge_alphas = np.logspace(-3, 3, 50)
+lasso_alphas = np.logspace(-2, 2, 50)
+# TODO: coefficient matrix for each (rows = alphas, cols = features)
+# TODO: two subplots with ax.semilogx(alphas, coefs); add a legend with X.columns
+# TODO: print how many Lasso coefficients are nonzero at alpha = 0.1, 1, 5, 10</code></pre>
+<p><strong>What to observe:</strong> Ridge lines shrink smoothly towards 0 and never touch it. Lasso lines hit exactly 0 one by one. The last two survivors are <code>bmi</code> and <code>s5</code>, the strongest predictors.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>ridge_coefs = np.array([Ridge(alpha=a).fit(Xs, y).coef_ for a in ridge_alphas])
+lasso_coefs = np.array([Lasso(alpha=a, max_iter=10_000).fit(Xs, y).coef_ for a in lasso_alphas])
+
+fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+axes[0].semilogx(ridge_alphas, ridge_coefs); axes[0].set_title("Ridge")
+axes[1].semilogx(lasso_alphas, lasso_coefs); axes[1].set_title("Lasso")
+for ax in axes: ax.set_xlabel("alpha"); ax.axhline(0, c="k", lw=0.5)
+axes[1].legend(X.columns, fontsize=7); plt.show()
+
+for a in [0.1, 1, 5, 10]:
+    c = Lasso(alpha=a).fit(Xs, y).coef_
+    print(a, (c != 0).sum(), dict(zip(X.columns, c.round(1))))
+# alpha=10 keeps 4: bmi≈22.6, bp≈6.8, s3≈−3.1, s5≈19.6</code></pre></div></details></div>
+
+<div class="card"><h4>Task 3: Learning curve and validation curve (10 min)</h4>
+<pre><code>from sklearn.model_selection import learning_curve, validation_curve
+
+pipe = make_pipeline(StandardScaler(), Ridge(alpha=1.0))
+sizes, tr, va = learning_curve(pipe, X, y, train_sizes=np.linspace(0.1, 1.0, 8), cv=5,
+                               scoring="neg_mean_squared_error", shuffle=True, random_state=0)
+# TODO: plot -tr.mean(axis=1) and -va.mean(axis=1) against sizes
+
+# TODO: validation_curve over ridge__alpha in np.logspace(-3, 3, 7)
+#       (it returns TWO arrays: train_scores, test_scores)</code></pre>
+<p><strong>What to observe:</strong> learning curve: train MSE rises from ≈2,050 to ≈2,850, validation falls from ≈4,100 to ≈3,000, and they nearly meet. Diagnosis: high bias; more rows won't help much. Validation curve: flat at ≈2,990 for α ≤ 10, then worse (≈3,040 at α = 100, ≈3,900 at α = 1,000).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>plt.plot(sizes, -tr.mean(1), "o-", label="train")
+plt.plot(sizes, -va.mean(1), "o-", label="validation")
+plt.xlabel("training rows"); plt.ylabel("MSE"); plt.legend(); plt.show()
+
+alphas = np.logspace(-3, 3, 7)
+tr_s, va_s = validation_curve(make_pipeline(StandardScaler(), Ridge()), X, y,
+                              param_name="ridge__alpha", param_range=alphas, cv=5,
+                              scoring="neg_mean_squared_error")
+plt.semilogx(alphas, -tr_s.mean(1), "o-", label="train")
+plt.semilogx(alphas, -va_s.mean(1), "o-", label="validation")
+plt.xlabel("alpha"); plt.ylabel("MSE"); plt.legend(); plt.show()</code></pre>
+<p>The parameter name is <code>&lt;step name&gt;__&lt;param&gt;</code>; <code>make_pipeline</code> names steps after the lowercase class name, hence <code>ridge__alpha</code>.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Let CV pick α (8 min)</h4>
+<pre><code>from sklearn.linear_model import RidgeCV, LassoCV, ElasticNetCV
+# TODO: pipeline StandardScaler + RidgeCV(alphas=np.logspace(-3, 3, 61)); print chosen alpha_
+# TODO: pipeline StandardScaler + LassoCV(cv=5, random_state=0); print alpha_ and which coefs are 0
+# TODO (stretch): ElasticNetCV(l1_ratio=[.1, .5, .9, 1], cv=5); print alpha_ and l1_ratio_</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>r = make_pipeline(StandardScaler(), RidgeCV(alphas=np.logspace(-3, 3, 61))).fit(X, y)
+l = make_pipeline(StandardScaler(), LassoCV(cv=5, random_state=0)).fit(X, y)
+e = make_pipeline(StandardScaler(), ElasticNetCV(l1_ratio=[.1, .5, .9, 1], cv=5, random_state=0)).fit(X, y)
+
+print("Ridge alpha:", r[-1].alpha_)                    # ≈ 2.0
+print("Lasso alpha:", l[-1].alpha_)                    # ≈ 0.079
+print("zeroed:", list(X.columns[l[-1].coef_ == 0]))    # ['s3']
+print("ENet:", e[-1].alpha_, e[-1].l1_ratio_)          # ≈ 0.079, 1.0 (pure Lasso wins here)</code></pre>
+<p><code>r[-1]</code> is the last pipeline step. In a real project, you'd fit these on the training split only and report test error once (Day 15).</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards to <code>flashcards.md</code>, for example: "Bias² + Variance + Noise: what does each term mean?", "Why does L1 give exact zeros but L2 doesn't? (soft-thresholding vs division)", "Learning curve with a big, still-shrinking gap means…?"</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Explain the bias–variance trade-off.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>For squared error, a model's expected test error at a point splits into three parts: bias squared, variance, and irreducible noise. Bias is the systematic error from the model being too simple to represent the truth: a straight line through a curved relationship is wrong no matter how much data you give it. Variance is how much the fitted model would change if I retrained it on a different sample from the same population; flexible models with many parameters chase noise and so vary a lot. Noise is the part no model can predict.</p>
+<p>Making a model more complex usually lowers bias and raises variance, so total error is U-shaped in complexity, and the job is to find the bottom of the U. I find it empirically with cross-validation, using validation curves over the complexity hyperparameter. To move left on the curve I use regularization, fewer features, or simpler models; to move right I add features or flexibility. Bagging reduces variance and boosting mainly reduces bias. More data reduces variance but doesn't fix bias.</p></div></details></div>
+
+<div class="q"><strong>2. L1 vs L2 regularization: what's the difference, and when would you use each?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Both add a penalty on the size of the coefficients to the loss. L2 (Ridge) penalizes the sum of squares: it shrinks all coefficients smoothly towards zero but never exactly to zero, has a closed form, and handles multicollinearity well by spreading weight across correlated features. L1 (Lasso) penalizes the sum of absolute values: because its gradient doesn't fade near zero (geometrically, the diamond-shaped constraint has corners on the axes), it sets many coefficients exactly to zero, so it does feature selection.</p>
+<p>I use L2 when I believe many features carry small real effects, or features are correlated, and I want stable coefficients. I use L1 when I believe only a few features matter and want a compact, explainable model, for example trimming hundreds of bureau variables down for a credit scorecard. Lasso's weaknesses are that it picks one feature from a correlated group somewhat arbitrarily and that its selection can be unstable, so in practice I often use ElasticNet, which mixes the two. Either way, I standardize features first and tune the strength with cross-validation.</p></div></details></div>
+
+<div class="q"><strong>3. Your training accuracy is 99% and validation accuracy is 75%. What do you do?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A 24-point gap is classic overfitting, but first I'd rule out problems that look like overfitting. Is the validation set from the same distribution (same time period, same customer mix)? Is there leakage in training, such as a feature that encodes the label, or duplicate customers across splits, that makes training look too good? Is the split stratified, and are classes imbalanced so that accuracy is misleading?</p>
+<p>If it's genuine high variance: plot a learning curve to see if more data would help; increase regularization (higher α, lower C, shallower trees, fewer leaves, more <code>min_child_weight</code>); reduce features, especially high-cardinality IDs or noisy ones; use early stopping for boosting and neural nets; use bagging or ensembles. I'd tune these with cross-validation, not by repeatedly checking the test set. I'd also look at the 75% itself: if a simple baseline gets 74%, the complex model isn't adding much and I'd prefer the simpler one.</p></div></details></div>
+
+<div class="q"><strong>4. Why must you scale features before Ridge or Lasso, but not before plain OLS?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>OLS predictions are invariant to feature units: if I measure income in thousands instead of rupees, the coefficient just multiplies by 1,000 and predictions are unchanged. The penalty breaks that invariance, because it treats a coefficient of 1 on every feature as equally costly. A feature on a large scale needs only a tiny coefficient, so it's barely penalized, while a feature on a small scale needs a big coefficient and is crushed. The model would then depend on arbitrary unit choices. Standardizing puts all coefficients on a "per standard deviation" scale so the penalty is fair. I put the scaler inside a pipeline so it's fit only on training folds.</p></div></details></div>
+
+<div class="q"><strong>5. How would you explain regularization to a non-technical credit-risk manager?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>"The model looks at past loans and tries to find patterns that predict default. Some patterns are real, and some are coincidences in this particular batch of customers. Regularization is a rule that says: only lean heavily on a factor if the evidence for it is strong. It stops the model from building elaborate rules on coincidences. The result is slightly less accurate on the historical data but more reliable on next quarter's applicants, and with L1 it also gives you a shorter list of factors, which is easier to review and explain to customers and regulators."</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> Does adding more training data fix high bias or high variance? Explain using learning curves.
+<details><summary>Answer</summary><div class="answer">High variance. A high-variance model has a large gap between low training error and high validation error, and the gap shrinks as more data makes it harder to memorize noise. A high-bias model's curves have already converged at a high error; more data won't move them, because the model family itself can't represent the pattern. Fix high bias with more features or a more flexible model, or less regularization.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why must you scale features before Ridge/Lasso?
+<details><summary>Answer</summary><div class="answer">The penalty α Σ wⱼ² (or Σ |wⱼ|) treats all coefficients equally, but a coefficient's size depends on the feature's units. Large-scale features get small coefficients and are barely penalized; small-scale features get large coefficients and are over-penalized. Changing units would change the model. Standardizing makes coefficients comparable ("per one standard deviation") so the penalty is fair. Fit the scaler inside a Pipeline to avoid leakage.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Use <code>RidgeCV</code> and <code>LassoCV</code> on standardized diabetes data and report the chosen α.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from sklearn.datasets import load_diabetes
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import RidgeCV, LassoCV
+import numpy as np
+
+X, y = load_diabetes(return_X_y=True)
+r = make_pipeline(StandardScaler(), RidgeCV(alphas=np.logspace(-3, 3, 61))).fit(X, y)
+l = make_pipeline(StandardScaler(), LassoCV(cv=5, random_state=0)).fit(X, y)
+print(r[-1].alpha_, l[-1].alpha_)    # ≈ 2.0 and ≈ 0.079</code></pre>
+The fitted estimator is the last pipeline step (<code>r[-1]</code>); the chosen strength is the attribute <code>alpha_</code> (trailing underscore = learned from data). The two α values aren't comparable because sklearn's Lasso divides the squared error by 2n and Ridge doesn't.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> You have 500 features and 2,000 rows, and you suspect most features are irrelevant. Which regularizer?
+<details><summary>Answer</summary><div class="answer">L1 (Lasso), or ElasticNet with a high <code>l1_ratio</code>. The belief "most features are irrelevant" is a sparsity assumption, and L1 sets irrelevant coefficients to exactly zero, giving a smaller, more interpretable model with lower variance. If many features are correlated (common with bureau or transaction aggregates), pure Lasso picks one per group somewhat arbitrarily and is unstable, so ElasticNet is safer. Standardize first, tune α (and l1_ratio) with <code>ElasticNetCV</code>, and check selection stability across bootstrap samples before telling anyone "these 40 features are the ones that matter".</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> The true value at x₀ is 6 and the noise variance is σ² = 0.5. Across 4 training sets, a model predicts 4, 6, 5, 5 at x₀. Compute bias², variance, and expected MSE.
+<details><summary>Answer</summary><div class="answer">
+Mean prediction = (4 + 6 + 5 + 5) / 4 = 5. Bias = 5 − 6 = −1, so bias² = 1.<br>
+Variance = mean of squared deviations from 5 = (1 + 1 + 0 + 0) / 4 = 0.5.<br>
+Expected MSE = bias² + variance + σ² = 1 + 0.5 + 0.5 = <strong>2.0</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> With orthonormal features, OLS gives ŵ = [2.5, −0.3, 0.9, −1.2]. Using λ = 1 in the textbook forms from section 7, give the Lasso and Ridge solutions.
+<details><summary>Answer</summary><div class="answer">
+Lasso (soft-threshold by 1): 2.5 → 1.5; |−0.3| &lt; 1 → 0; |0.9| &lt; 1 → 0; −1.2 → −0.2. So <strong>[1.5, 0, 0, −0.2]</strong>.<br>
+Ridge (divide by 1 + λ = 2): <strong>[1.25, −0.15, 0.45, −0.6]</strong>.<br>
+Lasso zeroed the two features with |ŵ| below λ; Ridge kept all four.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> w = [3, −4], α = 0.5. What are the L2 penalty α‖w‖₂² and the L1 penalty α‖w‖₁?
+<details><summary>Answer</summary><div class="answer">‖w‖₂² = 9 + 16 = 25, so the L2 penalty = 0.5 × 25 = <strong>12.5</strong>. ‖w‖₁ = 3 + 4 = 7, so the L1 penalty = 0.5 × 7 = <strong>3.5</strong>. Note the squared L2 norm punishes the large weight (4² = 16) much more than the small one, which is why Ridge mainly reins in big coefficients.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A learning curve shows train error ≈ validation error ≈ 30% error rate, both flat from 5,000 rows onwards. Your manager offers budget to label 50,000 more rows. What do you say?
+<details><summary>Answer</summary><div class="answer">Don't spend it on labels yet. Flat, converged curves at a high error mean high bias: the model can't use more data. Spend the effort on better features (e.g. behavioural aggregates), a more flexible model (gradient boosting, interactions), or less regularization, then redo the learning curve. If the new model shows a large, still-shrinking gap, more labels become worthwhile.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://www.statlearning.com/">An Introduction to Statistical Learning (free PDF)</a> <span class="src">(Ch. 2.2 for bias–variance; Ch. 6.2 for Ridge and Lasso, including the diamond/circle figure)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/linear_model.html">scikit-learn user guide: Linear models</a> <span class="src">(sections 1.1.2 Ridge, 1.1.3 Lasso, 1.1.5 Elastic-Net: the exact objectives and the CV variants)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/learning_curve.html">scikit-learn user guide: Validation curves and learning curves</a> <span class="src">(the whole page; short, with plots of each diagnosis)</span></li>
+<li><a href="https://developers.google.com/machine-learning/crash-course/overfitting">Google ML Crash Course: Overfitting</a> <span class="src">(the generalization, loss curves, and L2 regularization pages)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Bias%E2%80%93variance_tradeoff">Wikipedia: Bias–variance tradeoff</a> <span class="src">(the "Derivation" section for the full algebra)</span></li>
+<li><a href="https://hastie.su.domains/ElemStatLearn/">The Elements of Statistical Learning</a> <span class="src">(Ch. 3.4 for shrinkage methods and the soft-thresholding table; more mathematical)</span></li>
+</ul>
+
+<div class="pager"><a href="day-16.html">← Day 16: Linear regression in depth</a><a href="day-18.html">Day 18: Logistic regression →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 17 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

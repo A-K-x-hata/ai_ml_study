@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 77 · Review + mock #3</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-78.html">Day 78 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 11 · RAG, LangChain, agents · Week 11</p>
+<h1>Day 77: Review + mock #3</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Review day</span><span class="pill">Days 64–76</span><span class="pill">Mock: RAG · SmartSOP · Marketing</span><span class="pill">3 SQL problems</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="77"> Mark Day 77 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#recall">Recall quiz: 20 questions on Days 64–76 (20 min)</a></li>
+<li><a href="#explain">Explain it out loud (included in the mock warm-up)</a></li>
+<li><a href="#mock">Mock interview #3 (60 min)</a></li>
+<li><a href="#sql">SQL: 3 interview-style problems (25 min)</a></li>
+<li><a href="#weak">Weak-spot log (15 min)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>20 min</td><td>Recall quiz (Days 64–76). Write each answer on paper first, then open the answer.</td></tr>
+<tr><td>60 min</td><td><strong>Mock #3.</strong> Four segments of 15 minutes: RAG design, debugging scenario, SmartSOP deep-dive, Marketing "is it an agent?". Speak out loud with a timer, ideally recorded.</td></tr>
+<tr><td>25 min</td><td>SQL: three problems, run in SQLite (or any SQL engine), solutions after your attempt</td></tr>
+<tr><td>15 min</td><td>Weak-spot log, and book the follow-ups into the next days</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can:</strong>
+<ul>
+<li>Recall the key facts and numbers from Days 64–76 without notes (LoRA/QLoRA, evaluation, embeddings, vector search, RAG, LangChain, RAG eval, advanced RAG, agents).</li>
+<li>Design a RAG system out loud, debug a failing one with a method, and defend SmartSOP and Marketing under pressure.</li>
+<li>Write window-function SQL for top-N per group, duplicate detection and month-over-month change.</li>
+<li>Name your top three weak spots and when you'll fix them.</li>
+</ul></div>
+
+<h2 id="recall">Recall quiz: Days 64–76 (20 min)</h2>
+<p>Answer on paper, then open the answer. Mark each one right, partly or wrong. The wrong ones go into the weak-spot log.</p>
+
+<div class="q"><span class="tag">Concept</span> <strong>1. (D64)</strong> In LoRA, what is trained, what is frozen, and why does a low-rank update work?
+<details><summary>Answer</summary><div class="answer">The pretrained weights <em>W</em> are frozen. For a chosen weight matrix you train two small matrices <em>A</em> (r × k) and <em>B</em> (d × r) so the update is ΔW = B·A, with rank r far smaller than d and k. It works because fine-tuning for a task tends to change the weights in a low-dimensional subspace, so a small-rank update captures most of the adaptation. Benefits: far fewer trainable parameters and optimizer states, small adapter files, and the base model can be shared across tasks.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>2. (D64)</strong> A 4096 × 4096 weight matrix gets a rank-8 LoRA adapter. How many trainable parameters does the adapter add, and what fraction of the matrix is that?
+<details><summary>Answer</summary><div class="answer">LoRA params = r × (d + k) = 8 × (4096 + 4096) = 65,536. Full matrix = 4096 × 4096 = 16,777,216. Fraction = 65,536 / 16,777,216 = 0.39%.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>3. (D64)</strong> What does QLoRA add to LoRA?
+<details><summary>Answer</summary><div class="answer">The frozen base model is stored in 4-bit precision (NF4 quantization, optionally with double quantization of the quantization constants), while the small LoRA adapters are trained in higher precision (bf16/fp16), with gradients flowing through the dequantized weights. Paged optimizers handle memory spikes. Result: fine-tuning a multi-billion-parameter model on a single modest GPU with quality close to 16-bit LoRA.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>4. (D64)</strong> Roughly how much memory do the <em>weights</em> of a 7-billion-parameter model need in fp16 versus 4-bit?
+<details><summary>Answer</summary><div class="answer">fp16 = 2 bytes per parameter: 7e9 × 2 = 14 GB. 4-bit = 0.5 bytes per parameter: 7e9 × 0.5 = 3.5 GB. Activations, the KV cache and (for training) optimizer states are extra, and quantization constants add a little.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>5. (D66)</strong> Name three known biases of LLM judges and one way to check a judge can be trusted.
+<details><summary>Answer</summary><div class="answer">Verbosity bias (prefers longer answers), position bias (prefers the first or second answer in pairwise comparisons), and self-preference (favours outputs in its own style or from its own model family). Check: hand-label 20–30 items, compare with the judge (percent agreement or Cohen's kappa), and include deliberately wrong-but-fluent answers to confirm it can fail them.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>6. (D66)</strong> A field extractor has precision 0.80 and recall 0.60. What is F1?
+<details><summary>Answer</summary><div class="answer">F1 = 2PR / (P + R) = 2 × 0.8 × 0.6 / 1.4 = 0.96 / 1.4 = 0.686. F1 is the harmonic mean, so it's pulled toward the lower of the two.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>7. (D67)</strong> Why does contrastive training of an embedding model need negatives?
+<details><summary>Answer</summary><div class="answer">With only positive pairs, the trivial solution is to map everything to the same point, and the loss would be perfect but useless. Negatives (in-batch or hard negatives) push unrelated texts apart, so distances become meaningful. Hard negatives, which look similar but aren't a match, teach the fine distinctions retrieval depends on.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>8. (D67)</strong> Two L2-normalized embeddings have cosine similarity 0.8. What is their squared Euclidean distance?
+<details><summary>Answer</summary><div class="answer">For unit vectors ‖a − b‖² = 2 − 2·cos = 2 − 1.6 = 0.4, so the distance is √0.4 ≈ 0.632. Ranking by distance and by cosine is identical on normalized vectors.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>9. (D67/68)</strong> Bi-encoder vs cross-encoder: how do they differ, and how are they used together?
+<details><summary>Answer</summary><div class="answer">A bi-encoder embeds the query and each document separately, so document vectors are precomputed and searched fast with ANN: approximate but scalable. A cross-encoder reads the query and one document together and outputs a relevance score: much more accurate but one forward pass per pair, so too slow for the whole corpus. Use the bi-encoder (plus BM25) to retrieve 20–50 candidates and the cross-encoder to rerank them, keeping the top few.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>10. (D68)</strong> HNSW vs IVF: how does each speed up search, and what do you trade?
+<details><summary>Answer</summary><div class="answer">IVF clusters vectors (k-means) and searches only the <code>nprobe</code> nearest clusters: low memory overhead, good for large datasets, recall depends on nprobe and clustering quality. HNSW builds a layered proximity graph and greedily navigates it: excellent recall and latency, but more memory (the graph) and slower index builds and updates. Both trade recall for speed with tunable parameters (nprobe; efSearch and M), and you measure recall against exact (Flat) search. PQ adds compression at some accuracy cost.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>11. (D68)</strong> Relevant = {d1, d4}; retrieved = [d3, d1, d7, d4, d9]. Compute recall@5, precision@5 and MRR.
+<details><summary>Answer</summary><div class="answer">Both relevant documents are in the top 5: recall@5 = 2/2 = 1.0. Precision@5 = 2/5 = 0.4. The first relevant document (d1) is at rank 2, so the reciprocal rank = 1/2 = 0.5 (MRR over this single query = 0.5).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>12. (D68)</strong> A document is ranked 1st by BM25 and 3rd by dense retrieval. What is its RRF score with k = 60?
+<details><summary>Answer</summary><div class="answer">1/(60+1) + 1/(60+3) = 0.016393 + 0.015873 = 0.032266.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> <strong>13. (D67/68)</strong> Queries contain account IDs like "AC-99812" and dense retrieval keeps missing them. Why, and what do you change?
+<details><summary>Answer</summary><div class="answer">Dense embeddings capture meaning, not exact character sequences. An ID is an arbitrary token that the model blurs with other IDs. BM25 (sparse) matches exact tokens, so add BM25 and fuse with the dense results by RRF (hybrid). Also consider extracting IDs with a regex and using them as a metadata filter or exact lookup instead of searching for them.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>14. (D68)</strong> Pre-filtering vs post-filtering in vector search?
+<details><summary>Answer</summary><div class="answer">Pre-filtering applies the metadata filter first and searches only matching vectors: it guarantees k results that pass the filter, but needs index support and can be slower. Post-filtering searches first and then drops non-matching results, so you can end up with fewer than k (or none) when the filter is selective. For permissions, always filter in the retrieval layer, and pre-filter where possible.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>15. (D71)</strong> What goes wrong with chunks that are too small, and with chunks that are too large?
+<details><summary>Answer</summary><div class="answer">Too small: answers are split across chunks, chunks lose their subject, and top-k may hold only part of the answer. Too large: each embedding averages several topics so the relevant chunk ranks lower, the prompt fills with noise (cost, and a higher chance of picking the wrong number). Fixes: structure-aware chunks with headers, parent-child retrieval, and tuning on a golden set.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>16. (D72)</strong> <code>invoke</code> vs <code>batch</code> vs <code>stream</code> in LangChain, with a use case for each. And what does <code>with_structured_output</code> do when validation fails?
+<details><summary>Answer</summary><div class="answer"><code>invoke</code>: one input, one output (a single request). <code>batch</code>: a list of inputs run concurrently (bounded by <code>max_concurrency</code>), for offline scoring of many items. <code>stream</code>: yields output chunks as they arrive, for chat UIs with low time-to-first-token. <code>with_structured_output(Schema)</code> uses the provider's tool calling or JSON-schema mode and then validates with Pydantic. On validation failure it raises an error, so you wrap it in a retry that feeds the error back to the model, and fall back to a human or a default after N tries.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> <strong>17. (D73)</strong> Context recall is 0.95 and faithfulness is 0.6. Where do you focus? And can an answer be faithful but wrong?
+<details><summary>Answer</summary><div class="answer">Generation: the evidence arrives but 40% of claims aren't supported by it. Tighten the grounding rule, quote supporting text, lower the temperature, send fewer chunks, try a stronger model, and add claim-level verification. Yes, faithful-but-wrong happens when retrieval fetches the wrong chunk (e.g. the credit-card fee for a debit-card question) and the model quotes it. Faithfulness only measures support by the retrieved context, so track recall and correctness too.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>18. (D74)</strong> What is HyDE, and name a failure of it. Which fix would you choose for "right document, wrong chunk ranked first"?
+<details><summary>Answer</summary><div class="answer">HyDE has an LLM write a hypothetical answer passage and embeds that for search, so a terse question lands near the formal passage. It can fail when the LLM lacks domain knowledge (the passage drifts) or when the query holds exact identifiers it might drop. For the right-doc-wrong-chunk failure use a cross-encoder reranker, and contextual chunk headers so chunks carry their own context.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>19. (D76)</strong> State the four-rung decision ladder and the single question that separates a workflow from an agent. What stops an agent looping forever?
+<details><summary>Answer</summary><div class="answer">Single LLM call → chain/RAG → workflow (your code fixes the steps, the LLM works inside them) → agent (the LLM chooses the next step in a loop). The question: who decides what happens next, your code or the model? Loop guards, all enforced in code: a max-step cap, token/cost budget, wall-clock timeout, repeat-call detection, an error budget, and human gates for high-impact actions.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> <strong>20. (D68/73)</strong> Write <code>mrr(results, relevant_sets)</code>, where <code>results</code> is a list of ranked lists and <code>relevant_sets</code> a list of sets.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>def mrr(results, relevant_sets):
+    total = 0.0
+    for ranked, rel in zip(results, relevant_sets):
+        for rank, doc in enumerate(ranked, start=1):
+            if doc in rel:
+                total += 1.0 / rank
+                break                       # only the FIRST relevant document counts
+    return total / len(results)
+
+assert abs(mrr([["a", "b", "c"], ["x", "y", "z"]], [{"b"}, {"q"}]) - 0.25) &lt; 1e-9   # (1/2 + 0) / 2</code></pre></div></details></div>
+
+<h2 id="explain">Explain it out loud</h2>
+<p>These five are your warm-up for the mock. Give each 45–60 seconds, aloud, to an imaginary non-expert interviewer, then compare with the model answers. Don't read them first.</p>
+<div class="q"><strong>E1. Explain the difference between a workflow and an agent to a product manager.</strong>
+<details><summary>Model answer</summary><div class="answer"><p>"In a workflow, we write the recipe: step one classify, step two look up the transaction, step three draft the reply. The AI helps inside the steps but we control the order. In an agent, we give the AI a goal and a toolbox and it decides which step to take next, and when to stop. A workflow is predictable, cheaper and easier to test, so it's my default. An agent is worth it only when the steps depend on what we find along the way, and then we add limits: a step cap, read-only tools by default, and a person approving anything risky."</p></div></details></div>
+<div class="q"><strong>E2. Why not just use a model with a huge context window instead of RAG?</strong>
+<details><summary>Model answer</summary><div class="answer"><p>"For a small, stable set of documents, you can, and it's simpler. At enterprise scale RAG wins: you pay for every token on every query, so sending 200,000 tokens instead of 2,000 costs about 100 times more; models also use the middle of a very long context less reliably; and retrieval lets me filter by user permission and policy version and show citations. Often I combine them: retrieve the right sections, then send whole sections."</p></div></details></div>
+<div class="q"><strong>E3. How would you tell a risk officer that the RAG answers are reliable?</strong>
+<details><summary>Model answer</summary><div class="answer"><p>"I'd show evidence, not a claim: a golden set of real questions with labelled sources, retrieval recall, a faithfulness score checked against samples reviewed by subject-matter experts, how often it says 'I don't know' when it should, and a log of known failure types with fixes. Every answer carries citations, there's an automatic check that citations are real, and a regression test runs on every change. And we monitor in production with user feedback and escalations. I'd also tell them where it fails and what the human-in-the-loop covers."</p></div></details></div>
+<div class="q"><strong>E4. Explain LoRA in under a minute.</strong>
+<details><summary>Model answer</summary><div class="answer"><p>"Fine-tuning every weight of a big model is expensive. LoRA freezes the original weights and learns a small low-rank correction to selected matrices: instead of updating a 4096-by-4096 matrix with 16 million numbers, I learn two thin matrices with about 65,000 numbers at rank 8. That cuts memory and training cost, produces a tiny adapter file I can swap per task, and QLoRA goes further by keeping the frozen base in 4-bit. Quality is usually close to full fine-tuning for task adaptation, though it's not magic for teaching a model new facts."</p></div></details></div>
+<div class="q"><strong>E5. Walk me through what happens when a model "calls a tool".</strong>
+<details><summary>Model answer</summary><div class="answer"><p>"I send the model the conversation plus a description of my functions. If it wants one, it replies with a structured request: the function name and JSON arguments. It never runs anything. My code validates the arguments, runs the function, and sends the result back as a tool message tied to that call's ID. Then I call the model again and it writes the answer or asks for another tool. The loop is mine, so the step limits, validation and permissions are mine too."</p></div></details></div>
+
+<h2 id="mock">Mock interview #3 (60 min)</h2>
+<div class="note"><strong>How to run it.</strong> Set a timer for each 15-minute segment. Read the prompt, think for 1–2 minutes, then speak your answer aloud (record it if you can). Follow-up probes are listed after each prompt: answer them as if the interviewer asked, in order. Only after the time is up, open the model answer and check yourself against the "good answers cover" list. Don't try to match the wording. Tick what you covered and note what you missed in the weak-spot log. The model answers use fictional numbers and a generic scenario: for your own projects, use your real details.</div>
+
+<h3>Segment A: RAG system design (15 min)</h3>
+<div class="q"><strong>Prompt.</strong> "A retail bank has about 6,000 operations SOPs and policy documents (PDF and Word, many with several versions), and 1,500 staff who need quick answers. Some documents are restricted to certain teams. Answers must cite their source, p95 latency should be under 6 seconds, and wrong answers can cause compliance problems. Design the system, how you'd evaluate it, and how you'd roll it out."
+<p><strong>Probes:</strong> (1) How do you chunk tables and versions? (2) How do you enforce the access restrictions? (3) What's your latency budget? (4) How do you know it's good enough to launch?</p>
+<details><summary>Model answer and what good answers cover</summary><div class="answer">
+<p><strong>Clarify first</strong> (30 seconds): who the users are, the question types (lookup versus procedure versus multi-document), the corpus size, update frequency, languages, whether answers drive actions, and what "wrong" costs.</p>
+<p><strong>Ingestion.</strong> Parse with structure awareness (headings, tables, page numbers); keep tables as Markdown or linearize rows with headers; strip headers and footers; de-duplicate and keep <em>version and effective date</em> as metadata, with only the current version searchable (older versions archived). Attach metadata: document, section path, version, effective date, owning team, access group. Rough size: 6,000 documents × about 20 pages × about 500 tokens = 60M tokens; at about 400 tokens per chunk that's about 150,000 chunks. At 384 dimensions and float32 that's 150,000 × 384 × 4 bytes ≈ 230 MB, so a single node with HNSW is plenty.</p>
+<p><strong>Chunking.</strong> Structure-aware (by section or clause), capped at a few hundred tokens with small overlap, heading path prepended, and parent-child so the model gets the whole clause.</p>
+<p><strong>Retrieval.</strong> Hybrid (dense + BM25, RRF) because SOPs are full of codes and product names; <em>pre-filter by the user's access groups and current version in the retrieval layer</em> (never by asking the LLM); retrieve 30–50, cross-encoder rerank to 5. Optionally rewrite conversational questions into standalone ones.</p>
+<p><strong>Generation.</strong> Prompt with grounding rules, labelled chunks, required citations, an exact abstain sentence, temperature 0; structured output (<code>answerable</code>, <code>answer</code>, <code>citations</code>); a code check that every cited ID was retrieved, abstaining otherwise. Show the document, section and version beside each answer so staff can verify.</p>
+<p><strong>Latency budget</strong> (p95 target 6 s): query rewrite and embedding about 0.4 s, hybrid retrieval about 0.2 s, rerank about 0.4 s, generation about 3 s with streaming, so about 4 s total, leaving headroom for retries; cache embeddings and system-prompt prefix.</p>
+<p><strong>Evaluation.</strong> A golden set (start with 100+ real questions from helpdesk logs, labelled by SMEs with source sections, including unanswerable and version-sensitive cases); retrieval recall@k and MRR by question type; faithfulness (claim-level judge calibrated against SME labels), correctness, abstention precision and recall; a failure taxonomy; a regression suite in CI. Report confidence intervals and don't over-read small differences.</p>
+<p><strong>Rollout.</strong> Shadow mode (answers logged, not shown), then a pilot with one team and SME review of a sample, thresholds for launch (e.g. recall and faithfulness targets, zero invalid citations), then staged expansion. In production: thumbs up/down, escalation rate, abstention rate, invalid-citation rate, latency and cost per query, drift in question mix, and re-indexing with a golden-set check when documents change.</p>
+<p><strong>Trade-offs to mention:</strong> hybrid and reranking add latency (measure it), a stricter abstain policy trades coverage for safety, and a human review path is required for high-impact SOPs.</p></div></details></div>
+
+<h3>Segment B: Debugging scenario (15 min)</h3>
+<div class="q"><strong>Prompt.</strong> "Your SOP assistant has been live for two weeks. Staff report three things: (1) it told someone the debit card replacement fee is Rs 100 when it's Rs 200; (2) sometimes it cites a document that doesn't exist; (3) it often says 'I don't know' for questions that are clearly covered. You have a golden set. The latest run shows context recall 0.55 and faithfulness 0.90. Walk me through what you do."
+<p><strong>Probes:</strong> (1) Which symptom do you tackle first and why? (2) The fix works on those examples. How do you make sure you haven't broken something else? (3) What would you put in place so you find these before the staff do?</p>
+<details><summary>Model answer and what good answers cover</summary><div class="answer">
+<p><strong>Read the numbers first.</strong> Faithfulness 0.90 with context recall 0.55 means the model mostly sticks to what it's given, but only 55% of the time is the right evidence present. So the dominant problem is <em>retrieval</em>, not generation. Symptom 3 (over-abstaining) is exactly what an honest model does when the evidence is missing. Symptom 1 is the dangerous case: faithful but wrong, probably quoting the credit-card replacement chunk (Rs 100) for a debit-card question.</p>
+<p><strong>Method.</strong> Split the chain. For each failing question, look at the retrieved chunks and ranks before the answer. Label failures with the taxonomy: missed top-k, confusable chunk ranked first, lost in context, hallucinated, outdated.</p>
+<p><strong>Fixes in order of value.</strong> (a) For missed top-k and confusable numbers: hybrid search if not already, contextual chunk headers that include the product ("Debit card fees"), a metadata filter or router by product, a cross-encoder reranker, and a clarifying question when the product is ambiguous. (b) For vague questions: multi-query or rewriting. (c) For symptom 2 (a citation to a non-existent document): structured output with a <code>citations</code> field and a code check that every cited ID was retrieved, abstaining or retrying when it isn't. This is a hard guarantee, not a prompt change. (d) For over-abstention: after retrieval improves, check whether the prompt's abstain rule is too aggressive, and measure abstention precision and recall on the golden set.</p>
+<p><strong>Don't break other things.</strong> Add the failing questions to the golden set (especially confusable-number ones), change one thing at a time, re-run the whole set, and review the questions that flipped in both directions. Gate on a regression test in CI with per-type metrics. Remember that a small set has wide error bars, so grow it from the production failures.</p>
+<p><strong>Prevention.</strong> Log retrieved chunk IDs, scores, the prompt and the answer for each query; sample and review weekly; monitor abstention rate, invalid-citation rate and user feedback; alert on shifts; run the regression suite nightly and on every model, prompt, index or library change. Also track the version and effective date of cited documents to catch staleness.</p></div></details></div>
+
+<h3>Segment C: SmartSOP deep-dive (15 min)</h3>
+<div class="q"><strong>Prompt.</strong> "Tell me about SmartSOP." (Give your 3-minute version using the 7-part template from Day 75: problem, data, architecture, choices, evaluation, limits, impact.) Then answer these probes, one at a time, aloud:
+<ol>
+<li>Why that chunk size and overlap? What did you do with tables?</li>
+<li>How did you decide the embedding model and the vector store?</li>
+<li>How did you know the answers were right? Was there a golden set?</li>
+<li>A user says SmartSOP invented a step in a safety procedure. What do you do?</li>
+<li>Your resume says "6 weeks to under 1 hour". How was that measured?</li>
+<li>If you rebuilt it today, what would you change first?</li>
+</ol>
+<details><summary>What good answers cover (replace the shapes with your real details)</summary><div class="answer">
+<p><strong>The 3-minute story:</strong> one sentence of problem with one number; the corpus (what, how many, formats); a 4–6 box architecture; two or three decisions with the alternative you rejected; how you evaluated it; honest limits; the impact and how it was measured. Don't describe every tool; name decisions.</p>
+<ol>
+<li><strong>Chunking and tables.</strong> Say what you used and why in terms of the answer unit ("typical answer fits in a chunk", structure-aware splits, heading path). For tables: what actually happened, the failure it causes, and what you'd do now (Markdown or row linearization, table-aware parsing, table-targeted golden questions).</li>
+<li><strong>Embedding model and store.</strong> The honest selection process (benchmarks for a shortlist, then your own questions) or, if it was a default, say so plus how you'd choose now. Vector store: scale, filtering, persistence, ops and data-residency constraints, not brand names.</li>
+<li><strong>How you knew it was right.</strong> The truth about what existed and a number with a denominator, or "informal SME review of N cases". Then the bridge: "I've since built the measured version in P10: recall@k by question type, a calibrated faithfulness judge, abstention metrics, a regression suite."</li>
+<li><strong>The invented safety step.</strong> Treat it as an incident: reproduce with the logged trace, check whether the chunk was retrieved (retrieval or generation failure), fix the cause, add the question to the golden set, add or strengthen the guardrails (citation check, abstain when unsupported, human review for safety-critical SOPs), tell the user, and report the incident. Also say that for safety-critical content, the UI should show the source passage, not only the generated text.</li>
+<li><strong>"6 weeks to under 1 hour".</strong> Exactly what was measured (the task and its start and end), where the baseline came from, what the "after" includes (review time), the sample size, and an honest statement of how rigorous it was. Don't defend an unverifiable number; describe what you'd measure.</li>
+<li><strong>What you'd change first.</strong> The biggest measured gap: usually evaluation (a golden set and regression suite), then retrieval quality (hybrid, rerank), tables, and freshness (versioning and re-indexing). Give a reason tied to risk, not a list of fashionable techniques.</li>
+</ol></div></details></div>
+
+<h3>Segment D: Marketing: "Is it really an agent?" (15 min)</h3>
+<div class="q"><strong>Prompt.</strong> "Your resume describes a Marketing project as agentic RAG. Was it really an agent? Defend your answer." Then the probes:
+<ol>
+<li>What tools did it have, and who decided which to use?</li>
+<li>How did it plan? What stopped it from looping forever?</li>
+<li>How did you evaluate the quality of the competitive intelligence it produced?</li>
+<li>It reads public web pages. How did you handle unreliable sources, stale information and prompt injection?</li>
+<li>Would a workflow have been enough?</li>
+</ol>
+<details><summary>Model answer (a shape; fill in the facts of what you actually built)</summary><div class="answer">
+<p><strong>The core move:</strong> don't argue about the word. Apply the test, then take a position. "The test I use is who controls the flow. If my code fixed the order of steps and the model filled them in, it's a workflow. If the model chose the next action from a set of tools and decided when to stop, it's an agent."</p>
+<p><strong>If it was agentic:</strong> "The research step was an agent in that sense. Given a competitor and a goal, the model chose among [list the real tools: search, fetch page, extract facts, retrieval over earlier findings…], looked at what came back, and decided whether to search again or stop, so the number of steps varied by competitor. Around it, the report assembly and scoring were fixed pipeline steps. So I'd describe it as a workflow with an agentic research core."</p>
+<p><strong>If it was mostly a pipeline:</strong> "Honestly, it was closer to an agentic workflow. The stages were fixed (search, retrieve, summarise, score) and used LLMs and tools, with a bit of model-driven routing. Because the flow was predictable, a workflow was the right choice: bounded cost, easier tests. 'Agentic' described its use of tools, not free-running control flow."</p>
+<p><strong>Probe answers (what good answers contain).</strong></p>
+<ul>
+<li><strong>Tools and control:</strong> the real tool list, and who chose among them (model or code). Don't invent tools.</li>
+<li><strong>Planning and stopping:</strong> whether there was an explicit plan or just a ReAct loop; the guards: max steps, token or cost budget, timeout, repeat detection, a "done" criterion; what happens at the limit (partial result flagged as such).</li>
+<li><strong>Evaluating quality:</strong> a set of scripted scenarios or competitors with expected facts, checks that claims trace to a cited source (faithfulness against the fetched pages), coverage of required fields, recency, and SME review of a sample. State what you actually did and what you'd add (a frozen scenario suite in CI).</li>
+<li><strong>Web data risks:</strong> source allow-lists and reliability ranking, recency filters and dates on every fact, cross-checking important claims across sources, deduplicating, treating page text as data (never instructions) so injected text can't steer the agent, limiting tools to read-only, and logging all fetches for audit.</li>
+<li><strong>Would a workflow have been enough?</strong> A real trade-off answer: "For the fixed 80%, yes, and I'd build it as a workflow now. The agent was justified only for the exploratory part where the next query depended on what had been found. If I couldn't show that on a test set, I'd use the workflow."</li>
+</ul>
+<p>What interviewers punish: buzzwords without control-flow facts, claiming tools or loops that weren't there, and not knowing how it stopped.</p></div></details></div>
+
+<div class="card"><strong>Self-check after the mock (tick what you did, no scoring).</strong>
+<ul>
+<li>☐ I clarified requirements before designing (A).</li>
+<li>☐ I split retrieval from generation when debugging, and used the numbers to prioritise (B).</li>
+<li>☐ I gave honest answers about evaluation and impact for SmartSOP, with the bridge to P10 (C).</li>
+<li>☐ I stated control-flow facts for Marketing and defended a position (D).</li>
+<li>☐ I kept each answer inside its time, and gave trade-offs rather than a single "best" choice.</li>
+</ul></div>
+
+<h2 id="sql">SQL: 3 interview-style problems (25 min)</h2>
+<p>Run each in SQLite (<code>python3 -c "import sqlite3"</code>, DB Browser for SQLite, or any SQL playground). The window functions need SQLite 3.25 or later. Try for 7–8 minutes per problem before opening the solution. Say your approach aloud as you would in the interview.</p>
+
+<h3>Problem 1: Top 2 transactions per customer in a month</h3>
+<pre><code>CREATE TABLE transactions (txn_id INTEGER PRIMARY KEY, customer_id INTEGER, txn_date TEXT, amount INTEGER, category TEXT);
+INSERT INTO transactions VALUES
+(1,101,'2026-03-02',4500,'Travel'),(2,101,'2026-03-05',1200,'Grocery'),
+(3,101,'2026-03-09',4500,'Electronics'),(4,101,'2026-03-20',800,'Dining'),
+(5,102,'2026-03-03',15000,'Electronics'),(6,102,'2026-03-11',900,'Grocery'),
+(7,103,'2026-03-07',2500,'Travel'),(8,103,'2026-03-15',2500,'Dining'),
+(9,103,'2026-03-28',2500,'Grocery'),(10,103,'2026-03-29',300,'Dining'),
+(11,104,'2026-03-14',700,'Grocery'),(12,101,'2026-02-10',99999,'Travel');</code></pre>
+<p><strong>Question.</strong> For March 2026, return each customer's two largest transactions (<code>customer_id, txn_id, amount</code>). If two transactions have the same amount, the one with the smaller <code>txn_id</code> comes first. Customers with fewer than two transactions return what they have. Then answer: how would the result change if ties had to be <em>all</em> included?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>WITH ranked AS (
+  SELECT customer_id, txn_id, amount,
+         ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY amount DESC, txn_id) AS rn
+  FROM transactions
+  WHERE txn_date &gt;= '2026-03-01' AND txn_date &lt; '2026-04-01'     -- filter BEFORE ranking
+)
+SELECT customer_id, txn_id, amount
+FROM ranked
+WHERE rn &lt;= 2
+ORDER BY customer_id, rn;</code></pre>
+<p>Result (7 rows):</p>
+<pre><code>101 | 1  | 4500
+101 | 3  | 4500
+102 | 5  | 15000
+102 | 6  | 900
+103 | 7  | 2500
+103 | 8  | 2500
+104 | 11 | 700</code></pre>
+<p><strong>Why it works.</strong> <code>PARTITION BY customer_id</code> restarts the numbering for each customer; <code>ORDER BY amount DESC, txn_id</code> sorts within it and breaks ties deterministically. You can't filter on a window function in the same <code>WHERE</code>, hence the CTE. The February transaction of 99,999 is excluded by filtering first. Customer 104 has only one row, so only one is returned. A half-open date range (<code>&gt;= start AND &lt; next month</code>) is safer than <code>BETWEEN</code> for timestamps.</p>
+<p><strong>Ties.</strong> <code>ROW_NUMBER</code> always gives a unique rank, so it cuts ties arbitrarily (here by <code>txn_id</code>). To keep all ties, use <code>RANK()</code>: customer 103 has three 2,500 transactions, which all get rank 1, so with <code>rnk &lt;= 2</code> you'd return all three (and 300 gets rank 4 and is dropped); customer 101 returns the two 4,500s (the 1,200 is rank 3). <code>DENSE_RANK()</code> would instead return the top two <em>distinct amounts</em>: customer 101 would then include 1,200 as well (three rows). Which is right depends on the question wording: ask. Related free problem: <a href="https://leetcode.com/problems/department-top-three-salaries/">Department Top Three Salaries</a> (the same pattern with DENSE_RANK).</p></div></details>
+
+<h3>Problem 2: Possible duplicate card charges</h3>
+<pre><code>CREATE TABLE card_txns (txn_id INTEGER PRIMARY KEY, card_id TEXT, ts TEXT, merchant TEXT, amount REAL);
+INSERT INTO card_txns VALUES
+(1,'C1','2026-03-04 13:05:00','Skyline Air',2350.50),
+(2,'C1','2026-03-04 13:06:30','Skyline Air',2350.50),
+(3,'C1','2026-03-04 13:07:10','Skyline Air',2350.50),
+(4,'C1','2026-03-05 09:00:00','Grocer Mart',640.00),
+(5,'C1','2026-03-05 09:30:00','Grocer Mart',640.00),
+(6,'C2','2026-03-04 13:06:00','Skyline Air',2350.50),
+(7,'C2','2026-03-04 13:06:20','Skyline Air',1200.00),
+(8,'C2','2026-03-06 18:00:00','StreamFlix',499.00),
+(9,'C2','2026-03-06 18:09:59','StreamFlix',499.00);</code></pre>
+<p><strong>Question.</strong> Flag every <em>repeat</em> charge: a transaction on the same card, with the same merchant and the same amount as the immediately preceding such transaction, made within 10 minutes of it. Return <code>prev_txn, txn_id, card_id, merchant, amount, minutes_apart</code> (rounded to 2 decimals). Explain why the self-join version returns extra rows.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>WITH x AS (
+  SELECT txn_id, card_id, merchant, amount, ts,
+         LAG(ts)     OVER (PARTITION BY card_id, merchant, amount ORDER BY ts) AS prev_ts,
+         LAG(txn_id) OVER (PARTITION BY card_id, merchant, amount ORDER BY ts) AS prev_txn
+  FROM card_txns
+)
+SELECT prev_txn, txn_id, card_id, merchant, amount,
+       ROUND((julianday(ts) - julianday(prev_ts)) * 24 * 60, 2) AS minutes_apart
+FROM x
+WHERE prev_ts IS NOT NULL
+  AND ts &lt;= datetime(prev_ts, '+10 minutes')
+ORDER BY txn_id;</code></pre>
+<p>Result (3 rows):</p>
+<pre><code>1 | 2 | C1 | Skyline Air | 2350.5 | 1.5
+2 | 3 | C1 | Skyline Air | 2350.5 | 0.67
+8 | 9 | C2 | StreamFlix  | 499.0  | 9.98</code></pre>
+<p><strong>Why these rows.</strong> Partitioning by card, merchant and amount puts only candidate duplicates together; <code>LAG</code> then looks at the previous one in time order. The Grocer Mart pair is 30 minutes apart, so it's not flagged. On card C2 the Skyline Air charges have different amounts (2,350.50 and 1,200.00), so they don't match, and a different card's identical charge (txn 6) is ignored. The StreamFlix pair is 9.98 minutes apart, so it falls inside the window. <code>julianday</code> returns days, so multiply by 24 × 60 for minutes.</p>
+<p><strong>The self-join alternative</strong> (<code>JOIN card_txns b ON a.card_id = b.card_id AND a.merchant = b.merchant AND a.amount = b.amount AND b.ts &gt; a.ts AND b.ts &lt;= datetime(a.ts, '+10 minutes')</code>) returns every <em>pair</em> within the window: for the three Skyline Air charges within 2.17 minutes it returns (1,2), (1,3) and (2,3), so four rows overall rather than three. Whether that's what you want depends on the question. "Each repeat, compared with the previous one" is the <code>LAG</code> form; "all pairs" is the self-join. It's also quadratic within each group, while the window function sorts once. Real systems also add a tolerance on the amount and handle the time zone and posting-vs-authorisation timestamp problem. This is the kind of query behind duplicate-charge dispute detection.</p></div></details>
+
+<h3>Problem 3: Customers whose spend fell by more than half</h3>
+<pre><code>CREATE TABLE spend (customer_id INTEGER, txn_date TEXT, amount INTEGER);
+INSERT INTO spend VALUES
+(1,'2026-01-05',5000),(1,'2026-01-20',5000),(1,'2026-02-10',4000),(1,'2026-03-03',1500),(1,'2026-03-25',500),
+(2,'2026-01-15',3000),(2,'2026-02-15',3000),(2,'2026-03-15',3000),
+(3,'2026-01-10',8000),(3,'2026-02-12',2000),(3,'2026-03-14',6000),
+(4,'2026-02-01',1000),(4,'2026-03-01',400),
+(5,'2026-01-09',2000),(5,'2026-03-09',100);</code></pre>
+<p><strong>Question.</strong> Monthly spend is the sum of <code>amount</code> per customer per month. Find every customer-month where spend fell by <em>more than 50%</em> compared with the <em>immediately preceding calendar month</em>. Return <code>customer_id, month, prev_spend, spend, pct_change</code>. Watch the edge cases: exactly −50% doesn't count, and a customer who skipped a month (customer 5 has no February) must not be compared with two months earlier.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>WITH monthly AS (
+  SELECT customer_id, strftime('%Y-%m', txn_date) AS month, SUM(amount) AS spend
+  FROM spend
+  GROUP BY customer_id, month
+),
+with_prev AS (
+  SELECT customer_id, month, spend,
+         LAG(spend) OVER (PARTITION BY customer_id ORDER BY month) AS prev_spend,
+         LAG(month) OVER (PARTITION BY customer_id ORDER BY month) AS prev_month
+  FROM monthly
+)
+SELECT customer_id, month, prev_spend, spend,
+       ROUND(100.0 * (spend - prev_spend) / prev_spend, 1) AS pct_change
+FROM with_prev
+WHERE prev_spend IS NOT NULL
+  AND spend &lt; 0.5 * prev_spend                                           -- strictly more than a 50% fall
+  AND prev_month = strftime('%Y-%m', date(month || '-01', '-1 month'))   -- truly the previous month
+ORDER BY customer_id, month;</code></pre>
+<p>Monthly totals first: customer 1 has 10,000 (Jan), 4,000 (Feb), 2,000 (Mar); customer 3 has 8,000, 2,000, 6,000; customer 4 has 1,000 (Feb) and 400 (Mar); customer 5 has 2,000 (Jan) and 100 (Mar). Result (3 rows):</p>
+<pre><code>1 | 2026-02 | 10000 | 4000 | -60.0
+3 | 2026-02 |  8000 | 2000 | -75.0
+4 | 2026-03 |  1000 |  400 | -60.0</code></pre>
+<p><strong>Edge cases handled.</strong> Customer 1's March (4,000 → 2,000) is exactly −50%, which is not "more than 50%", hence <code>&lt;</code> and not <code>&lt;=</code>. Customer 2 is flat. Customer 3 recovers in March (2,000 → 6,000), so only February is flagged. Customer 5 went from January (2,000) to March (100) and would be a −95% drop if you just used <code>LAG</code>, but February is missing, so <code>LAG</code> returns January and the explicit previous-month check removes it. Without that check this is the classic bug. (Decide with the interviewer whether a skipped month should count as zero spend, which would be a drop of 100%: that needs a calendar table and a <code>LEFT JOIN</code>.) Dividing by <code>prev_spend</code> is safe here because rows with no previous month are removed and a previous month with zero rows can't exist in an aggregated table, but state the divide-by-zero consideration aloud. <code>strftime</code> is SQLite's date formatter; in Postgres you'd use <code>date_trunc('month', txn_date)</code>.</p></div></details>
+
+<h2 id="weak">Weak-spot log (15 min)</h2>
+<p>Copy this into <code>weak_spots.md</code> and fill it in honestly. This is the most valuable 15 minutes of the day, because it decides what you do with the next review slots.</p>
+<pre><code># Weak-spot log: Day 77 (Days 64-76)
+
+## Recall quiz (20)
+Score: __/20.   Wrong or shaky: Q__, Q__, Q__, ...
+Topics behind them (LoRA / eval / embeddings / vector search / RAG / LangChain / RAG eval / advanced RAG / agents): ___
+
+## Mock #3
+A. RAG design:        covered ___ ; missed ___ ; timing ___
+B. Debugging:         did I split retrieval from generation first? ___ ; missed ___
+C. SmartSOP:          weakest probe: ___ ; numbers I can't back up: ___ ; honest answers still to write: ___
+D. Marketing:         control-flow facts I'm unsure about: ___ ; tool list verified? ___
+
+## SQL
+P1 top-N per group: solved without help? Y/N   P2 LAG / duplicates: Y/N   P3 month-over-month: Y/N
+Pattern to drill again: ___
+
+## Top 3 weak spots and when I fix them
+1. ___  -&gt; fix on Day ___ (resource: ___)
+2. ___  -&gt; fix on Day ___
+3. ___  -&gt; fix on Day ___
+
+## Flashcards to add (3 minimum)
+___</code></pre>
+<div class="tip"><strong>Next up:</strong> Day 78 starts LangGraph, which turns the agent loop from Day 76 into an explicit graph with state, conditional edges and checkpoints. If you were unsure about the raw tool-calling loop, redo Task 2 from Day 76 tomorrow morning before starting.</div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://www.sqlite.org/windowfunctions.html">SQLite: Window functions</a> <span class="src">(ROW_NUMBER, RANK, DENSE_RANK, LAG and the PARTITION BY / ORDER BY syntax used above)</span></li>
+<li><a href="https://www.sqlite.org/lang_datefunc.html">SQLite: Date and time functions</a> <span class="src">(strftime, julianday, date modifiers such as '-1 month')</span></li>
+<li><a href="https://leetcode.com/problems/department-top-three-salaries/">LeetCode: Department Top Three Salaries</a> <span class="src">(the top-N-per-group pattern from Problem 1)</span></li>
+<li><a href="https://leetcode.com/problems/rank-scores/">LeetCode: Rank Scores</a> <span class="src">(DENSE_RANK, to practise the tie behaviour)</span></li>
+<li><a href="https://www.anthropic.com/engineering/building-effective-agents">Anthropic: Building effective agents</a> <span class="src">(re-read before the Marketing segment)</span></li>
+<li><a href="https://huggingface.co/docs/peft/conceptual_guides/lora">Hugging Face PEFT: LoRA conceptual guide</a> <span class="src">(refresh the LoRA parameter-count intuition)</span></li>
+</ul>
+
+<div class="pager"><a href="day-76.html">← Day 76: Agents, tool calling &amp; when not to use them</a><a href="day-78.html">Day 78: LangGraph fundamentals →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 77 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

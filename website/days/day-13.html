@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 13 · Hypothesis testing &amp; A/B testing</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-14.html">Day 14 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 2 · Probability &amp; statistics · Week 2</p>
+<h1>Day 13: Hypothesis testing &amp; A/B testing</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Testing · power · experiments</span><span class="pill">Links to: Project 1, model comparison, launch decisions</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="13"> Mark Day 13 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: the testing recipe, p-values, errors and power, sample size, the main tests, multiple testing, A/B pitfalls, comparing models</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: CI interpretation, bootstrap, t vs z (Day 12 flashcards)</td></tr>
+<tr><td>45 min</td><td>Read the 9 sections below. Work the z-test and the sample-size calculation by hand.</td></tr>
+<tr><td>35 min</td><td>Practice with <code>statsmodels</code> and <code>scipy.stats</code>: z-test, power, chi-square, McNemar, peeking simulation</td></tr>
+<tr><td>15 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+<p>Install today: <code>pip install statsmodels</code>.</p>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>A p-value in plain English, and the three things it is <em>not</em>.</li>
+<li>Type I vs Type II errors, power, and how to size an A/B test for a given minimum detectable effect.</li>
+<li>When to use a t-test, a two-proportion z-test, a chi-square test, and McNemar's test.</li>
+<li>Why peeking, multiple metrics, novelty effects, and sample ratio mismatch (SRM) break A/B tests.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The hypothesis-testing recipe</h3>
+<p>Hypothesis testing is <strong>proof by "that would be too surprising"</strong>. You assume nothing interesting is happening, then check whether the data would be very unusual under that assumption. If so, you reject the assumption.</p>
+<ol>
+<li><strong>Null hypothesis H₀:</strong> the boring default. "The new loan banner doesn't change the conversion rate": p_T = p_C.</li>
+<li><strong>Alternative H₁:</strong> what you're looking for. Two-sided: p_T ≠ p_C. One-sided: p_T &gt; p_C.</li>
+<li><strong>Significance level α:</strong> the false-alarm rate you'll tolerate, chosen <em>before</em> looking. Usually 0.05.</li>
+<li><strong>Test statistic:</strong> a number measuring how far the data is from H₀, in units of standard error. For example z = (observed difference − 0) / SE.</li>
+<li><strong>p-value:</strong> how likely a statistic at least this extreme would be if H₀ were true.</li>
+<li><strong>Decision:</strong> if p ≤ α, reject H₀ ("statistically significant"). Otherwise, fail to reject. That's not the same as proving H₀; you just lack evidence against it.</li>
+</ol>
+<p>The analogy is a court trial. H₀ is "innocent". You convict only if the evidence would be very unlikely for an innocent person. "Not guilty" doesn't mean "proven innocent".</p>
+
+<h3>2. The p-value: what it is and what it isn't</h3>
+<div class="formula">p-value = P(test statistic at least as extreme as observed | H₀ is true)</div>
+<p><strong>In plain English:</strong> "If the banner really did nothing, how often would random assignment alone produce a difference this big or bigger?" A p-value of 0.003 means "about 3 times in 1,000". Either you were very unlucky, or the banner does something.</p>
+<p><strong>It is NOT:</strong></p>
+<ul>
+<li><strong>The probability H₀ is true.</strong> p = 0.03 does not mean a 3% chance the banner has no effect. That's P(H₀ | data); the p-value is P(data-or-more-extreme | H₀). Same inverse-conditional confusion as Day 8.</li>
+<li><strong>The size or importance of the effect.</strong> With 10 million users, a 0.01-point lift can have p &lt; 0.001 and be worthless. With 200 users, a 5-point lift can have p = 0.2 and be real. Always report the effect size and a CI alongside the p-value.</li>
+<li><strong>The probability that the result will replicate.</strong></li>
+</ul>
+<p>A useful fact: when H₀ is true, the p-value is uniformly distributed on [0, 1]. So under H₀ you get p &lt; 0.05 exactly 5% of the time. That's what α controls.</p>
+
+<h3>3. Type I and Type II errors, and power</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>H₀ true (no real effect)</th><th>H₀ false (real effect)</th></tr>
+<tr><td>Reject H₀</td><td><strong>Type I error</strong> (false positive), probability α</td><td>Correct: probability = <strong>power</strong> = 1 − β</td></tr>
+<tr><td>Fail to reject</td><td>Correct, probability 1 − α</td><td><strong>Type II error</strong> (false negative), probability β</td></tr>
+</table></div>
+<ul>
+<li><strong>α</strong> (usually 0.05): the false-positive rate you accept: shipping a feature that does nothing.</li>
+<li><strong>β</strong> (usually 0.2): the false-negative rate: missing a real improvement.</li>
+<li><strong>Power = 1 − β</strong> (usually 0.8): the probability your test detects an effect of a given size, <em>if it exists</em>.</li>
+</ul>
+<p><strong>In a fraud context</strong> the terms map to a model's errors. If H₀ is "this transaction is legitimate": a Type I error blocks a good customer's card (friction, complaints, lost revenue); a Type II error lets fraud through (direct loss). Which is worse depends on the amount and customer value, which is why fraud thresholds are set by cost, not by α = 0.05.</p>
+<p><strong>The trade-off:</strong> for a fixed sample size, lowering α (stricter) raises β (less power). The only ways to get both low are more data, a bigger true effect, or lower-variance metrics.</p>
+<div class="warn"><strong>Underpowered tests are worse than they look.</strong> If power is 20%, most real effects are missed, <em>and</em> the ones that do reach significance are the ones where noise happened to inflate the estimate. So "significant" results from small tests systematically overstate the effect (sometimes called the winner's curse). This is why you size the test before running it.</div>
+
+<h3>4. Sizing an A/B test</h3>
+<p>You need four inputs: baseline rate p₁, the <strong>minimum detectable effect</strong> (MDE: the smallest lift worth detecting, a business decision), α, and power. For a two-sided two-proportion test with equal groups:</p>
+<div class="formula">n per group ≈ (z₁₋α/₂ + z₁₋β)² · [p₁(1 − p₁) + p₂(1 − p₂)] / (p₂ − p₁)²
+
+α = 0.05 two-sided → z = 1.96        power 0.8 → z = 0.8416        power 0.9 → z = 1.2816</div>
+<p><strong>Worked example:</strong> baseline conversion 10%, MDE 1 percentage point (10% → 11%), α = 0.05, power 0.8.</p>
+<div class="formula">(1.96 + 0.8416)² = 7.849
+p₁(1−p₁) + p₂(1−p₂) = 0.09 + 0.0979 = 0.1879
+n ≈ 7.849 × 0.1879 / 0.01² ≈ 14,748 per group      (statsmodels' arcsine method: 14,744)</div>
+<p>About 29,500 users in total. Some consequences worth saying out loud:</p>
+<ul>
+<li>n scales with 1/MDE². Halving the MDE (to 0.5 points, i.e. 10% → 10.5%) needs about 4× the users: ≈ 57,800 per group.</li>
+<li>Going from 80% to 90% power (10% → 11%) needs ≈ 19,700 per group.</li>
+<li>Run time = n ÷ eligible traffic per day. Round up to whole weeks to cover weekday/weekend cycles.</li>
+<li>Flip it around: with only 5,000 users per group at a 10% baseline, the MDE at 80% power is about 1.7 points. Smaller real effects will usually be missed.</li>
+</ul>
+
+<h3>5. One-tailed vs two-tailed</h3>
+<p>A <strong>two-tailed</strong> test asks "is there <em>any</em> difference?" and splits α across both tails (critical |z| = 1.96). A <strong>one-tailed</strong> test asks "is treatment <em>better</em>?" and puts all of α in one tail (critical z = 1.645), so it has more power for that direction. For the same data, the one-tailed p-value is half the two-tailed one.</p>
+<p>Default to two-tailed. A one-tailed test is legitimate only if you decided the direction in advance <em>and</em> a result in the other direction would lead to the same action as no result. In product experiments, you care if a change <em>hurts</em> (it might reduce conversion or increase defaults), so two-tailed is the norm. Switching to one-tailed after seeing the data to get under 0.05 is p-hacking.</p>
+
+<h3>6. The core tests, and when to use each</h3>
+<div class="table-wrap"><table>
+<tr><th>Question</th><th>Test</th><th>Python</th></tr>
+<tr><td>Did the conversion <em>rate</em> differ between A and B?</td><td>Two-proportion z-test</td><td><code>statsmodels.stats.proportion.proportions_ztest</code></td></tr>
+<tr><td>Did the <em>mean</em> of a continuous metric differ (loan amount, spend)?</td><td>Welch's two-sample t-test</td><td><code>scipy.stats.ttest_ind(a, b, equal_var=False)</code></td></tr>
+<tr><td>Is a categorical outcome associated with group (3+ arms, or multi-category outcome)?</td><td>Chi-square test of independence</td><td><code>scipy.stats.chi2_contingency</code></td></tr>
+<tr><td>Do observed counts match expected ratios (e.g., 50/50 split)?</td><td>Chi-square goodness-of-fit</td><td><code>scipy.stats.chisquare</code></td></tr>
+<tr><td>Do two models differ in accuracy on the <em>same</em> test cases?</td><td>McNemar's test</td><td><code>statsmodels.stats.contingency_tables.mcnemar</code></td></tr>
+<tr><td>Skewed metric, small n, or any statistic</td><td>Permutation test or bootstrap</td><td><code>scipy.stats.permutation_test</code>, <code>scipy.stats.bootstrap</code></td></tr>
+</table></div>
+
+<h4>Two-proportion z-test, fully worked</h4>
+<p>Control: 200 of 2,000 converted. Treatment: 260 of 2,000.</p>
+<div class="formula">p̂_C = 0.10      p̂_T = 0.13      difference = 0.03
+Under H₀ the rates are equal, so use the pooled rate for the SE:
+p̂ = (200 + 260)/(4,000) = 0.115
+SE₀ = √(p̂(1 − p̂)(1/n_C + 1/n_T)) = √(0.115 × 0.885 × 0.001) ≈ 0.01009
+z = 0.03 / 0.01009 ≈ 2.97
+two-sided p = 2 × P(Z &gt; 2.97) ≈ 0.0029      → significant at α = 0.05</div>
+<p>For the <strong>confidence interval of the difference</strong>, use the unpooled SE (no H₀ assumption):</p>
+<div class="formula">SE = √(0.10·0.90/2000 + 0.13·0.87/2000) ≈ 0.01008
+95% CI = 0.03 ± 1.96 × 0.01008 = (0.0102, 0.0498)      → about +1 to +5 points</div>
+<p>Report it like this: "Treatment converted at 13.0% vs 10.0% (+3.0 points, 95% CI +1.0 to +5.0, p = 0.003). That's a 30% relative lift." The CI tells the business the plausible range, which matters more than the p-value.</p>
+
+<h4>Welch's t-test (means)</h4>
+<p>Average approved loan amount: control mean ₹5,000 (SD 2,000, n = 400) vs treatment ₹5,300 (SD 2,100, n = 400). SE = √(2000²/400 + 2100²/400) = 145; t = 300/145 ≈ 2.07; p ≈ 0.039. Welch's version (<code>equal_var=False</code>) doesn't assume equal variances; use it by default. For heavily skewed metrics like revenue, check with a bootstrap or a log transform.</p>
+
+<h4>Chi-square test of independence</h4>
+<p>Three banner designs, 1,000 users each, conversions 120, 150, 90. The test compares observed counts with the counts expected if conversion didn't depend on design (here 120 per arm): χ² = Σ (O − E)²/E ≈ 17.0 with 2 degrees of freedom, p ≈ 0.0002. It tells you the arms differ <em>somewhere</em>, not which ones. Follow up with pairwise tests and a multiple-testing correction. For a 2×2 table, the chi-square statistic (without continuity correction) equals z² from the two-proportion test: 2.97² ≈ 8.84.</p>
+
+<h3>7. Multiple testing</h3>
+<p>Each test at α = 0.05 has a 5% false-positive rate. Run 20 independent tests where nothing is going on:</p>
+<div class="formula">P(at least one "significant") = 1 − 0.95²⁰ ≈ 0.64        expected false positives = 20 × 0.05 = 1</div>
+<p>Look at enough metrics, segments, or variants and something will "win" by chance. Fixes:</p>
+<ul>
+<li><strong>Pre-register one primary metric</strong> (and a few guardrails) before the test. The launch decision rests on the primary metric.</li>
+<li><strong>Bonferroni:</strong> test each of m hypotheses at α/m (20 tests → 0.0025). Simple and conservative: it controls the chance of <em>any</em> false positive (the family-wise error rate) but costs power.</li>
+<li><strong>Benjamini–Hochberg</strong> controls the false discovery rate (the expected <em>fraction</em> of discoveries that are false), which is less strict and better when screening many metrics. <code>statsmodels.stats.multitest.multipletests(pvals, method="fdr_bh")</code>.</li>
+<li>Treat post-hoc segment findings ("it worked for users aged 25–30 on Android") as <strong>hypotheses for the next test</strong>, not conclusions.</li>
+</ul>
+
+<h3>8. A/B testing pitfalls</h3>
+<p><strong>Peeking (optional stopping).</strong> Checking the p-value every day and stopping the first time it's below 0.05 gives you many chances to hit a false positive. A simulation of an A/A test (no real difference) with 20 daily looks gives a false-positive rate of about 24%, not 5%. The p-value fluctuates as data arrives and will dip below 0.05 at some point surprisingly often. Fixes: fix the sample size in advance and look once; or use a method designed for monitoring, such as group-sequential designs with alpha spending (e.g., O'Brien–Fleming boundaries) or always-valid sequential tests.</p>
+<p><strong>Novelty and primacy effects.</strong> Users click a new banner because it's new (novelty), and the lift fades. Or they resist a changed interface at first (primacy), and it recovers. Run for at least one or two full weekly cycles, and plot the treatment effect by day or by user cohort (first exposure date) to see whether it's decaying.</p>
+<p><strong>Sample ratio mismatch (SRM).</strong> You designed a 50/50 split but observed 10,000 vs 9,600 users. A chi-square goodness-of-fit test against 50/50 gives p ≈ 0.004: that imbalance is very unlikely by chance. SRM means something in the assignment or logging pipeline is broken: the treatment crashes on some devices so those users never log an exposure, bots are filtered unevenly, a redirect drops users. Because the missing users are usually <em>not random</em>, the groups are no longer comparable and the effect estimate can't be trusted. <strong>Always check SRM first</strong>; if it fails, find the cause before reading any metrics. Project 1 tomorrow has an SRM planted for you to find.</p>
+<p><strong>Other pitfalls worth naming:</strong></p>
+<ul>
+<li><strong>Wrong randomization unit.</strong> Randomize by user, not by page view, or the same user sees both versions. Analyse at the same unit you randomized on.</li>
+<li><strong>Interference / network effects.</strong> Referral programs or shared household accounts leak treatment into control.</li>
+<li><strong>Simpson's paradox via mix shift</strong> (Day 8's law of total probability): the overall rate moves because the segment mix differs between arms. Another symptom of broken randomization.</li>
+<li><strong>Delayed outcomes.</strong> In lending, conversion is fast but default takes months. A banner that raises take-up may attract riskier borrowers. Add guardrail metrics (approval rate, early delinquency) and a longer read-out.</li>
+</ul>
+
+<h3>9. Comparing two models statistically: McNemar's test</h3>
+<p>Two classifiers are evaluated on the <strong>same</strong> 1,000 test emails. Because the test cases are shared, the comparison is <em>paired</em>. Agreement cases (both right, both wrong) tell you nothing about which is better. Only the <strong>discordant</strong> cases matter:</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Model B correct</th><th>Model B wrong</th></tr>
+<tr><td>Model A correct</td><td>800</td><td>b = 30</td></tr>
+<tr><td>Model A wrong</td><td>c = 15</td><td>155</td></tr>
+</table></div>
+<div class="formula">McNemar (with continuity correction):  χ² = (|b − c| − 1)² / (b + c) = (15 − 1)² / 45 ≈ 4.36,  1 df,  p ≈ 0.037
+Exact (binomial) version, for small b + c:  p ≈ 0.036</div>
+<p>Model A is right on 30 cases where B is wrong and B is right on only 15 where A is wrong, and that asymmetry is significant at 5%. Accuracies: A = 830/1000 = 83.0%, B = 815/1000 = 81.5%.</p>
+<p>Alternatives: a paired bootstrap of the metric difference (works for F1, AUC, anything), or 5×2 cross-validation paired t-tests when you can retrain. Don't use an unpaired two-proportion test on the two accuracies; it ignores the pairing and loses a lot of power.</p>
+<div class="warn"><strong>Project connection: "how do you know the new model is better?"</strong> For Artemis (XGBoost on embeddings vs an earlier approach) or the Rate Card LLM conversion (new prompt vs old), interviewers will ask whether the improvement was statistically meaningful. A strong answer: same frozen test set for both systems, a paired comparison (McNemar on per-item correctness, or a paired bootstrap CI on the metric difference), the number of discordant cases, and whether the improvement held per class or per document type, not just overall. If you didn't do this at the time, say what you'd do now.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week02/day13_testing.ipynb</code>. Install with <code>pip install statsmodels</code>.</p>
+
+<div class="card"><h4>Task 1: Two-proportion z-test and CI (8 min)</h4>
+<pre><code>import numpy as np
+from scipy import stats
+from statsmodels.stats.proportion import proportions_ztest, confint_proportions_2indep
+
+conv = np.array([260, 200])      # treatment, control
+n    = np.array([2000, 2000])
+# 1. z, p with proportions_ztest (two-sided)
+# 2. 95% CI for p_T - p_C with confint_proportions_2indep(..., method="wald")
+# 3. compute z by hand with the pooled SE and confirm</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>z, p = proportions_ztest(conv, n)                       # default: two-sided, pooled SE
+lo, hi = confint_proportions_2indep(conv[0], n[0], conv[1], n[1], method="wald")
+print(f"z={z:.3f} p={p:.4f} CI=({lo:.4f}, {hi:.4f})")  # z=2.974 p=0.0029 CI=(0.0102, 0.0498)
+
+pt, pc = conv / n
+pp = conv.sum() / n.sum()
+z_hand = (pt - pc) / np.sqrt(pp*(1-pp)*(1/n[0] + 1/n[1]))
+print(z_hand, 2*stats.norm.sf(abs(z_hand)))</code></pre>
+<p>The default <code>method</code> of <code>confint_proportions_2indep</code> is Newcombe's score interval, which is slightly different from Wald; Wald matches the hand formula.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Power analysis (8 min)</h4>
+<p>(a) How many users per group to detect 10% → 11% with α = 0.05 and power 0.8? (b) With 5,000 per group, what power do you have for that effect? (c) Plot required n per group vs MDE from 0.5 to 3 points.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from statsmodels.stats.proportion import proportion_effectsize
+from statsmodels.stats.power import NormalIndPower
+import matplotlib.pyplot as plt
+power = NormalIndPower()
+es = proportion_effectsize(0.11, 0.10)          # Cohen's h (arcsine transform)
+print(power.solve_power(effect_size=es, alpha=0.05, power=0.8, ratio=1))   # ≈ 14,744
+print(power.power(effect_size=es, nobs1=5000, alpha=0.05, ratio=1))         # ≈ 0.37
+
+mdes = np.linspace(0.005, 0.03, 26)
+ns = [power.solve_power(proportion_effectsize(0.10 + d, 0.10), alpha=0.05, power=0.8) for d in mdes]
+plt.plot(mdes * 100, ns); plt.yscale("log")
+plt.xlabel("MDE (percentage points)"); plt.ylabel("n per group"); plt.show()</code></pre>
+<p>With 5,000 per group you'd detect a real 1-point lift only about 37% of the time. The plot shows the 1/MDE² curve.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Chi-square and SRM checks (7 min)</h4>
+<pre><code># (a) 3 banner designs: conversions 120, 150, 90 out of 1,000 each. Are they associated with design?
+# (b) SRM: planned 50/50, observed 10,000 control vs 9,600 treatment. Is that plausible by chance?</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>table = np.array([[120, 880], [150, 850], [90, 910]])
+chi2, p, dof, expected = stats.chi2_contingency(table)
+print(chi2, p, dof)                  # ≈ 17.05, 0.0002, 2
+
+print(stats.chisquare([10000, 9600]))          # statistic ≈ 8.16, p ≈ 0.0043
+print(stats.binomtest(9600, 19600, 0.5).pvalue) # exact version, ≈ 0.0044</code></pre>
+<p>Teams often use a strict threshold for SRM alerts (like p &lt; 0.001) because they check it on every experiment. Here p ≈ 0.004 is suspicious enough to investigate before trusting results.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Simulate the peeking problem (10 min)</h4>
+<p>Run 2,000 A/A tests (both groups convert at 10%, 1,000 users per group per day, 20 days). For each, compute the z-test p-value on cumulative data every day. What fraction ever hit p &lt; 0.05? What fraction are significant on day 20 only?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>rng = np.random.default_rng(0)
+R, days, per_day = 2000, 20, 1000
+ever, final = 0, 0
+for _ in range(R):
+    a = (rng.random((days, per_day)) &lt; 0.10).sum(axis=1).cumsum()
+    b = (rng.random((days, per_day)) &lt; 0.10).sum(axis=1).cumsum()
+    n = np.arange(1, days + 1) * per_day
+    pp = (a + b) / (2 * n)
+    z = (b/n - a/n) / np.sqrt(pp*(1-pp)*2/n)
+    p = 2 * stats.norm.sf(np.abs(z))
+    ever += (p &lt; 0.05).any(); final += p[-1] &lt; 0.05
+print("peeking FPR:", ever / R, " fixed-horizon FPR:", final / R)   # ≈ 0.24 vs ≈ 0.05</code></pre></div></details></div>
+
+<div class="card"><h4>Task 5: McNemar for two models (5 min)</h4>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from statsmodels.stats.contingency_tables import mcnemar
+table = [[800, 30],    # rows: model A correct / wrong; cols: model B correct / wrong
+         [15, 155]]
+print(mcnemar(table, exact=False, correction=True))   # statistic ≈ 4.36, p ≈ 0.037
+print(mcnemar(table, exact=True).pvalue)               # ≈ 0.036
+
+# from raw predictions:
+# a_ok = (pred_a == y); b_ok = (pred_b == y)
+# table = pd.crosstab(a_ok, b_ok).reindex(index=[True, False], columns=[True, False], fill_value=0).values</code></pre></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: "p-value definition + one thing it isn't", "Sample-size formula for two proportions", "What is SRM and what do you do when you see it?".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. What's a p-value, and what isn't it?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The p-value is the probability, assuming the null hypothesis is true, of seeing a test statistic at least as extreme as the one observed. For an A/B test: if the change truly did nothing, how often would random assignment alone produce a gap this big? A small p-value means the data is hard to explain by chance alone. It isn't the probability that the null is true, it isn't the probability the result is a fluke in the colloquial sense, and it says nothing about the size or business value of the effect: with huge samples, trivial effects become significant. So I always report the effect size with a confidence interval, and I treat p &lt; 0.05 as one input to a decision, alongside practical significance, guardrail metrics, and whether the test was designed and run properly (pre-registered metric, no peeking, no SRM).</p></div></details></div>
+
+<div class="q"><strong>2. Type I vs Type II error in a fraud context?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Frame H₀ as "this transaction is legitimate". A Type I error (false positive) declines or holds a legitimate transaction: customer friction, lost interchange revenue, calls to the contact centre, and possibly churn. A Type II error (false negative) lets fraud through: direct financial loss, chargeback costs, and regulatory or reputational risk. The two have very different costs that vary by transaction (a ₹50,000 transfer vs a ₹200 coffee), so instead of a fixed α, fraud systems choose thresholds to minimize expected cost, often with tiers: auto-approve, step-up authentication like OTP for the grey zone, and block. The same framing applies when testing a new fraud model: a Type I error in the experiment is shipping a model that isn't better; a Type II error is missing one that is.</p></div></details></div>
+
+<div class="q"><strong>3. How would you A/B test a new credit-limit model?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>First define the decision and metrics: the primary metric might be risk-adjusted revenue per customer (interest and interchange revenue minus expected credit losses), with guardrails on early delinquency (for example 30+ days past due at 3 months), utilization, complaints, and fairness across protected groups. Randomize at the customer level among eligible customers, perhaps starting with a small treatment share (10–20%) to limit risk, and check that the split matches the plan (SRM) and that pre-period covariates like scores and balances are balanced. Size the test from the baseline variance and the minimum effect worth acting on; credit outcomes are slow and noisy, so the test may need months. Read early indicators like spend and utilization, but make the decision on loss metrics once they mature. Analyse with a pre-specified test, use variance reduction like CUPED (adjusting with pre-period behaviour) to tighten intervals, and avoid peeking or use a sequential design. Also note regulatory constraints: limit changes need documented rationale and adverse-action handling, so model risk management sign-off is part of the plan.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) Your experiment shows a significant lift, but the treatment group has 4% fewer users than control. What do you do?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>That's a sample ratio mismatch. I'd run a chi-square goodness-of-fit test against the planned split; with large samples a 4% gap will have a tiny p-value. I wouldn't trust or report the lift until I understood it, because the missing users are almost never random. Next I'd slice the ratio by platform, app version, browser, country, and day to find where the imbalance comes from. Typical causes: the treatment crashes or loads slowly on some clients so exposures don't log, bot filtering interacts with the treatment, or a redirect loses users. If it's isolated to one slice, I might analyse only the unaffected slices (and say so), but the clean fix is to fix the bug and rerun. The lift could easily be an artifact: if the lost users are low-converting, the treatment rate is inflated.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> Control: 200/2,000 converted. Treatment: 260/2,000. What's the z-statistic? Is it significant at 5%?
+<details><summary>Answer</summary><div class="answer">p̂_C = 0.10, p̂_T = 0.13. Pooled p̂ = 460/4,000 = 0.115. SE = √(0.115 × 0.885 × (1/2000 + 1/2000)) ≈ 0.01009. z = 0.03/0.01009 ≈ <strong>2.97</strong>. Two-sided p ≈ 0.0029 &lt; 0.05, so <strong>yes, significant</strong>. 95% CI for the difference (unpooled SE 0.01008): +1.0 to +5.0 points.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What happens if you check the p-value every day and stop when it's &lt; 0.05?
+<details><summary>Answer</summary><div class="answer">The false-positive rate inflates far above 5%, because you get many chances to catch a random dip below 0.05. A simulation with 20 daily looks under no real effect gives about <strong>24%</strong>. It also biases effect estimates upward (you stop at a lucky high point). Fix the sample size in advance, or use a sequential method with adjusted boundaries (alpha spending, always-valid p-values).</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What is statistical power?
+<details><summary>Answer</summary><div class="answer">The probability that the test rejects H₀ when a real effect of a specified size exists: power = 1 − β = P(reject H₀ | effect = MDE). It increases with sample size, effect size, and α, and decreases with metric variance. Standard practice is 80%, which means even a well-designed test misses a real effect of exactly the MDE one time in five.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> You test 20 metrics and one is significant at p = 0.04. Ship?
+<details><summary>Answer</summary><div class="answer">Not on that basis. With 20 tests at α = 0.05, you expect 1 false positive, and P(at least one) = 1 − 0.95²⁰ ≈ 0.64. Bonferroni would require p &lt; 0.05/20 = 0.0025, and 0.04 fails. Check the pre-registered primary metric; if it's flat, don't ship on a secondary one. If the significant metric is plausibly important, treat it as a hypothesis and confirm in a new test where it is the primary metric.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Baseline conversion is 10%. How many users per group do you need to detect a lift to 11% with α = 0.05 (two-sided) and 80% power?
+<details><summary>Answer</summary><div class="answer">n ≈ (1.96 + 0.8416)² × (0.10·0.90 + 0.11·0.89) / 0.01² = 7.849 × 0.1879 / 0.0001 ≈ <strong>14,748 per group</strong> (statsmodels with Cohen's h gives 14,744), so about 29,500 users in total.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Two models on the same 1,000 test cases: A right/B wrong on 30 cases, A wrong/B right on 15. Is the difference significant?
+<details><summary>Answer</summary><div class="answer">McNemar with continuity correction: χ² = (|30 − 15| − 1)² / (30 + 15) = 196/45 ≈ <strong>4.36</strong>, 1 df, p ≈ <strong>0.037</strong>. Significant at 5%: A is better. Only the 45 discordant cases matter; the cases where both models agree carry no information about which is better.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write the statsmodels/scipy calls for: (a) a two-proportion z-test, (b) a sample-size calculation for 10% → 11%, (c) an SRM check for counts 10,000 and 9,600.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>proportions_ztest([260, 200], [2000, 2000])
+NormalIndPower().solve_power(proportion_effectsize(0.11, 0.10), alpha=0.05, power=0.8)
+stats.chisquare([10000, 9600])        # expected defaults to equal counts</code></pre></div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://seeing-theory.brown.edu/frequentist-inference/index.html">Seeing Theory: Frequentist inference</a> <span class="src">(the "Hypothesis testing" panel)</span></li>
+<li><a href="https://www.statsmodels.org/stable/stats.html">statsmodels: Statistics (stats)</a> <span class="src">(sections "Proportion", "Power and Sample Size Calculations", "Multiple Tests and Multiple Comparison Procedures")</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Misuse_of_p-values">Wikipedia: Misuse of p-values</a> <span class="src">(the "Clarifications about p-values" list)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/McNemar%27s_test">Wikipedia: McNemar's test</a> <span class="src">(the definition and the worked example)</span></li>
+<li><a href="https://arxiv.org/abs/1512.04922">Johari et al., "Always Valid Inference: Bringing Sequential Analysis to A/B Testing"</a> <span class="src">(read the abstract and introduction for why peeking breaks p-values)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/A/B_testing">Wikipedia: A/B testing</a> <span class="src">("Common test statistics" and "Challenges")</span></li>
+</ul>
+
+<div class="pager"><a href="day-12.html">← Day 12: Sampling &amp; confidence intervals</a><a href="day-14.html">Day 14: Project 1: A/B test analysis + SQL joins →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 13 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

@@ -1,0 +1,670 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 78 · LangGraph fundamentals</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-79.html">Day 79 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 12 · LangGraph &amp; production AI · Week 12</p>
+<h1>Day 78: LangGraph fundamentals</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Agents &amp; orchestration</span><span class="pill">Links to: Marketing agentic RAG, Project 11</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="78"> Mark Day 78 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#setup">Setup (5 min)</a></li>
+<li><a href="#read">Reading: why graphs, state, reducers, nodes, edges, cycles, compile/stream</a></li>
+<li><a href="#practice">Hands-on practice: a customer-message router with a validation loop</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards. Say out loud the "decision ladder" from Day 76 (single call → chain → workflow → agent).</td></tr>
+<tr><td>30 min</td><td>Read sections 1–8 below. Run the small snippets as you go.</td></tr>
+<tr><td>60 min</td><td>Practice tasks 1–4: build the router graph with a Pydantic validation loop.</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud, then compare with the model answers</td></tr>
+<tr><td>10 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>How LangGraph models a workflow or an agent as a <em>state machine</em> (state + nodes + edges), and why that's more controllable than a free-form agent loop.</li>
+<li>What a state schema is, what a reducer does, and why parallel branches need reducers.</li>
+<li>Normal vs conditional edges, START/END, and how a cycle (retry loop or ReAct loop) is built and bounded.</li>
+<li>How to compile, invoke, stream and draw a graph.</li>
+</ul></div>
+
+<h2 id="setup">Setup (5 min)</h2>
+<pre><code>pip install -U langgraph langchain-core pydantic
+# optional, only if you want a real LLM in the loop (pick your provider):
+pip install -U langchain langchain-openai     # or langchain-anthropic, langchain-google-genai ...
+mkdir -p week12 &amp;&amp; cd week12</code></pre>
+<div class="note">All of today's code runs <strong>without an API key</strong>. The classifier is a keyword rule so you can focus on the graph mechanics. Where an LLM would go, a comment shows the one line to swap in. The code was tested with LangGraph 1.x; everything used here (<code>StateGraph</code>, <code>add_messages</code>, <code>add_conditional_edges</code>, <code>ToolNode</code>, <code>tools_condition</code>) has been stable since 0.2.</div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Why graphs? The problem with a free-form agent loop</h3>
+<p>On Day 76 you wrote the classic agent loop: call the LLM, if it asked for a tool run the tool, append the result, repeat until it stops. That loop is short and flexible, and that's also its weakness. The LLM decides <em>everything</em>: which tool, in what order, when to stop, whether to ask a human. In a bank that's hard to defend. You can't easily say "the refund tool can only run after the transaction was verified", "a human approves anything over ₹5,000", or "retry the lookup at most once".</p>
+<p><strong>Picture a flowchart on a whiteboard.</strong> Boxes are steps (classify the message, look up the transaction, draft a reply). Arrows say what comes next, and some arrows have conditions written on them ("if intent = dispute"). A sticky note travels through the chart and every box reads it and writes on it. That's LangGraph: the boxes are <strong>nodes</strong>, the arrows are <strong>edges</strong>, and the sticky note is the <strong>state</strong>.</p>
+<p>What a graph gives you that a loop doesn't:</p>
+<ul>
+<li><strong>Explicit control flow.</strong> The allowed transitions are written in code. The LLM can only choose among the branches you drew. You can review, test, and draw the graph for a risk committee.</li>
+<li><strong>Cycles where you want them, and only there.</strong> Unlike a plain chain (a DAG), a graph can loop: "validate → if invalid, go back to draft". You decide which loops exist and you bound them.</li>
+<li><strong>Typed, shared state.</strong> Every step reads and writes one well-defined object, instead of passing a growing list of messages around and hoping the model remembers.</li>
+<li><strong>Persistence and pausing</strong> (Day 79). Because the state after every step is a clean snapshot, LangGraph can save it (checkpointing), pause for human approval, and resume later, even after a restart.</li>
+</ul>
+<div class="table-wrap"><table>
+<tr><th></th><th>Chain (LCEL, Day 72)</th><th>Free-form agent loop (Day 76)</th><th>LangGraph</th></tr>
+<tr><td>Control flow</td><td>Fixed, linear (DAG)</td><td>Decided by the LLM each turn</td><td>You draw it; the LLM picks among allowed branches</td></tr>
+<tr><td>Cycles</td><td>No</td><td>One implicit loop</td><td>Any, explicit, bounded</td></tr>
+<tr><td>State</td><td>Values piped between steps</td><td>Message list</td><td>Typed schema with reducers</td></tr>
+<tr><td>Human approval / resume</td><td>Hard</td><td>Hard</td><td>Built in (<code>interrupt</code>, checkpointers)</td></tr>
+<tr><td>Best for</td><td>RAG, extraction</td><td>Prototypes, open-ended tasks</td><td>Production workflows and agents that need guarantees</td></tr>
+</table></div>
+<div class="tip"><strong>Key phrase for interviews:</strong> "LangGraph lets me put the LLM's autonomy exactly where the steps are unpredictable, and keep everything else as a deterministic workflow." A graph can be a pure workflow (no LLM decides any edge), a pure agent (one LLM node in a loop with a tool node), or anything in between. Most production systems are in between.</div>
+
+<h3>2. The mental model: a state machine that runs in steps</h3>
+<p>A LangGraph graph is a <strong>state machine</strong>. At any moment the system is "in" some set of nodes, and it has a current state. Running the graph means repeating:</p>
+<ol>
+<li>Run every node that is currently active, giving each a copy of the current state.</li>
+<li>Collect each node's returned <em>update</em> (a partial dict) and merge the updates into the state, using reducers where they are defined.</li>
+<li>Follow the outgoing edges of the nodes that just ran to find which nodes are active next.</li>
+<li>Stop when no node is active (everything reached END).</li>
+</ol>
+<p>Each pass is called a <strong>super-step</strong> (the design comes from Google's Pregel system for graph processing). Nodes active in the same super-step run in parallel, and their updates are applied together at the end of the step. This detail matters for reducers (section 4).</p>
+<p><strong>Worked trace.</strong> Graph: START → classify → (conditional) → lookup → END. Input <code>{"text": "where is txn T1002"}</code>.</p>
+<div class="formula">step 0  input        state = {text: "where is txn T1002"}
+step 1  classify     returns {intent: "lookup"}         state = {text, intent: "lookup"}
+        route(state) → "lookup"
+step 2  lookup       returns {reply: "T1002 is pending"} state = {text, intent, reply}
+        edge lookup → END: no active nodes, stop. invoke() returns the final state.</div>
+<p>Notice three things. Nodes never see each other directly, only the state. A node returns <em>only the keys it changes</em>, and LangGraph merges them. The routing decision is a separate small function that reads the state after the node finished.</p>
+
+<h3>3. The state schema</h3>
+<p>The state schema declares which keys exist and their types. It's the contract between nodes. Three ways to write it:</p>
+<div class="table-wrap"><table>
+<tr><th>Schema type</th><th>Validation at runtime?</th><th>When to use</th></tr>
+<tr><td><code>TypedDict</code></td><td>No (type hints only)</td><td>The default. Fast and simple. Nodes receive a plain dict.</td></tr>
+<tr><td>Pydantic <code>BaseModel</code></td><td>Yes, on the graph <em>input</em></td><td>When the input comes from outside (an API) and you want it validated. A bit slower; nodes receive a model object.</td></tr>
+<tr><td><code>dataclass</code></td><td>No</td><td>If you want default values with attribute access.</td></tr>
+</table></div>
+<pre><code># ===== Step 1: smallest useful graph
+from typing import TypedDict
+from langgraph.graph import StateGraph, START, END
+
+class State(TypedDict):
+    text: str
+    label: str
+
+def classify(state: State) -&gt; dict:
+    label = "card" if "card" in state["text"].lower() else "other"
+    return {"label": label}                 # return ONLY the keys you change
+
+builder = StateGraph(State)
+builder.add_node("classify", classify)       # node name defaults to the function name too
+builder.add_edge(START, "classify")
+builder.add_edge("classify", END)
+graph = builder.compile()                    # validates the graph, returns a Runnable
+
+print(graph.invoke({"text": "My card is blocked"}))
+# {'text': 'My card is blocked', 'label': 'card'}</code></pre>
+<p>Points that trip people up:</p>
+<ul>
+<li><strong>Return a partial update, not the whole state.</strong> <code>return {"label": "card"}</code> is right. Mutating <code>state["label"] = ...</code> in place and returning nothing is wrong: the change may not be recorded, and it breaks checkpointing.</li>
+<li><strong>Keys not in the schema are dropped.</strong> If a node returns <code>{"lable": ...}</code> (typo), the update is rejected with an error, because only declared channels exist. That's a feature: typos fail loudly.</li>
+<li><strong><code>total=False</code></strong> on a TypedDict means keys are optional, so you can start the graph with only some keys filled. Then read optional keys with <code>state.get("key")</code>.</li>
+<li>Keep the state <strong>small and serializable</strong> (strings, numbers, lists, dicts, messages). On Day 79 the whole state is saved to a database after every step. Don't put a database connection or a 50 MB DataFrame in it; put an ID and look it up.</li>
+<li>Advanced: you can give the graph separate <code>input_schema</code>/<code>output_schema</code> so callers only see the fields they should, and nodes can share private keys. You won't need this today.</li>
+</ul>
+
+<h3>4. Reducers: how updates are merged</h3>
+<p>When a node returns <code>{"trace": ["b"]}</code>, what happens to the old value of <code>trace</code>? A <strong>reducer</strong> answers that. It's a function <code>(old_value, update) → new_value</code> attached to a key with <code>Annotated</code>.</p>
+<ul>
+<li><strong>No reducer (default): last write wins.</strong> The update replaces the old value. Right for "current intent", "attempt count", "draft".</li>
+<li><strong><code>operator.add</code></strong>: concatenates lists (<code>old + new</code>). Right for audit trails and logs.</li>
+<li><strong><code>add_messages</code></strong>: the message-list reducer. It appends new messages, but if a new message has the <em>same id</em> as an existing one it <em>replaces</em> it (useful for editing), and a <code>RemoveMessage(id=...)</code> deletes one. It also converts dicts/tuples to message objects.</li>
+</ul>
+<pre><code># ===== Step 2: reducers
+import operator
+from typing import Annotated
+from langchain_core.messages import AnyMessage, HumanMessage, AIMessage
+from langgraph.graph.message import add_messages
+
+class AuditState(TypedDict):
+    attempts: int                                         # no reducer: last write wins
+    trace: Annotated[list[str], operator.add]             # reducer: old + new
+    messages: Annotated[list[AnyMessage], add_messages]   # append, or replace by message id
+
+def step_a(state: AuditState) -&gt; dict:
+    return {"attempts": 1, "trace": ["a"], "messages": [AIMessage("hello from a")]}
+
+def step_b(state: AuditState) -&gt; dict:
+    return {"attempts": 2, "trace": ["b"], "messages": [AIMessage("hello from b")]}
+
+b = StateGraph(AuditState)
+b.add_node("step_a", step_a); b.add_node("step_b", step_b)
+b.add_edge(START, "step_a"); b.add_edge("step_a", "step_b"); b.add_edge("step_b", END)
+out = b.compile().invoke({"attempts": 0, "trace": ["start"], "messages": [HumanMessage("hi")]})
+print(out["attempts"], out["trace"], len(out["messages"]))
+# 2 ['start', 'a', 'b'] 3</code></pre>
+<p><strong>Worked example (by hand).</strong> Start: <code>attempts=0, trace=["start"], messages=[Human]</code>. step_a returns <code>attempts=1, trace=["a"], messages=[AI_a]</code> → state becomes <code>attempts=1</code> (replaced), <code>trace=["start","a"]</code> (added), 2 messages (appended). step_b: <code>attempts=2</code>, <code>trace=["start","a","b"]</code>, 3 messages. That matches the printed output.</p>
+<p><strong>Why reducers matter for parallelism.</strong> If two nodes run in the same super-step (a fan-out, e.g. "check sanctions list" and "check fraud score" in parallel) and both write the same key, LangGraph needs to know how to combine them. With no reducer it raises <code>InvalidUpdateError: Can receive only one value per step</code>. With <code>operator.add</code> both updates are kept.</p>
+<div class="warn"><strong>Pitfall: the unbounded list.</strong> A message list with <code>add_messages</code> grows forever on a long conversation. That raises cost (every LLM call re-sends it) and can overflow the context window. Production graphs trim or summarize (Day 79), or keep a separate short "working" key.</div>
+
+<h3>5. Nodes: small functions with one job</h3>
+<p>A node is any Python function (sync or async) that takes the state and returns a dict of updates. It can be a rule, a database query, a model call, an LLM call, or a whole sub-graph. Good node design:</p>
+<ul>
+<li><strong>One responsibility per node.</strong> "classify", "retrieve", "draft", "validate". This makes each one testable on its own: you can unit-test <code>classify({"text": "..."})</code> without running the graph.</li>
+<li><strong>Deterministic where possible.</strong> Put rules and calculations in plain code. Use the LLM where language understanding is needed.</li>
+<li><strong>Side effects in dedicated nodes.</strong> Sending an email or issuing a refund should be its own node, after validation, so you can put a guard (and on Day 79 a human approval) right before it. Make side-effect nodes <em>idempotent</em> (safe to run twice), because retries and resumes can re-run a node.</li>
+<li>A node can also accept a second argument, <code>config</code>, to read run-time settings such as <code>thread_id</code> or a user id.</li>
+</ul>
+<p>An LLM node usually looks like this (shown, not run today):</p>
+<pre><code>from langchain.chat_models import init_chat_model
+llm = init_chat_model("openai:gpt-4o-mini", temperature=0)
+classifier = llm.with_structured_output(Intent)       # Intent is a Pydantic model
+
+def classify(state: State) -&gt; dict:
+    result = classifier.invoke(f"Classify this banking message: {state['message']}")
+    return {"intent": result.intent}</code></pre>
+
+<h3>6. Edges: normal, conditional, START and END</h3>
+<p><strong>Normal edge</strong> <code>add_edge("a", "b")</code>: after <code>a</code>, always go to <code>b</code>. <strong>START</strong> and <strong>END</strong> are special nodes: the edge from START picks the entry node, and an edge to END means "finish this branch".</p>
+<p><strong>Conditional edge</strong> <code>add_conditional_edges("a", fn, targets)</code>: after <code>a</code>, call <code>fn(state)</code>. It returns the <em>name</em> of the next node (or END, or a list of names to fan out). The third argument lists the possible targets (a list, or a dict mapping return values to node names). Always pass it: it lets LangGraph validate the graph at compile time and draw it correctly.</p>
+<pre><code># ===== Step 3: conditional edges
+from typing import Literal
+
+class RouteState(TypedDict, total=False):
+    text: str
+    intent: str
+    reply: str
+
+def classify_intent(state: RouteState) -&gt; dict:
+    t = state["text"].lower()
+    return {"intent": "faq" if "how" in t else ("lookup" if "txn" in t else "human")}
+
+def route(state: RouteState) -&gt; Literal["faq", "lookup", "human"]:
+    return state["intent"]                  # must return the NAME of a node (or END)
+
+def faq(state):    return {"reply": "Here's the policy..."}
+def lookup(state): return {"reply": "Transaction found..."}
+def human(state):  return {"reply": "Passing you to an agent."}
+
+g = StateGraph(RouteState)
+for name, fn in [("classify", classify_intent), ("faq", faq), ("lookup", lookup), ("human", human)]:
+    g.add_node(name, fn)
+g.add_edge(START, "classify")
+g.add_conditional_edges("classify", route, ["faq", "lookup", "human"])   # list = possible targets
+for n in ("faq", "lookup", "human"):
+    g.add_edge(n, END)
+router = g.compile()
+print(router.invoke({"text": "How do I raise a dispute?"})["reply"])
+# Here's the policy...</code></pre>
+<div class="table-wrap"><table>
+<tr><th></th><th>Normal edge</th><th>Conditional edge</th></tr>
+<tr><td>Next node</td><td>Fixed at build time</td><td>Chosen at run time by a function of the state</td></tr>
+<tr><td>Typical use</td><td>Pipeline steps (retrieve → generate)</td><td>Routing by intent, retry-or-continue, "tool call or finish"</td></tr>
+<tr><td>Who decides</td><td>You</td><td>Your function, which may read a value an LLM wrote (e.g. <code>intent</code>)</td></tr>
+</table></div>
+<p><strong>Where does the LLM decide?</strong> In a conditional edge, the routing function is ordinary Python. The "agentic" part is that it reads something the LLM produced, like the intent label or whether the LLM's last message contains tool calls. So the LLM influences the path, but only among the targets you allowed. That's the controllability argument in one sentence.</p>
+<p><strong>Alternative: <code>Command</code>.</strong> A node can return <code>Command(goto="next_node", update={...})</code> to update state <em>and</em> choose the next node in one go. It's handy for multi-agent hand-offs (Day 80). Prefer conditional edges when the routing logic should be visible in the graph definition; use <code>Command</code> when the node naturally knows where to go next.</p>
+
+<h3>7. Cycles: retry loops and ReAct loops, and how to bound them</h3>
+<p>A cycle is just an edge that points backwards. Two cycles you'll build constantly:</p>
+<ul>
+<li><strong>Retry / self-correction loop:</strong> draft → validate → (if invalid) draft again. Today's practice.</li>
+<li><strong>ReAct loop:</strong> llm → (if the reply has tool calls) tools → llm → ... → END. LangGraph ships the two pieces: <code>ToolNode</code> runs every tool call in the last AI message and appends <code>ToolMessage</code>s; <code>tools_condition</code> is a ready-made routing function returning <code>"tools"</code> or END.</li>
+</ul>
+<pre><code># ===== Step 4: a ReAct loop with ToolNode
+from langchain_core.messages import ToolMessage
+from langchain_core.tools import tool
+from langgraph.graph import MessagesState
+from langgraph.prebuilt import ToolNode, tools_condition
+
+@tool
+def get_balance(account_id: str) -&gt; str:
+    """Return the current balance of an account."""
+    return f"{account_id}: Rs 12,400"
+
+def fake_llm(state: MessagesState) -&gt; dict:
+    # A real node would be: return {"messages": [llm.bind_tools([get_balance]).invoke(state["messages"])]}
+    if not any(isinstance(m, ToolMessage) for m in state["messages"]):
+        call = {"name": "get_balance", "args": {"account_id": "A1"}, "id": "call_1"}
+        return {"messages": [AIMessage("", tool_calls=[call])]}
+    return {"messages": [AIMessage("Your balance is Rs 12,400.")]}
+
+r = StateGraph(MessagesState)
+r.add_node("llm", fake_llm)
+r.add_node("tools", ToolNode([get_balance]))
+r.add_edge(START, "llm")
+r.add_conditional_edges("llm", tools_condition)   # -&gt; "tools" if the last AIMessage has tool_calls, else END
+r.add_edge("tools", "llm")                        # the cycle
+agent = r.compile()
+out = agent.invoke({"messages": [HumanMessage("What's my balance?")]}, {"recursion_limit": 10})
+print([type(m).__name__ for m in out["messages"]])
+# ['HumanMessage', 'AIMessage', 'ToolMessage', 'AIMessage']</code></pre>
+<p><strong>Bounding cycles: two independent guards.</strong></p>
+<ol>
+<li><strong>A counter in state</strong> that your routing function checks: <code>if state["attempts"] &gt;= 2: return "escalate"</code>. This is <em>business logic</em>: it decides what a graceful failure looks like (hand to a human, return a safe default).</li>
+<li><strong><code>recursion_limit</code></strong> in the run config: <code>graph.invoke(inp, {"recursion_limit": 15})</code>. It caps the number of super-steps and raises <code>GraphRecursionError</code> when exceeded. This is the <em>safety net</em> for bugs in your counter logic. Note: the default was 25 in older releases and recent releases raised it to about 10,000, so set it explicitly in production.</li>
+</ol>
+<p><strong>Worked example: how many super-steps does a bounded retry take?</strong> Graph: classify → handler → validate → (retry handler at most once) → escalate → validate → END. Worst case: classify (1), handler (2), validate fails (3), handler again (4), validate fails (5), escalate (6), validate (7). So 7 super-steps. A <code>recursion_limit</code> of 15 leaves headroom; 5 would be too low and crash valid runs. Count your worst path before picking the limit.</p>
+<div class="warn"><strong>Pitfall: retrying the same thing the same way.</strong> If the LLM produced invalid output, calling it again with the same prompt at temperature 0 often gives the same invalid output. A good retry loop feeds the <em>validation error</em> back ("Your answer was missing <code>sources</code>; include at least one policy id") and may switch to a stronger model on the last attempt.</div>
+
+<h3>8. Compiling, invoking, streaming, visualizing</h3>
+<ul>
+<li><strong><code>builder.compile()</code></strong> checks the structure (no dangling nodes, every edge points to a real node, there's an entry point) and returns a <code>CompiledStateGraph</code>. It's a LangChain Runnable, so it has <code>invoke</code>, <code>ainvoke</code>, <code>stream</code>, <code>astream</code>, <code>batch</code>. On Day 79 you'll pass a checkpointer here.</li>
+<li><strong><code>invoke(input, config)</code></strong> runs to completion and returns the final state.</li>
+<li><strong><code>stream(input, config, stream_mode=...)</code></strong> yields progress as it happens:
+<ul>
+<li><code>"values"</code>: the full state after each step.</li>
+<li><code>"updates"</code>: only what each node returned, keyed by node name (best for logging).</li>
+<li><code>"messages"</code>: LLM tokens as they're generated (for a chat UI).</li>
+<li><code>"custom"</code>: anything you emit from inside a node (progress bars).</li>
+</ul></li>
+<li><strong><code>graph.get_graph().draw_mermaid()</code></strong> returns a Mermaid diagram (dashed arrows are conditional edges). In Jupyter, <code>draw_mermaid_png()</code> renders an image. Put this diagram in your README and design docs.</li>
+</ul>
+<pre><code># ===== Step 5: streaming and visualizing
+for chunk in agent.stream({"messages": [HumanMessage("balance?")]}, stream_mode="updates"):
+    print(list(chunk))            # ['llm'] then ['tools'] then ['llm']
+print(agent.get_graph().draw_mermaid())   # paste into mermaid.live, or draw_mermaid_png() in Jupyter</code></pre>
+
+<div class="warn"><strong>Interview trap / project connection: Marketing (agentic RAG).</strong> Your resume says "agentic AI with RAG" and lists LangGraph as a skill. Expect:
+<ul>
+<li>"Draw the graph." Have the nodes, the edges, and the conditional routing ready. If it was a fixed sequence (search → summarise → write), it's a workflow, and that's fine to say, as long as you can explain why.</li>
+<li>"What was in the state?" (query, retrieved sources, intermediate notes, draft, iteration count).</li>
+<li>"What stops it from looping forever?" Name both guards: a counter checked by a routing function, and a recursion limit.</li>
+<li>"Why LangGraph and not a simple loop or a chain?" Have a real reason: explicit control over which steps the LLM decides, retries, streaming to the UI, or persistence.</li>
+</ul>
+Write your honest answers down now; they feed the Marketing defense sheet on Day 81.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Work in <code>week12/day78_router.py</code> (or a notebook). Goal: a router graph that classifies an incoming customer message, routes it to <code>faq_rag</code>, <code>transaction_lookup</code> or <code>escalate</code>, then validates the output with Pydantic and loops back <strong>once</strong> if validation fails.</p>
+<div class="formula">START → classify ─┬─▶ faq_rag ───────────┐
+                  ├─▶ transaction_lookup ─┼─▶ validate ─┬─▶ END            (valid)
+                  └─▶ escalate ───────────┘             ├─▶ same handler   (invalid, attempts &lt; 2)
+                                                        └─▶ escalate       (invalid, out of retries)</div>
+
+<div class="card"><h4>Task 1: State, contract, mock data (10 min)</h4>
+<p>Define the state and the reply contract. The contract is what "valid" means: an answer of at least 20 characters, a route name, and at least one source (a policy id or a transaction id). A banking assistant that can't say <em>where</em> an answer came from shouldn't send it.</p>
+<pre><code>import operator, re
+from typing import Annotated, Literal, TypedDict
+from pydantic import BaseModel, Field, ValidationError
+from langgraph.graph import StateGraph, START, END
+
+FAQ = {
+    "card_block": ("To block a card, open the app &gt; Cards &gt; Block. Blocking is instant.", "POL-CARD-03"),
+    "charges":    ("A foreign-transaction fee of 3.5% applies to non-INR card spends.", "POL-FEE-11"),
+}
+TXNS = {"T1001": {"amount": 2400, "merchant": "Swiggy", "status": "settled"},
+        "T1002": {"amount": 18999, "merchant": "Croma", "status": "pending"}}
+
+class State(TypedDict, total=False):
+    message: str
+    intent: str
+    draft: dict
+    attempts: int
+    error: str
+    trace: ...            # TODO: a list that APPENDS across nodes
+    simulate_bad_first: bool
+
+class Reply(BaseModel):
+    ...                   # TODO: answer (min 20 chars), route (3 allowed values), sources (min 1 item)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>class State(TypedDict, total=False):
+    message: str
+    intent: str
+    draft: dict
+    attempts: int
+    error: str
+    trace: Annotated[list[str], operator.add]
+    simulate_bad_first: bool
+
+class Reply(BaseModel):
+    answer: str = Field(min_length=20)
+    route: Literal["faq_rag", "transaction_lookup", "escalate"]
+    sources: list[str] = Field(min_length=1)</code></pre>
+<p><code>trace</code> uses <code>operator.add</code> so every node's entry is kept. <code>attempts</code> and <code>draft</code> have no reducer: the latest value wins, which is what you want.</p></div></details></div>
+
+<div class="card"><h4>Task 2: The five nodes (20 min)</h4>
+<p>Write <code>classify</code>, <code>faq_rag</code>, <code>transaction_lookup</code>, <code>escalate</code> and <code>validate</code>. Rules:</p>
+<ul>
+<li><code>classify</code>: if the message contains a transaction id like <code>T1002</code> or the word "transaction" → <code>transaction_lookup</code>; if it contains "block", "fee", "charge" or "how do i" → <code>faq_rag</code>; otherwise <code>escalate</code>. Reset <code>attempts</code> to 0.</li>
+<li>Each handler writes a <code>draft</code> dict and increments <code>attempts</code>. <code>faq_rag</code> must produce an <em>empty</em> <code>sources</code> list on the first attempt when <code>simulate_bad_first</code> is true (this simulates an LLM that forgot its citation).</li>
+<li><code>validate</code> runs <code>Reply.model_validate(draft)</code> and writes <code>error</code> ("" if valid).</li>
+<li>Every node appends one entry to <code>trace</code>.</li>
+</ul>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def classify(state: State) -&gt; dict:
+    text = state["message"].lower()
+    if re.search(r"\bt\d{4}\b", text) or "transaction" in text:
+        intent = "transaction_lookup"
+    elif any(w in text for w in ("block", "fee", "charge", "how do i")):
+        intent = "faq_rag"
+    else:
+        intent = "escalate"
+    return {"intent": intent, "attempts": 0, "trace": [f"classify-&gt;{intent}"]}
+
+def faq_rag(state: State) -&gt; dict:
+    text = state["message"].lower()
+    key = "card_block" if "block" in text else "charges"
+    answer, pol = FAQ[key]
+    bad = state.get("simulate_bad_first") and state.get("attempts", 0) == 0
+    draft = {"answer": answer, "route": "faq_rag", "sources": [] if bad else [pol]}
+    return {"draft": draft, "attempts": state.get("attempts", 0) + 1, "trace": ["faq_rag"]}
+
+def transaction_lookup(state: State) -&gt; dict:
+    m = re.search(r"\bT\d{4}\b", state["message"].upper())
+    txn = TXNS.get(m.group(0)) if m else None
+    if txn is None:
+        draft = {"answer": "I could not find that transaction.", "route": "transaction_lookup", "sources": []}
+    else:
+        draft = {"answer": f"{m.group(0)}: Rs {txn['amount']} at {txn['merchant']} is {txn['status']}.",
+                 "route": "transaction_lookup", "sources": [m.group(0)]}
+    return {"draft": draft, "attempts": state.get("attempts", 0) + 1, "trace": ["transaction_lookup"]}
+
+def escalate(state: State) -&gt; dict:
+    draft = {"answer": "I've passed this to a specialist who will reply within 24 hours.",
+             "route": "escalate", "sources": ["HUMAN-QUEUE"]}
+    return {"draft": draft, "trace": ["escalate"]}
+
+def validate(state: State) -&gt; dict:
+    try:
+        Reply.model_validate(state["draft"])
+        return {"error": "", "trace": ["validate:ok"]}
+    except ValidationError as e:
+        return {"error": str(e.errors()[0]["loc"]), "trace": ["validate:fail"]}</code></pre></div></details></div>
+
+<div class="card"><h4>Task 3: Routing functions and wiring (15 min)</h4>
+<p>Write two routing functions and build the graph. <code>after_validate</code> must implement: valid → END; invalid and the draft came from <code>escalate</code> → END (never loop on escalation); invalid and attempts &lt; 2 → back to the same handler; otherwise → <code>escalate</code>.</p>
+<pre><code>def route_intent(state: State) -&gt; str:
+    ...
+
+MAX_ATTEMPTS = 2
+
+def after_validate(state: State) -&gt; str:
+    ...
+
+builder = StateGraph(State)
+# TODO: add 5 nodes, START edge, conditional edge from classify,
+#       3 handler → validate edges, conditional edge from validate
+graph = builder.compile()</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># ---------- routing functions (conditional edges) ----------
+def route_intent(state: State) -&gt; str:
+    return state["intent"]               # returns the NAME of the next node
+
+MAX_ATTEMPTS = 2   # first try + one retry
+
+def after_validate(state: State) -&gt; str:
+    if not state.get("error"):
+        return END                                   # valid: finish
+    route = state["draft"]["route"]
+    if route == "escalate":
+        return END                                   # escalation itself failed: stop, never loop
+    if state.get("attempts", 0) &lt; MAX_ATTEMPTS:
+        return route                                 # loop back to the same handler once
+    return "escalate"                                # out of retries: hand to a human
+
+# ---------- graph ----------
+builder = StateGraph(State)
+builder.add_node("classify", classify)
+builder.add_node("faq_rag", faq_rag)
+builder.add_node("transaction_lookup", transaction_lookup)
+builder.add_node("escalate", escalate)
+builder.add_node("validate", validate)
+
+builder.add_edge(START, "classify")
+builder.add_conditional_edges("classify", route_intent,
+                              ["faq_rag", "transaction_lookup", "escalate"])
+for n in ("faq_rag", "transaction_lookup", "escalate"):
+    builder.add_edge(n, "validate")
+
+builder.add_conditional_edges("validate", after_validate,
+                              ["faq_rag", "transaction_lookup", "escalate", END])</code></pre></div></details></div>
+
+<div class="card"><h4>Task 4: Run the scenarios and read the traces (15 min)</h4>
+<pre><code>tests = [
+    {"message": "How do I block my card?"},
+    {"message": "What happened to transaction T1002?"},
+    {"message": "Where is T9999?"},
+    {"message": "I want to complain about my relationship manager"},
+    {"message": "What fee do you charge abroad?", "simulate_bad_first": True},
+]
+for t in tests:
+    out = graph.invoke(t, {"recursion_limit": 15})
+    print(t["message"][:40].ljust(42), "|", " &gt; ".join(out["trace"]))
+print(graph.get_graph().draw_mermaid())</code></pre>
+<p><strong>Expected traces:</strong></p>
+<pre><code>How do I block my card?          | classify-&gt;faq_rag &gt; faq_rag &gt; validate:ok
+What happened to transaction T1002? | classify-&gt;transaction_lookup &gt; transaction_lookup &gt; validate:ok
+Where is T9999?                  | classify-&gt;transaction_lookup &gt; transaction_lookup &gt; validate:fail &gt; transaction_lookup &gt; validate:fail &gt; escalate &gt; validate:ok
+I want to complain about my ...  | classify-&gt;escalate &gt; escalate &gt; validate:ok
+What fee do you charge abroad?   | classify-&gt;faq_rag &gt; faq_rag &gt; validate:fail &gt; faq_rag &gt; validate:ok</code></pre>
+<p>Then answer in your notes:</p>
+<ol>
+<li>The <code>T9999</code> case retried the lookup even though retrying can't possibly help (the transaction doesn't exist). How would you avoid wasting that retry? (Hint: distinguish "retryable" errors from "permanent" ones in the draft.)</li>
+<li>Set <code>recursion_limit</code> to 5 and rerun the <code>T9999</code> case. What happens, and why is 5 too low for this graph?</li>
+<li>Swap <code>classify</code> for an LLM with <code>with_structured_output</code> (if you have a key). Does anything else in the graph change? (It shouldn't. That's the point of nodes with clean contracts.)</li>
+</ol>
+<details><summary>Show solution</summary><div class="answer">
+<p>1. Add an <code>error_kind</code> to the draft ("not_found" vs "timeout"). In <code>after_validate</code>, only retry when the failure is something a retry could fix (a format error from an LLM, a timeout). A "not found" should go straight to a "please check the id" reply or to escalation.</p>
+<p>2. It raises <code>GraphRecursionError</code>. The worst path is 7 super-steps (classify, lookup, validate, lookup, validate, escalate, validate), so a limit of 5 kills a legitimate run. Count the worst path and leave headroom.</p>
+<p>3. Only the body of <code>classify</code> changes. The state, edges and validation stay the same, and the Pydantic contract still protects the output.</p>
+<p>Full reference solution:</p>
+<pre><code>import operator, re
+from typing import Annotated, Literal, TypedDict
+from pydantic import BaseModel, Field, ValidationError
+from langgraph.graph import StateGraph, START, END
+
+# ---------- mock knowledge + data ----------
+FAQ = {
+    "card_block": ("To block a card, open the app &gt; Cards &gt; Block. Blocking is instant.", "POL-CARD-03"),
+    "charges":    ("A foreign-transaction fee of 3.5% applies to non-INR card spends.", "POL-FEE-11"),
+}
+TXNS = {"T1001": {"amount": 2400, "merchant": "Swiggy", "status": "settled"},
+        "T1002": {"amount": 18999, "merchant": "Croma", "status": "pending"}}
+
+# ---------- state ----------
+class State(TypedDict, total=False):
+    message: str
+    intent: str
+    draft: dict                                  # handler output, validated later
+    attempts: int
+    error: str
+    trace: Annotated[list[str], operator.add]    # reducer: append, don't overwrite
+    simulate_bad_first: bool                     # test hook: make the first draft invalid
+
+class Reply(BaseModel):                          # the contract every answer must meet
+    answer: str = Field(min_length=20)
+    route: Literal["faq_rag", "transaction_lookup", "escalate"]
+    sources: list[str] = Field(min_length=1)     # must cite a policy id or a txn id
+
+# ---------- nodes ----------
+def classify(state: State) -&gt; dict:
+    text = state["message"].lower()
+    if re.search(r"\bt\d{4}\b", text) or "transaction" in text:
+        intent = "transaction_lookup"
+    elif any(w in text for w in ("block", "fee", "charge", "how do i")):
+        intent = "faq_rag"
+    else:
+        intent = "escalate"
+    return {"intent": intent, "attempts": 0, "trace": [f"classify-&gt;{intent}"]}
+
+def faq_rag(state: State) -&gt; dict:
+    text = state["message"].lower()
+    key = "card_block" if "block" in text else "charges"
+    answer, pol = FAQ[key]
+    bad = state.get("simulate_bad_first") and state.get("attempts", 0) == 0
+    draft = {"answer": answer, "route": "faq_rag", "sources": [] if bad else [pol]}
+    return {"draft": draft, "attempts": state.get("attempts", 0) + 1, "trace": ["faq_rag"]}
+
+def transaction_lookup(state: State) -&gt; dict:
+    m = re.search(r"\bT\d{4}\b", state["message"].upper())
+    txn = TXNS.get(m.group(0)) if m else None
+    if txn is None:
+        draft = {"answer": "I could not find that transaction.", "route": "transaction_lookup", "sources": []}
+    else:
+        draft = {"answer": f"{m.group(0)}: Rs {txn['amount']} at {txn['merchant']} is {txn['status']}.",
+                 "route": "transaction_lookup", "sources": [m.group(0)]}
+    return {"draft": draft, "attempts": state.get("attempts", 0) + 1, "trace": ["transaction_lookup"]}
+
+def escalate(state: State) -&gt; dict:
+    draft = {"answer": "I've passed this to a specialist who will reply within 24 hours.",
+             "route": "escalate", "sources": ["HUMAN-QUEUE"]}
+    return {"draft": draft, "trace": ["escalate"]}
+
+def validate(state: State) -&gt; dict:
+    try:
+        Reply.model_validate(state["draft"])
+        return {"error": "", "trace": ["validate:ok"]}
+    except ValidationError as e:
+        return {"error": str(e.errors()[0]["loc"]), "trace": ["validate:fail"]}
+
+# ---------- routing functions (conditional edges) ----------
+def route_intent(state: State) -&gt; str:
+    return state["intent"]               # returns the NAME of the next node
+
+MAX_ATTEMPTS = 2   # first try + one retry
+
+def after_validate(state: State) -&gt; str:
+    if not state.get("error"):
+        return END                                   # valid: finish
+    route = state["draft"]["route"]
+    if route == "escalate":
+        return END                                   # escalation itself failed: stop, never loop
+    if state.get("attempts", 0) &lt; MAX_ATTEMPTS:
+        return route                                 # loop back to the same handler once
+    return "escalate"                                # out of retries: hand to a human
+
+# ---------- graph ----------
+builder = StateGraph(State)
+builder.add_node("classify", classify)
+builder.add_node("faq_rag", faq_rag)
+builder.add_node("transaction_lookup", transaction_lookup)
+builder.add_node("escalate", escalate)
+builder.add_node("validate", validate)
+
+builder.add_edge(START, "classify")
+builder.add_conditional_edges("classify", route_intent,
+                              ["faq_rag", "transaction_lookup", "escalate"])
+for n in ("faq_rag", "transaction_lookup", "escalate"):
+    builder.add_edge(n, "validate")
+
+builder.add_conditional_edges("validate", after_validate,
+                              ["faq_rag", "transaction_lookup", "escalate", END])
+
+graph = builder.compile()
+
+if __name__ == "__main__":
+    tests = [
+        {"message": "How do I block my card?"},
+        {"message": "What happened to transaction T1002?"},
+        {"message": "Where is T9999?"},
+        {"message": "I want to complain about my relationship manager"},
+        {"message": "What fee do you charge abroad?", "simulate_bad_first": True},
+    ]
+    for t in tests:
+        out = graph.invoke(t, {"recursion_limit": 15})
+        print(t["message"][:40].ljust(42), "|", " &gt; ".join(out["trace"]), "|", out["draft"]["answer"][:50])
+    print(graph.get_graph().draw_mermaid()[:300])</code></pre></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "What is a reducer? Name 3 (none/last-write, operator.add, add_messages)." (2) "Two guards against infinite loops in LangGraph?" (counter checked in a routing function + recursion_limit). (3) "What does a conditional-edge function return?" (the name of the next node, END, or a list of names).</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Why LangGraph over a plain LangChain agent?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A plain agent loop gives the LLM full control over the sequence of steps. That's flexible but hard to guarantee anything about. LangGraph makes the control flow explicit: I define the state schema, the nodes, and which transitions are allowed, and the LLM only decides among the branches I drew. That gives me four things I need in a bank. First, <strong>guarantees on ordering</strong>: for example, "verify the transaction before any refund", or "validate the output before sending". Second, <strong>bounded cycles</strong>: retry loops with counters and a recursion limit, instead of an agent that wanders. Third, <strong>persistence and human-in-the-loop</strong>: the state is checkpointed after every step, so I can pause for approval and resume, even after a restart. Fourth, <strong>testability and observability</strong>: each node is a function I can unit-test, and I can stream per-node updates and draw the graph for reviewers. The trade-off is more upfront design and more code than a ten-line agent. For a quick prototype or an open-ended research task a simple loop is fine; for anything that moves money or talks to customers, I want the graph.</p></div></details></div>
+
+<div class="q"><strong>2. What's a reducer in LangGraph state?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A reducer is the function that merges a node's update into the existing value of a state key: <code>new = reducer(old, update)</code>. You attach it with <code>Annotated[type, reducer]</code>. Without a reducer the default is last-write-wins, which suits things like the current intent or an attempt counter. <code>operator.add</code> concatenates lists, which suits an audit trail. <code>add_messages</code> appends chat messages, replaces a message when the id matches, and supports deletion with <code>RemoveMessage</code>. Reducers matter most with parallel branches: if two nodes in the same super-step write the same key and there's no reducer, LangGraph raises an <code>InvalidUpdateError</code>, because it can't know how to combine them. They also matter for cost, because an append-only message list grows on every turn, so you add trimming or summarization.</p></div></details></div>
+
+<div class="q"><strong>3. How do you implement a retry loop safely?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I make the loop explicit: a generate node, a validate node (Pydantic schema, business rules, or a grounding check), and a conditional edge from validate that either ends, goes back to generate, or goes to a fallback. Safety comes from several layers. (1) An <strong>attempt counter in state</strong> that the routing function checks, so the loop stops after N tries and goes to a defined fallback such as human escalation or a safe templated answer. (2) A <strong><code>recursion_limit</code></strong> on the run as a safety net for logic bugs. (3) Retry <strong>with new information</strong>: feed the validation error back into the prompt, or switch to a stronger model on the last attempt, because repeating an identical call rarely fixes anything. (4) Only retry <strong>retryable failures</strong>: format errors and timeouts yes, "transaction not found" no. (5) Make side-effect nodes <strong>idempotent</strong>, or put them after the loop, so a retry can never send two emails or two refunds. And I log every attempt so I can see the retry rate; a high rate is a signal to fix the prompt or the model, not to raise N.</p></div></details></div>
+
+<div class="q"><strong>4. When would you NOT use LangGraph?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>When the task is a single LLM call or a fixed linear chain with no branching, no loops, and no need to pause. For example, extracting fields from an invoice, or a standard RAG answer. Then LCEL or plain Python is simpler, has fewer dependencies, and is easier for the next engineer. Also for high-volume classification, where a fine-tuned classifier or embeddings + logistic regression is cheaper and more accurate than any LLM graph. I reach for LangGraph when I need at least one of: conditional routing, cycles, human approval, persistence across turns, or multiple tools with ordering constraints.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) Walk me through the graph behind your Marketing agentic RAG system.</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<p>Use your real details. A strong answer:</p>
+<ul>
+<li>Draws 4–7 nodes and says which edges are conditional and <em>who decides</em> (a rule, or an LLM output).</li>
+<li>Describes the state: what is stored, and how it's merged (e.g. retrieved sources appended).</li>
+<li>Names the loop (if any), what ends it, and the hard cap.</li>
+<li>Explains honestly whether it's a workflow or an agent, and why that level of autonomy was right.</li>
+<li>Mentions one failure you saw and how the graph structure made it fixable (e.g. added a validation node).</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> What's the difference between a normal edge and a conditional edge?
+<details><summary>Answer</summary><div class="answer">A normal edge (<code>add_edge("a","b")</code>) always goes from a to b; the next node is fixed when you build the graph. A conditional edge (<code>add_conditional_edges("a", fn, targets)</code>) calls <code>fn(state)</code> after a finishes and goes to whichever node name it returns, so the path depends on the state at run time (e.g. the intent an LLM produced). Conditional edges are how routing, retry-or-continue, and "call tools or finish" are expressed.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a conditional-edge function that sends the graph to <code>"tools"</code> if the last message has tool calls, to <code>"escalate"</code> if <code>state["steps"]</code> ≥ 8, and otherwise ends.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from langgraph.graph import END
+
+def next_step(state) -&gt; str:
+    if state.get("steps", 0) &gt;= 8:          # check the guard FIRST
+        return "escalate"
+    last = state["messages"][-1]
+    if getattr(last, "tool_calls", None):
+        return "tools"
+    return END
+
+builder.add_conditional_edges("llm", next_step, ["tools", "escalate", END])</code></pre>
+The guard comes first so a model that keeps asking for tools can't bypass it. Passing the list of targets lets LangGraph validate and draw the graph.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What happens to state between nodes?
+<details><summary>Answer</summary><div class="answer">Each node receives the current state and returns a partial update. At the end of the super-step, LangGraph merges all updates into the state: keys with a reducer are combined with it (e.g. lists appended), keys without one are overwritten. Keys a node didn't return are unchanged. Unknown keys are rejected. With a checkpointer, the merged state is then saved as a checkpoint before the next nodes run. Nodes never talk to each other directly; the state is the only channel.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> The graph occasionally loops 20 times. Name two guards.
+<details><summary>Answer</summary><div class="answer">(1) An explicit counter in state (e.g. <code>attempts</code> or <code>steps</code>) incremented by the looping node and checked by the routing function, sending the run to a fallback (escalate, safe answer) after N tries. (2) A <code>recursion_limit</code> in the invoke config, which raises <code>GraphRecursionError</code> if the super-step count is exceeded; catch it and return a safe response. Then find the cause: usually a validator the model can never satisfy, an identical retry prompt, or a routing function with a bug. Feed the validation error into the retry and log retry counts.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Graph: classify → handler → validate; validate may send back to the handler at most twice (3 handler runs total), then to escalate → validate → END. What's the worst-case number of super-steps? Is <code>recursion_limit=8</code> safe?
+<details><summary>Answer</summary><div class="answer">Worst case: classify (1), handler (2), validate (3), handler (4), validate (5), handler (6), validate (7), escalate (8), validate (9). That's 9 super-steps, so a limit of 8 would crash a legitimate worst-case run. Use something like 15–20: enough headroom for the real worst path, still low enough to stop a runaway quickly.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Two nodes run in parallel and both return <code>{"checks": [...]}</code>. The state has <code>checks: list[str]</code>. What happens and how do you fix it?
+<details><summary>Answer</summary><div class="answer">LangGraph raises <code>InvalidUpdateError</code> ("Can receive only one value per step"), because there's no rule for combining two writes to the same key in one super-step. Fix: declare a reducer, <code>checks: Annotated[list[str], operator.add]</code>, so both lists are concatenated.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A colleague's node does <code>state["draft"] = text</code> and returns <code>None</code>. The final state is missing the draft sometimes. Why?
+<details><summary>Answer</summary><div class="answer">Nodes must <em>return</em> updates; in-place mutation of the input state isn't a supported way to write. Depending on version and whether a checkpointer copied the state, the mutation may be lost. Return <code>{"draft": text}</code>. This also keeps checkpoints and streaming "updates" accurate.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://docs.langchain.com/oss/python/langgraph/graph-api">LangGraph docs: Graph API overview</a> <span class="src">(read State, Reducers, Nodes, Edges, Command and "Recursion limit")</span></li>
+<li><a href="https://docs.langchain.com/oss/python/langgraph/use-graph-api">LangGraph docs: How to use the Graph API</a> <span class="src">(the sections on branches/parallelism, loops, and conditional edges)</span></li>
+<li><a href="https://docs.langchain.com/oss/python/langgraph/thinking-in-langgraph">LangGraph docs: Thinking in LangGraph</a> <span class="src">(a worked example of turning a support process into nodes and state)</span></li>
+<li><a href="https://docs.langchain.com/oss/python/langgraph/workflows-agents">LangGraph docs: Workflows and agents</a> <span class="src">(prompt chaining, routing, evaluator-optimizer loops, and the agent loop, all as graphs)</span></li>
+<li><a href="https://docs.langchain.com/oss/python/langgraph/streaming">LangGraph docs: Streaming</a> <span class="src">(the stream modes table)</span></li>
+<li><a href="https://www.anthropic.com/engineering/building-effective-agents">Anthropic: Building effective agents</a> <span class="src">(the "workflows vs agents" section; great framing for interviews)</span></li>
+</ul>
+
+<div class="pager"><a href="day-77.html">← Day 77: Review + mock #3</a><a href="day-79.html">Day 79: LangGraph: checkpoints, memory, HITL, errors →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 78 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

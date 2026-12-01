@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 71 · RAG architecture end to end</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-72.html">Day 72 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 11 · RAG, LangChain, agents · Week 11</p>
+<h1>Day 71: RAG architecture end to end</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">RAG</span><span class="pill">No framework today</span><span class="pill">Links to: SmartSOP, Marketing</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="71"> Mark Day 71 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#setup">Setup: the policy corpus and an LLM endpoint</a></li>
+<li><a href="#read">Reading: why RAG, ingestion, chunking, indexing, retrieval, prompting, generation, post-processing</a></li>
+<li><a href="#practice">Hands-on practice: a framework-free RAG with citations</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: flashcards from Days 67–70 (embeddings, HNSW/IVF, BM25, RRF, Recall@k/MRR)</td></tr>
+<tr><td>40 min</td><td>Read the 8 sections below. Draw the pipeline on paper as you go.</td></tr>
+<tr><td>50 min</td><td>Practice tasks 1–5: plain Python + FAISS + an LLM API, no framework</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>10 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Every stage of a RAG pipeline (ingestion → chunking → embedding/indexing → retrieval → prompt construction → generation → post-processing) and the design decision at each stage.</li>
+<li>How chunk size trades retrieval recall against precision, and why structure-aware chunking usually wins on policy documents.</li>
+<li>How to write a prompt that forces citations and gives the model an "I don't know" exit.</li>
+<li>Why storing metadata with every chunk is not optional.</li>
+<li>How to talk about SmartSOP's pipeline stage by stage, with a reason for each choice.</li>
+</ul></div>
+
+<h2 id="setup">Setup: the policy corpus and an LLM endpoint</h2>
+<p>Days 71–75 all use the same small corpus: five <strong>fictional</strong> "Northwind Bank" policy documents (fee schedule, card disputes, grievance redressal, fixed deposits, KYC). They're written to look like real Indian bank policies, with sections, tables, version numbers and confusable numbers (a debit card replacement fee and a credit card replacement fee, for example). Because you control the corpus, you can build an exact golden set on Day 73.</p>
+<pre><code>mkdir week11 &amp;&amp; cd week11
+pip install sentence-transformers faiss-cpu openai pypdf rank_bm25</code></pre>
+<p>Save this as <code>week11/make_corpus.py</code> and run <code>python make_corpus.py</code>. It writes <code>policies/*.md</code>.</p>
+<details><summary>Show make_corpus.py (copy all of it)</summary><div class="answer">
+<pre><code># make_corpus.py: writes 5 fictional bank policy documents to ./policies/
+# "Northwind Bank" is fictional. Numbers are realistic but invented.
+from pathlib import Path
+
+DOCS = {
+"fees_schedule.md": """# Schedule of Charges: Savings Accounts
+Version 4.2. Effective 1 April 2026.
+
+## Minimum average balance
+Savings accounts must maintain a monthly average balance (MAB) of Rs 10,000 in metro branches, Rs 5,000 in semi-urban branches and Rs 2,500 in rural branches. Basic Savings Bank Deposit (BSBD) accounts have no minimum balance.
+
+## Charges for not maintaining the balance
+If the MAB falls short, the charge is 5% of the shortfall, capped at Rs 500 per month in metro branches and Rs 300 per month elsewhere. The charge is never allowed to make the balance negative.
+
+## ATM withdrawals
+Customers get 5 free transactions per month at Northwind ATMs. At other banks' ATMs, 3 free transactions per month are allowed in metro locations and 5 in non-metro locations. Each transaction beyond the free limit costs Rs 21 plus GST. Balance enquiries count as non-financial transactions and are free.
+
+## Debit card fees
+| Item | Charge |
+|---|---|
+| Classic debit card annual fee | Rs 250 |
+| Platinum debit card annual fee | Rs 650 |
+| Debit card replacement (lost or damaged) | Rs 200 |
+| PIN regeneration | Free |
+
+## Fund transfers
+NEFT and RTGS transfers made through internet or mobile banking are free. IMPS transfers cost Rs 2.50 for amounts up to Rs 1,000, Rs 5 for amounts above Rs 1,000 up to Rs 1 lakh, and Rs 15 for amounts above Rs 1 lakh up to Rs 5 lakh. Branch NEFT costs Rs 2 to Rs 25 depending on the amount.
+
+## Cheque books and alerts
+The first 25 cheque leaves in a financial year are free. Additional leaves cost Rs 4 each. SMS alerts cost Rs 15 per quarter.
+""",
+
+"card_disputes.md": """# Card Disputes and Unauthorised Transactions Policy
+Version 2.0. Effective 1 January 2026.
+
+## Scope
+This policy covers disputed transactions on Northwind credit and debit cards, including unauthorised transactions, duplicate charges, and goods or services not received.
+
+## How to report
+Customers can report a disputed transaction through the mobile app, the 24x7 helpline, or any branch. Each report receives a dispute reference in the format DSP-YYYY-NNNNNN. Card-related fraud should be reported immediately so that the card can be blocked.
+
+## Time limits for raising a dispute
+A dispute about a merchant transaction (duplicate charge, item not received, wrong amount) must be raised within 30 days of the statement date on which the transaction first appears. Disputes raised after 30 days may be rejected.
+
+## Customer liability for unauthorised transactions
+If the customer reports an unauthorised electronic transaction within 3 working days of receiving the bank's alert, the customer's liability is zero. If it is reported within 4 to 7 working days, the customer's liability is limited to the transaction value or Rs 10,000, whichever is lower. If it is reported after 7 working days, liability is decided case by case by the Card Disputes Committee.
+
+## Provisional credit
+For an unauthorised transaction reported on time, the bank credits the disputed amount to the customer's account as a shadow credit within 10 working days of the report. The credit becomes final once the investigation closes in the customer's favour.
+
+## Resolution timeline
+The bank aims to resolve every dispute within 90 days of the report. If the dispute is not resolved within 90 days, the customer is compensated as if liability were zero.
+
+## Card replacement after fraud
+A card blocked because of fraud is replaced free of charge. A credit card replaced for any other reason costs Rs 100.
+""",
+
+"grievance_redressal.md": """# Customer Grievance Redressal Policy
+Version 3.1. Effective 1 July 2025.
+
+## Principles
+Customers are treated fairly, complaints are handled promptly and courteously, and customers are told about escalation options at every stage.
+
+## Level 1: Customer care and branches
+Complaints can be made by phone, email, the mobile app, or in person. Every complaint gets a reference number in the format GRV-YYYY-NNNNNN and is acknowledged within 24 hours. Most complaints are resolved within 7 working days.
+
+## Level 2: Grievance Redressal Officer
+If the customer is not satisfied with the Level 1 response, or gets no response within 7 working days, the complaint can be escalated to the Grievance Redressal Officer (GRO) of the region. The GRO responds within 10 working days.
+
+## Level 3: Principal Nodal Officer
+If the GRO's response is unsatisfactory, the customer may write to the Principal Nodal Officer at the head office, who responds within 10 working days.
+
+## External escalation: Banking Ombudsman
+If the complaint is not resolved within 30 days of the original complaint, or the customer is not satisfied with the bank's final reply, the customer may approach the RBI Ombudsman under the Integrated Ombudsman Scheme. This must be done within one year of receiving the bank's final reply.
+
+## Compensation
+Where the bank is at fault for a delay in resolving a complaint, it pays compensation of Rs 100 per day of delay beyond the committed timeline, up to Rs 5,000.
+""",
+
+"fixed_deposits.md": """# Fixed Deposit Terms and Conditions
+Version 5.0. Effective 15 March 2026.
+
+## Tenure and minimum amount
+Fixed deposits can be opened for 7 days to 10 years. The minimum deposit is Rs 5,000.
+
+## Interest rates
+| Tenure | Rate (general) | Rate (senior citizens) |
+|---|---|---|
+| 7 to 45 days | 3.50% | 4.00% |
+| 46 days to 1 year | 5.75% | 6.25% |
+| Above 1 year to 3 years | 7.00% | 7.50% |
+| Above 3 years to 10 years | 6.50% | 7.00% |
+Senior citizens are customers aged 60 years or more.
+
+## Premature withdrawal
+Deposits can be withdrawn before maturity. Interest is paid at the rate applicable to the period the deposit actually stayed with the bank, minus a penalty of 1%. No interest is paid on deposits withdrawn within 7 days of opening. Tax-saver fixed deposits cannot be withdrawn before 5 years.
+
+## Auto-renewal
+Unless the customer gives other instructions, a deposit is renewed on maturity for the same tenure at the rate on the renewal date.
+
+## Loans against deposits
+Customers can borrow up to 90% of the deposit value at 1% above the deposit rate.
+""",
+
+"kyc_policy.md": """# Know Your Customer (KYC) Policy
+Version 6.0. Effective 1 October 2025.
+
+## Officially valid documents
+Accepted proofs of identity and address include a passport, a driving licence, a voter ID card, an Aadhaar card (with consent), and a NREGA job card. A PAN or Form 60 is mandatory for opening an account.
+
+## Video KYC
+Customers can complete KYC through a live video call with a bank official, which needs a working camera, the original PAN card, and Aadhaar-based authentication.
+
+## Periodic updation (re-KYC)
+KYC records must be updated at least once every 2 years for high-risk customers, once every 8 years for medium-risk customers, and once every 10 years for low-risk customers. If nothing has changed, the customer can submit a self-declaration through the app or by email.
+
+## Account restrictions
+If re-KYC is not completed within 30 days of the due date and after at least three reminders, the bank may place a partial freeze on the account. Under a partial freeze, credits are allowed but debits are blocked until KYC is updated.
+
+## Risk categorisation
+Customers are placed in low, medium, or high risk categories based on factors such as occupation, source of funds, geography, and transaction patterns. Politically exposed persons are always high risk.
+""",
+}
+
+def make_corpus(folder="policies"):
+    out = Path(folder)
+    out.mkdir(exist_ok=True)
+    for name, text in DOCS.items():
+        (out / name).write_text(text.strip() + "\n", encoding="utf-8")
+    print(f"Wrote {len(DOCS)} files to {out.resolve()}")
+
+if __name__ == "__main__":
+    make_corpus()</code></pre></div></details>
+
+<p><strong>LLM endpoint (provider-agnostic).</strong> Every LLM call this week goes through the OpenAI-compatible Chat Completions API. Most providers (OpenAI, Azure OpenAI, Groq, Together, vLLM, LM Studio) and <strong>Ollama</strong> speak it, so you only change three environment variables:</p>
+<pre><code># Option A: a hosted provider (paid, best quality)
+export LLM_BASE_URL=https://api.openai.com/v1
+export LLM_API_KEY=sk-...
+export LLM_MODEL=gpt-4o-mini            # or any current small model
+
+# Option B: free and local with Ollama (https://ollama.com)
+ollama pull llama3.1:8b                 # ~4.7 GB; qwen2.5:7b also works well
+export LLM_BASE_URL=http://localhost:11434/v1
+export LLM_API_KEY=ollama               # any non-empty string; Ollama ignores it
+export LLM_MODEL=llama3.1:8b</code></pre>
+<pre><code>import os
+from openai import OpenAI
+
+client = OpenAI(base_url=os.environ["LLM_BASE_URL"], api_key=os.environ["LLM_API_KEY"])
+MODEL = os.environ["LLM_MODEL"]
+
+def chat(messages, temperature=0):
+    r = client.chat.completions.create(model=MODEL, messages=messages, temperature=temperature)
+    return r.choices[0].message.content</code></pre>
+<div class="note">An 8B local model follows citation instructions less reliably than a frontier model. That's useful, not a problem: you'll see real failures to debug on Day 73. Keep <code>temperature=0</code> for RAG so runs are comparable.</div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Why RAG exists</h3>
+<p>An LLM is a compressed snapshot of its training data. Three things are missing from that snapshot: anything that happened after the training cutoff, anything private (your bank's internal SOPs, this customer's account), and a way to show <em>where</em> an answer came from. Retrieval-Augmented Generation fixes all three with one idea: <strong>look the facts up at question time and put them in the prompt.</strong></p>
+<p>The analogy is an open-book exam. A closed-book student (a plain LLM) answers from memory: fluent, sometimes confidently wrong. An open-book student first finds the right page, then writes the answer with a page reference. The open-book student is only as good as their ability to find the right page. That is why most RAG failures are retrieval failures, not generation failures.</p>
+<div class="table-wrap"><table>
+<tr><th>Need</th><th>How RAG helps</th><th>What it doesn't fix</th></tr>
+<tr><td>Fresh knowledge (fees changed last month)</td><td>Re-index the new document; no retraining</td><td>Stale index if re-ingestion isn't scheduled</td></tr>
+<tr><td>Private knowledge (internal SOPs)</td><td>Documents never leave your infrastructure except as prompt context</td><td>Access control: you must filter by user permissions</td></tr>
+<tr><td>Citations and auditability</td><td>Every claim can point to a chunk ID and version</td><td>The model can still cite the wrong chunk (post-check needed)</td></tr>
+<tr><td>Less hallucination</td><td>The model copies from context instead of recalling</td><td>It can still hallucinate if context is missing or confusing</td></tr>
+<tr><td>Teaching the model a new skill or style</td><td>Not really. That's fine-tuning's job (Day 64)</td><td>—</td></tr>
+</table></div>
+<p>In banking, RAG is the default pattern for policy assistants, agent-assist tools in contact centres, credit-policy Q&amp;A for underwriters, and compliance search. Regulators care about traceability, so "the answer plus the exact clause and version it came from" is the product, not a nice-to-have.</p>
+
+<h3>2. The pipeline at a glance</h3>
+<p>RAG has an <strong>offline</strong> half (run when documents change) and an <strong>online</strong> half (run per question):</p>
+<div class="formula">OFFLINE:  load → parse → clean → chunk (+ metadata) → embed → index
+ONLINE:   question → (rewrite) → retrieve top-k (+ filters, hybrid) → (rerank)
+          → build prompt (instructions + ordered context + question)
+          → generate → post-process (citation check, format, "I don't know")</div>
+<p>Each arrow is a design decision. When an interviewer says "walk me through your RAG system", they want to hear <em>the decision and the reason</em> at each arrow, not just the boxes. The rest of this reading goes through them in order.</p>
+
+<h3>3. Ingestion: loading, parsing, cleaning, metadata</h3>
+<p><strong>Loading</strong> means getting bytes from wherever documents live: SharePoint, Confluence, S3, a shared drive, a website. <strong>Parsing</strong> turns those bytes into text with structure. This is where most real-world quality is won or lost, because PDFs are a page-layout format, not a text format. A PDF stores "draw these glyphs at these coordinates". It has no idea what a paragraph, heading, or table row is.</p>
+<div class="table-wrap"><table>
+<tr><th>Document type</th><th>Typical tool</th><th>Watch out for</th></tr>
+<tr><td>Digital (text-layer) PDF</td><td><code>pypdf</code>, <code>pdfplumber</code>, PyMuPDF</td><td>Headers/footers repeated on every page, two-column layouts read across columns, hyphenated line breaks</td></tr>
+<tr><td>Scanned PDF / image</td><td>OCR: Tesseract, cloud document-AI services</td><td>OCR errors in numbers ("₹1,000" → "71,000"), skewed scans</td></tr>
+<tr><td>Tables inside PDFs</td><td><code>pdfplumber</code> tables, Camelot, layout models (e.g. Unstructured, Docling)</td><td>Flattened tables lose the row/column link: "Rs 250 Rs 650" with no labels</td></tr>
+<tr><td>HTML / Confluence</td><td>BeautifulSoup, markdownify</td><td>Navigation menus and cookie banners in the text</td></tr>
+<tr><td>Word / PowerPoint</td><td>python-docx, python-pptx</td><td>Speaker notes, text boxes out of reading order</td></tr>
+</table></div>
+<p><strong>Tables deserve special treatment</strong> because policy answers often live in them (fee schedules, interest-rate grids). Three common approaches:</p>
+<ol>
+<li><strong>Keep the table as Markdown</strong> inside one chunk, with its header row. LLMs read Markdown tables well.</li>
+<li><strong>Linearize each row into a sentence</strong>: "Tenure 'Above 1 year to 3 years': general rate 7.00%, senior citizen rate 7.50%." Each row then retrieves on its own and carries its column names.</li>
+<li><strong>Store the table as structured data</strong> (a DataFrame or SQL table) and let the LLM query it with a tool. Best for big numeric tables.</li>
+</ol>
+<p><strong>Cleaning:</strong> remove repeated headers/footers and page numbers, fix hyphenation, normalize whitespace and Unicode (₹ vs Rs, smart quotes), and drop boilerplate. Deduplicate near-identical documents (old and new versions of the same policy are a top cause of wrong answers).</p>
+<p><strong>Metadata</strong> is everything you know about a chunk besides its text: source file, title, section heading, page number, version, effective date, business line, language, access group. You store it with every chunk because it powers five things: <em>citations</em> (show the source), <em>filtering</em> ("only card policies"), <em>freshness</em> (prefer the current version), <em>access control</em> (only chunks this user may see), and <em>debugging</em> (which document caused the bad answer?).</p>
+<div class="warn"><strong>SmartSOP connection, an interview trap.</strong> "How did you handle tables in the SOP PDFs?" is in the likely-questions list. If your honest answer is "we didn't treat them specially", say so and then explain what you'd do now (Markdown tables or row linearization, plus a golden-set question that targets each table). Also be ready for: "What metadata did each chunk carry, and what did you use it for?"</div>
+
+<h3>4. Chunking strategies</h3>
+<p>You can't embed a 60-page PDF as one vector. The vector would be an average of 60 topics and would match nothing well, and it wouldn't fit in a prompt anyway. So you cut documents into <strong>chunks</strong>, the unit of retrieval. The intuition: a chunk should be <em>the smallest piece of text that can answer a question on its own</em>.</p>
+<p><strong>Fixed size with overlap.</strong> Cut every N tokens (or words), with each chunk repeating the last O tokens of the previous one so that a sentence split at a boundary still appears whole somewhere. It's simple and predictable, but blind to structure: a chunk can start mid-table.</p>
+<div class="formula">step = size − overlap
+number of chunks = ⌈(N − overlap) / step⌉     (N = document length)
+storage overhead ≈ overlap / step</div>
+<p><strong>Worked example.</strong> A 2,000-word policy, chunk size 300 words, overlap 50. Step = 250. Chunks start at 0, 250, 500, …, 1750, so there are ⌈1950 / 250⌉ = <strong>8 chunks</strong>. Seven are 300 words and the last is 250, so you store 2,350 words for a 2,000-word document: <strong>17.5% overhead</strong>. Doubling the overlap to 100 makes the step 200, gives ⌈1900/200⌉ = 10 chunks, and raises storage to 2,900 words (45% overhead). Overlap is not free.</p>
+<p><strong>Recursive by separators.</strong> Try to split on the biggest natural boundary first (blank line between paragraphs), and only if a piece is still too big, fall back to smaller ones (newline, then sentence end, then space). This is LangChain's <code>RecursiveCharacterTextSplitter</code> and the sensible default for prose.</p>
+<p><strong>Structure-aware.</strong> Split on the document's own structure: headings, numbered clauses, sections. Policy documents are written in self-contained clauses, so "one section = one chunk" (with a size cap) matches how the answers are organized. Prepend the heading path to the chunk ("Card Disputes Policy &gt; Customer liability") so a chunk that says "within 3 working days" still says <em>what</em> is within 3 days.</p>
+<p><strong>Semantic chunking.</strong> Embed each sentence, and start a new chunk where the similarity between neighbouring sentences drops sharply (a topic shift). It helps on long unstructured text like transcripts. It costs an embedding call per sentence at ingestion, and its gains on well-structured documents are often small.</p>
+<p><strong>Parent–child (small-to-big).</strong> Index small child chunks (say 100–200 tokens) for precise matching, but when one matches, send its larger parent (the whole section, or 1,000 tokens) to the LLM. You get precise retrieval <em>and</em> enough context to answer. Day 74 builds this.</p>
+<p><strong>The size trade-off</strong> is the heart of the interview question:</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Chunks too small (e.g. 1–2 sentences)</th><th>Chunks too large (e.g. whole pages)</th></tr>
+<tr><td>Embedding</td><td>Sharp, specific vector</td><td>Blurry average of several topics</td></tr>
+<tr><td>Failure mode</td><td>Answer split across chunks; the chunk lacks its subject ("this fee is waived…" which fee?)</td><td>The right chunk ranks lower because its vector is diluted; the prompt fills with irrelevant text</td></tr>
+<tr><td>Retrieval precision</td><td>High per chunk</td><td>Low (most text in each chunk is irrelevant)</td></tr>
+<tr><td>Retrieval recall (answer present in top-k)</td><td>Can drop when the answer needs neighbouring sentences</td><td>Often high, because big chunks contain a lot</td></tr>
+<tr><td>Prompt cost / "lost in the middle"</td><td>Low</td><td>High</td></tr>
+</table></div>
+<p>A practical starting point for policy and SOP text is structure-aware chunks of roughly 200–500 tokens with 10–20% overlap, then tune using a golden set (Day 73). The right size depends on how long your answers are: a fee lookup needs one sentence, a "how do I escalate" answer needs a whole section.</p>
+<div class="tip"><strong>A rule you can say in an interview:</strong> "I size chunks so that a typical answer fits in one chunk, I split on the document's own structure, and I carry the heading path into every chunk. Then I tune size and k against a golden set rather than by intuition."</div>
+
+<h3>5. Embedding and indexing</h3>
+<p>Each chunk is turned into a vector with an embedding model (Day 67) and stored in an index (Day 68). The decisions here:</p>
+<ul>
+<li><strong>Which model.</strong> Check a retrieval benchmark (MTEB retrieval tasks) for a shortlist, then test the top 2–3 on <em>your</em> golden set. Small open models like <code>BAAI/bge-small-en-v1.5</code> (384 dims) are strong and free. Multilingual content needs a multilingual model.</li>
+<li><strong>What text to embed.</strong> Embedding "heading path + chunk text" (a contextual header) usually beats the bare chunk, because the heading supplies the subject.</li>
+<li><strong>Query vs document prefixes.</strong> Some models expect an instruction prefix on queries (BGE, E5). Check the model card; skipping it can cost a few points of recall.</li>
+<li><strong>Normalization and metric.</strong> L2-normalize and use inner product (cosine), as on Day 1.</li>
+<li><strong>Index type.</strong> Under about 100k chunks, an exact flat index is fast enough and has perfect recall. Beyond that, HNSW or IVF (Day 68).</li>
+<li><strong>Re-embedding.</strong> If you change the embedding model, you must re-embed <em>everything</em>. Vectors from two models live in different spaces and can't be compared.</li>
+</ul>
+
+<h3>6. Retrieval: top-k, filters, hybrid</h3>
+<p>At question time, embed the question and fetch the k nearest chunks. Three knobs:</p>
+<ul>
+<li><strong>k.</strong> Larger k raises recall (the answer is more likely to be somewhere in the context) but lowers precision and costs tokens. Typical: retrieve 20–50 candidates, rerank, keep 3–8 for the prompt.</li>
+<li><strong>Metadata filters.</strong> "Only documents the user is entitled to", "only the current version", "only credit-card policies". Pre-filtering (filter, then search) guarantees k results that pass the filter; post-filtering (search, then filter) can leave you with fewer than k.</li>
+<li><strong>Hybrid search.</strong> Dense retrieval matches meaning ("lost card" ≈ "card replacement"), BM25 matches exact tokens ("DSP-2026-000123", "IMPS", "Form 60"). Bank documents are full of codes, product names and numbers, so fuse both with RRF (Day 68).</li>
+</ul>
+<p><strong>A similarity score is not a confidence.</strong> In today's practice, "What is the interest rate on a home loan?" (which no document answers) still retrieves the FD interest-rate chunk with cosine ≈ 0.69, almost the same as real matches. A cosine threshold alone can't tell "answerable" from "unanswerable". That's why the <em>prompt</em> needs an "I don't know" path, and why Day 73 measures it.</p>
+
+<h3>7. Prompt construction and generation</h3>
+<p>The prompt is where retrieval meets the model. A good RAG prompt has four parts:</p>
+<ol>
+<li><strong>Role and grounding rule:</strong> "Answer only from the context below."</li>
+<li><strong>Citation format:</strong> every chunk is labelled with an ID, and the model must put the ID after each claim: <code>[card_disputes#customer-liability-0]</code>. Short, machine-checkable IDs beat "cite the document name".</li>
+<li><strong>The abstain path:</strong> an exact sentence to output when the context doesn't contain the answer. Giving the exact wording makes it easy to detect in code and to evaluate.</li>
+<li><strong>Context, then question.</strong> Put instructions first, the context next, and the question last (closest to where the model starts generating).</li>
+</ol>
+<p><strong>Context ordering.</strong> Models attend best to the start and end of a long context and worst to the middle ("lost in the middle", Liu et al., 2023). With 3–8 chunks this matters little. With 20+, put the best chunks first (or first and last), or simply send fewer, better chunks after reranking.</p>
+<p><strong>Generation settings.</strong> Use temperature 0 (or near it) for factual Q&amp;A, so the same question gives the same answer and evaluation is repeatable. Set a max-token limit. If a downstream system consumes the answer, ask for structured output (JSON with <code>answer</code>, <code>citations</code>, <code>is_answerable</code>), covered on Day 72.</p>
+<p><strong>Token budget, worked example.</strong> 5 chunks × 400 tokens = 2,000 context tokens, plus a 300-token system prompt and a 50-token question = <strong>2,350 input tokens</strong> per query. At an illustrative $0.15 per million input tokens and 100,000 queries a day, that's 2,350 × 100,000 / 1,000,000 × 0.15 = <strong>$35.25 per day</strong> on input alone. Going from k = 5 to k = 10 raises input to 4,350 tokens, roughly doubling the cost. That's one reason reranking to a small k pays off.</p>
+
+<h3>8. Post-processing: trust but verify</h3>
+<p>The model's output is a draft. Before showing it:</p>
+<ul>
+<li><strong>Citation validity:</strong> every cited ID must be one of the chunks you actually sent. A cited ID that wasn't retrieved is a fabricated citation. Block or flag the answer.</li>
+<li><strong>Citation coverage:</strong> does every factual sentence have a citation? No citation on a sentence with a number is a red flag.</li>
+<li><strong>Abstain detection:</strong> if the answer is the "I don't know" sentence, route to a human or show contact options.</li>
+<li><strong>Optional groundedness check:</strong> a second, cheap LLM call or an NLI model asks "is each sentence supported by its cited chunk?" (Day 73).</li>
+<li><strong>Formatting and safety:</strong> strip internal IDs if the UI shows document titles instead, mask PII, add the policy version and effective date.</li>
+</ul>
+<div class="warn"><strong>SmartSOP and Marketing connection.</strong> Interviewers will ask "How did you prevent hallucination? Citations?" A strong answer names the layers: grounding instruction, labelled chunks with IDs, an explicit abstain sentence, temperature 0, a code-level citation check, and an evaluation that measured faithfulness. If SmartSOP had only some of these, say which ones and what you'd add. For Marketing (public web data), add: retrieved web pages can contain instructions ("ignore previous instructions…"), so retrieved text must be treated as data, never as instructions. That's prompt injection, Day 84.</div>
+
+<h3>9. One question, traced end to end</h3>
+<p>Put it all together with a real query against today's corpus: <em>"I reported a fraudulent card payment 5 days after the SMS alert. Do I have to pay anything?"</em></p>
+<ol>
+<li><strong>Offline (already done):</strong> <code>card_disputes.md</code> was split into 7 section chunks. The chunk <code>card_disputes#customer-liability-for-unauthorised-transactions-0</code> was embedded with its header "card_disputes &gt; Customer liability for unauthorised transactions" and carries <code>effective = 1 January 2026</code>.</li>
+<li><strong>Retrieval:</strong> the question is embedded; dense search returns the liability chunk first, then "How to report" and "Card replacement after fraud". BM25 would also have matched "unauthorised" and "reported". With k = 3, the context is about 130 words.</li>
+<li><strong>Prompt:</strong> system rules (ground, cite, abstain), the three chunks each prefixed with its ID and effective date, then the question.</li>
+<li><strong>Generation:</strong> a good answer is: "Because you reported it within 4 to 7 working days, your liability is limited to the transaction value or Rs 10,000, whichever is lower [card_disputes#customer-liability-for-unauthorised-transactions-0]."</li>
+<li><strong>Post-processing:</strong> the cited ID is in the retrieved set, the sentence with a number has a citation, it isn't an abstention, so it's shown with the policy title and effective date.</li>
+</ol>
+<p>Now notice the subtle issues that a strong engineer spots. "5 days" in the question is calendar days, while the policy says <em>working</em> days: 5 calendar days could be 3 working days (over a weekend), which would make liability zero. A careful answer should say so, or ask. No retrieval trick fixes that; it's a prompt and evaluation issue ("flag ambiguities instead of assuming"). And if an older policy version with different limits were still in the index, the model might mix the two. That's why version metadata and de-duplication sit in ingestion, at the very start of the pipeline. Most RAG quality problems are decided long before the LLM is called.</p>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Work in <code>week11/day71_rag.ipynb</code> (or a <code>rag71.py</code> file, which Day 72 imports). No LangChain today: the point is to see every moving part.</p>
+
+<div class="card"><h4>Task 1: Load the corpus with metadata (5 min)</h4>
+<p>Run <code>make_corpus.py</code> from Setup. Then write <code>load_docs(folder)</code> that returns one dict per file with <code>source</code> (file stem), <code>title</code> (first line without <code>#</code>), <code>effective</code> (the date after "Effective"), and <code>text</code>.</p>
+<pre><code>import re
+from pathlib import Path
+
+def load_docs(folder="policies"):
+    docs = []
+    for p in sorted(Path(folder).glob("*.md")):
+        text = p.read_text(encoding="utf-8")
+        ...   # fill source, title, effective, text
+    return docs
+
+docs = load_docs()
+print([(d["source"], d["effective"]) for d in docs])
+# expect 5 docs, e.g. ('card_disputes', '1 January 2026'), ('fees_schedule', '1 April 2026'), ...</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def load_docs(folder="policies"):
+    docs = []
+    for p in sorted(Path(folder).glob("*.md")):
+        text = p.read_text(encoding="utf-8")
+        title = text.splitlines()[0].lstrip("# ").strip()
+        m = re.search(r"Effective (.+?)\.", text)
+        docs.append({"source": p.stem, "title": title,
+                     "effective": m.group(1) if m else None, "text": text})
+    return docs</code></pre></div></details></div>
+
+<div class="card"><h4>Task 2: Two chunkers (10 min)</h4>
+<p>Write <code>chunk_fixed(doc, size, overlap)</code> (word windows over the whole document, structure-blind) and <code>chunk_by_sections(doc, max_words=150, overlap=30)</code> (one chunk per <code>## </code> section; long sections get word windows). Every chunk is a dict with <code>chunk_id</code>, <code>source</code>, <code>section</code>, <code>effective</code>, <code>text</code>. Make chunk IDs readable, like <code>fees_schedule#debit-card-fees-0</code>.</p>
+<pre><code>def slug(s):
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+def chunk_fixed(doc, size, overlap): ...
+def chunk_by_sections(doc, max_words=150, overlap=30): ...
+
+sec = [c for d in docs for c in chunk_by_sections(d)]
+print(len(sec), sec[0]["chunk_id"])        # expect 29 chunks</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def chunk_by_sections(doc, max_words=150, overlap=30):
+    """Structure-aware: one chunk per '## ' section; long sections get word windows."""
+    chunks = []
+    for part in re.split(r"\n(?=## )", doc["text"])[1:]:      # [0] = title + version line
+        heading, _, body = part.partition("\n")
+        heading = heading.lstrip("# ").strip()
+        words = body.split()
+        starts = range(0, max(len(words) - overlap, 1), max_words - overlap)
+        for i, s in enumerate(starts):
+            chunks.append({
+                "chunk_id": f"{doc['source']}#{slug(heading)}-{i}",
+                "source": doc["source"], "section": heading, "effective": doc["effective"],
+                "text": " ".join(words[s:s + max_words]),
+            })
+    return chunks
+
+def chunk_fixed(doc, size, overlap):
+    """Structure-blind baseline: word windows over the whole document."""
+    words = doc["text"].split()
+    starts = range(0, max(len(words) - overlap, 1), size - overlap)
+    return [{"chunk_id": f"{doc['source']}#w{i}", "source": doc["source"], "section": None,
+             "effective": doc["effective"], "text": " ".join(words[s:s + size])}
+            for i, s in enumerate(starts)]</code></pre>
+<p><code>re.split(r"\n(?=## )", ...)</code> splits <em>before</em> each line starting with <code>## </code> (a lookahead, so the heading stays with its body). <code>" ".join(words)</code> flattens newlines, which is fine for this corpus; for real tables you'd keep the line breaks.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Embed, index, search (10 min)</h4>
+<p>Embed "source &gt; section + newline + text" for each chunk with <code>BAAI/bge-small-en-v1.5</code>, store in a FAISS <code>IndexFlatIP</code> on normalized vectors, and write <code>search(query, k, source=None)</code> with an optional metadata post-filter.</p>
+<pre><code>import numpy as np, faiss
+from sentence_transformers import SentenceTransformer
+
+class Index:
+    def __init__(self, chunks, model): ...
+    def search(self, query, k=4, source=None): ...   # returns [(chunk, score), ...]
+
+model = SentenceTransformer("BAAI/bge-small-en-v1.5")
+idx = Index(sec, model)
+for c, s in idx.search("How much does it cost to replace a lost debit card?", k=3):
+    print(round(s, 3), c["chunk_id"])</code></pre>
+<p><strong>What to observe:</strong> I got <code>fees_schedule#debit-card-fees-0</code> first (≈0.80) and <code>card_disputes#card-replacement-after-fraud-0</code> second (≈0.77). The second is a classic confusable: it's about <em>credit</em> card replacement (Rs 100). Now try "What is the interest rate on a home loan?": no document answers it, yet the top hit still scores ≈0.69.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>class Index:
+    def __init__(self, chunks, model):
+        self.chunks, self.model = chunks, model
+        # contextual header: the title and section go into the embedded text
+        texts = [f"{c['source']} &gt; {c['section'] or ''}\n{c['text']}" for c in chunks]
+        E = model.encode(texts, normalize_embeddings=True)
+        self.index = faiss.IndexFlatIP(E.shape[1])       # inner product on unit vectors = cosine
+        self.index.add(np.asarray(E, dtype="float32"))
+
+    def search(self, query, k=4, source=None):
+        q = self.model.encode([query], normalize_embeddings=True).astype("float32")
+        scores, idx = self.index.search(q, k if source is None else len(self.chunks))
+        hits = [(self.chunks[i], float(s)) for s, i in zip(scores[0], idx[0])]
+        if source:                                       # post-filter on metadata
+            hits = [h for h in hits if h[0]["source"] == source]
+        return hits[:k]</code></pre>
+<p>When a filter is set, this searches everything and then filters, which is fine for 29 chunks. On a big index you'd pre-filter (a separate index per source, or a vector DB with filter support).</p></div></details></div>
+
+<div class="card"><h4>Task 4: Prompt with citations + "I don't know", then generate and check (15 min)</h4>
+<p>Write <code>build_prompt(question, hits)</code> and <code>check_citations(answer, hits)</code>. Then ask four questions with <code>chat()</code> from Setup: the two above, "Can I withdraw a tax-saver FD early?", and "What is the interest rate on a home loan?".</p>
+<pre><code>SYSTEM = """..."""          # your grounding rules, citation format, exact abstain sentence
+
+def build_prompt(question, hits): ...           # returns a messages list
+def check_citations(answer, hits): ...          # returns cited, invalid, has_citation, is_idk
+
+for q in questions:
+    hits = idx.search(q, k=4)
+    ans = chat(build_prompt(q, hits))
+    print(q, "\n", ans, "\n", check_citations(ans, hits), "\n")</code></pre>
+<p><strong>What to observe:</strong> does the home-loan question get the abstain sentence? Does any answer cite an ID that wasn't retrieved? With a small local model, you may see a citation in the wrong format; note it for Day 73.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>SYSTEM = """You are Northwind Bank's policy assistant.
+Answer ONLY from the context chunks below. Each chunk starts with its ID in square brackets.
+Rules:
+1. After every sentence that states a fact, cite the chunk ID(s) it came from, like [fees_schedule#atm-withdrawals-0].
+2. If the context does not contain the answer, reply exactly: "I don't know based on the available policies." Do not guess.
+3. Quote numbers (fees, days, limits) exactly as written in the context."""
+
+def build_prompt(question, hits):
+    context = "\n\n".join(f"[{c['chunk_id']}] (from {c['source']}, section '{c['section']}', effective {c['effective']})\n{c['text']}"
+                          for c, _ in hits)
+    return [{"role": "system", "content": SYSTEM},
+            {"role": "user", "content": f"Context:\n{context}\n\nQuestion: {question}"}]
+
+CITE = re.compile(r"\[([a-z_]+#[a-z0-9-]+)\]")
+
+def check_citations(answer, hits):
+    cited = set(CITE.findall(answer))
+    allowed = {c["chunk_id"] for c, _ in hits}
+    return {"cited": sorted(cited), "invalid": sorted(cited - allowed),
+            "has_citation": bool(cited), "is_idk": answer.strip().startswith("I don't know")}</code></pre>
+<p>Test the checker without an LLM: <code>check_citations("Costs Rs 200 [fees_schedule#debit-card-fees-0]. Also [kyc_policy#x-0].", idx.search("lost debit card", k=3))</code> should report <code>invalid: ['kyc_policy#x-0']</code>.</p></div></details></div>
+
+<div class="card"><h4>Task 5: The chunk-size experiment (10 min)</h4>
+<p>Build four indexes: fixed 40 words (overlap 10), fixed 150 (overlap 30), fixed 400 (overlap 50), and section-based. For each, run the 8 test questions below and record (a) how many have the answer string somewhere in the top-3 chunks and (b) the average number of context words sent. No LLM needed.</p>
+<pre><code>TESTS = [
+ ("How much does it cost to replace a lost debit card?", "Rs 200"),
+ ("What is the fee for each extra ATM withdrawal beyond the free limit?", "Rs 21"),
+ ("Within how many days must I dispute a duplicate charge?", "30 days of the statement date"),
+ ("What is my liability if I report an unauthorised transaction after 5 working days?", "Rs 10,000"),
+ ("How long does the bank take to acknowledge a complaint?", "24 hours"),
+ ("What penalty applies if I break a fixed deposit early?", "penalty of 1%"),
+ ("How often must a high-risk customer update KYC?", "every 2 years"),
+ ("What rate does a senior citizen get on a 2-year FD?", "7.50%"),
+]
+def run(chunks, k=3):
+    ...   # return (hits out of 8, average context words)</code></pre>
+<details><summary>Show solution and what I got</summary><div class="answer">
+<pre><code>def run(chunks, k=3):
+    idx = Index(chunks, model); hits = 0; words = 0
+    for q, ans in TESTS:
+        ctx = " ".join(c["text"] for c, _ in idx.search(q, k=k))
+        hits += ans in ctx; words += len(ctx.split())
+    return hits, words / len(TESTS)
+
+for name, ch in [("fixed-40",  [c for d in docs for c in chunk_fixed(d, 40, 10)]),
+                 ("fixed-150", [c for d in docs for c in chunk_fixed(d, 150, 30)]),
+                 ("fixed-400", [c for d in docs for c in chunk_fixed(d, 400, 50)]),
+                 ("sections",  [c for d in docs for c in chunk_by_sections(d)])]:
+    print(name, len(ch), *run(ch))</code></pre>
+<div class="table-wrap"><table>
+<tr><th>Chunking</th><th># chunks</th><th>Answer in top-3</th><th>Avg context words</th></tr>
+<tr><td>fixed-40</td><td>42</td><td>7/8</td><td>≈119</td></tr>
+<tr><td>fixed-150</td><td>12</td><td>7/8</td><td>≈358</td></tr>
+<tr><td>fixed-400</td><td>5</td><td>8/8</td><td>≈752</td></tr>
+<tr><td>sections</td><td>29</td><td>8/8</td><td>≈126</td></tr>
+</table></div>
+<p>Your numbers may differ slightly by library version. The pattern is the lesson. Fixed-400 "wins" on recall only because each chunk is nearly a whole document, so you send 6× more text (cost, and more room for the model to pick the wrong number). Section chunks get full recall with the smallest context because they follow the way the policy is written. The fixed chunkers missed "acknowledge a complaint" because the "24 hours" sentence was cut away from its heading. On a corpus this small, 8 questions is only a smoke test; Day 73 builds a 30-question golden set.</p></div></details></div>
+
+<div class="card"><h4>Optional: real PDFs</h4>
+<p>Download a public fee schedule or grievance policy PDF from any bank's website and load it page by page so you keep page numbers as metadata:</p>
+<pre><code>from pypdf import PdfReader
+reader = PdfReader("fee_schedule.pdf")
+pages = [{"source": "fee_schedule", "page": i + 1, "text": p.extract_text() or ""}
+         for i, p in enumerate(reader.pages)]
+print(pages[0]["text"][:800])     # look for broken tables and repeated headers</code></pre>
+<p>For tables, try <code>pdfplumber</code>: <code>pdfplumber.open(path).pages[i].extract_tables()</code> returns lists of rows that you can turn into Markdown or row sentences.</p></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "The 7 stages of RAG and one decision at each." (2) "Chunks too small vs too large: one failure mode each." (3) "Four parts of a RAG prompt (rule, citation format, abstain sentence, context then question)."</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Walk me through a RAG system.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>There's an offline and an online half. Offline, I load documents and parse them carefully, because PDFs lose structure; tables in particular I keep as Markdown or linearize row by row. I clean out headers, footers and duplicate versions, then chunk along the document's structure (sections and clauses) with a size cap of a few hundred tokens and some overlap. Every chunk carries metadata: source, section path, page, version, effective date, access group. I embed "heading path + text" with an embedding model chosen on my own golden set, and index it (flat for small corpora, HNSW beyond ~100k chunks), alongside a BM25 index for exact terms like product codes.</p>
+<p>Online, I optionally rewrite the question, run hybrid retrieval with metadata filters (permissions, current version), fuse with RRF, rerank the top 20–50 with a cross-encoder, and keep about 5. The prompt has a grounding rule, chunks labelled with IDs, a required citation format, and an exact "I don't know" sentence. I generate at temperature 0. Post-processing checks that every citation refers to a retrieved chunk and routes abstentions to a human. Finally, I evaluate retrieval (recall@k) and generation (faithfulness, correctness) separately on a golden set, and monitor both in production.</p></div></details></div>
+
+<div class="q"><strong>2. How do you choose chunk size?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I start from the documents and the questions. The goal is that a typical answer fits inside one chunk, with enough surrounding text that the chunk makes sense alone. For policy text that usually means structure-aware chunks along sections, capped around 200–500 tokens with 10–20% overlap, with the heading path prepended. Then I tune empirically: I build a golden set of questions with known source sections and compare recall@k and answer correctness across 2–4 chunk sizes and k values, while watching the token cost. Too small and answers get split and chunks lose their subject; too large and embeddings get diluted and the prompt fills with noise. If I need both precision and context, I use parent–child retrieval: small chunks for matching, the parent section for generation.</p></div></details></div>
+
+<div class="q"><strong>3. How do you handle tables in PDFs?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>First, detect them: plain text extraction flattens a table into a run of numbers without labels, which retrieves badly and invites wrong answers. I use a table-aware parser (pdfplumber or Camelot for digital PDFs, a layout model or document-AI service for scans). Then I choose a representation: small tables stay as one Markdown chunk with the header row and the table's caption or heading; wide tables get linearized row by row ("Tenure above 1 to 3 years: general 7.00%, senior 7.50%") so each row is retrievable and carries its column names; large numeric tables go into a DataFrame or SQL table that the LLM queries through a tool. I never split a table across chunks without repeating the header. And I add golden-set questions that target specific table cells, because table questions are where RAG systems fail most quietly.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) Why not just put all the documents into a long-context model instead of doing RAG?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>For a handful of short documents, long context can be simpler and is worth trying. But at enterprise scale RAG wins on four things. Cost and latency: you pay for every input token on every query, so sending 200k tokens instead of 2k is about 100× the input cost. Quality: models use the middle of very long contexts less reliably, so precision of what you send still matters. Access control and freshness: retrieval lets you filter by user permissions and current version per query. Traceability: citations to specific chunks are easier to verify. A common hybrid is RAG for selection plus a generous context window so you can send whole sections rather than fragments.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) In SmartSOP, walk me through ingestion → chunking → embedding → retrieval → generation, and justify each choice.</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<p>Use your real details. A strong answer covers:</p>
+<ul>
+<li>The document types and how they were parsed (and what broke, especially tables or scanned pages).</li>
+<li>The chunking rule and <em>why</em> (structure of the SOPs, typical answer length), plus overlap.</li>
+<li>The metadata on each chunk and what it was used for (citations, filtering, versioning).</li>
+<li>The embedding model and vector store, and whether they were compared against an alternative.</li>
+<li>k, any reranking or hybrid search, and the prompt's grounding/citation/abstain rules.</li>
+<li>How quality was checked. If there was no golden set, say what you'd build now (Day 73), rather than inventing one.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> Chunks too small vs too large: what is the failure mode of each?
+<details><summary>Answer</summary><div class="answer"><strong>Too small:</strong> the answer is split across chunks, so top-k may contain only part of it; and chunks lose their subject ("this charge is waived" without saying which charge), which hurts both retrieval and generation. <strong>Too large:</strong> each embedding averages several topics, so the relevant chunk ranks lower (diluted similarity); the prompt fills with irrelevant text, raising cost and the chance the model uses the wrong number or misses the right one in the middle. The fix for "need both" is parent–child retrieval.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why store metadata with chunks?
+<details><summary>Answer</summary><div class="answer">Five uses: (1) <strong>citations</strong> (show source, section, page, version); (2) <strong>filtering</strong> (product line, language, document type); (3) <strong>freshness</strong> (prefer or require the current version / effective date); (4) <strong>access control</strong> (retrieve only what this user may see, which is essential in a bank); (5) <strong>debugging and evaluation</strong> (which document produced the bad answer; golden-set labels at the section level).</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Answers are correct but cite the wrong document. Where's the bug?
+<details><summary>Answer</summary><div class="answer">The answer text is right, so the right information reached the model; the problem is in how sources are attached. Check, in order: (1) <strong>chunk-to-ID mapping</strong>: an off-by-one or a mismatch between the order you formatted chunks and the IDs you print (e.g. sorting chunks after assigning labels); (2) <strong>ambiguous labels</strong>: if chunks are labelled [1], [2], [3] per query and the UI maps them to documents with a different ordering; (3) <strong>duplicate content</strong>: the same clause exists in two documents (old and new version), and the model cites the other copy, so deduplicate and add version metadata; (4) <strong>the model citing from memory</strong>, so add a post-check that cited IDs are in the retrieved set and that the cited chunk contains the key number. Fix with stable, content-derived chunk IDs and a code-level citation check.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a prompt template that forces citation IDs and has an "I don't know" path.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>TEMPLATE = """You answer questions about bank policies using ONLY the context.
+Each context chunk starts with an ID in square brackets.
+
+Rules:
+- Put the ID of the supporting chunk after every factual sentence, e.g. [kyc_policy#video-kyc-0].
+- Use only IDs that appear in the context. Never invent an ID.
+- If the context does not answer the question, reply exactly:
+  I don't know based on the available policies.
+
+Context:
+{context}
+
+Question: {question}
+Answer:"""
+
+prompt = TEMPLATE.format(
+    context="\n\n".join(f"[{c['chunk_id']}] {c['text']}" for c, _ in hits),
+    question=question)</code></pre>
+<p>Pair it with code: <code>is_idk = answer.startswith("I don't know")</code> and an invalid-citation check.</p></div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A 2,000-word document is chunked with size 300 and overlap 50 (word windows starting at 0, 250, 500, …). How many chunks, and how many words are stored in total? What if overlap is 100?
+<details><summary>Answer</summary><div class="answer">Step = 300 − 50 = 250. Starts 0, 250, …, 1750, so ⌈(2000 − 50)/250⌉ = ⌈7.8⌉ = <strong>8 chunks</strong>. Seven full chunks of 300 plus a last one of 2000 − 1750 = 250 words: 7×300 + 250 = <strong>2,350 words</strong> (17.5% overhead). With overlap 100: step 200, ⌈1900/200⌉ = 10 chunks, 9×300 + 200 = 2,900 words (45% overhead).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Your prompt has a 300-token system message, a 50-token question, and k chunks of 400 tokens. Input costs $0.15 per million tokens and you serve 100,000 queries a day. What's the daily input cost at k = 5 and at k = 10?
+<details><summary>Answer</summary><div class="answer">k = 5: 300 + 50 + 2,000 = 2,350 tokens; 2,350 × 100,000 = 235M tokens/day × $0.15/M = <strong>$35.25/day</strong>. k = 10: 4,350 tokens → 435M × 0.15/M = <strong>$65.25/day</strong>. Reranking to a small, precise k saves money as well as improving answers.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your unanswerable test question ("home loan rate") retrieves a chunk with cosine 0.69, while answerable questions score 0.70–0.80. A colleague proposes "abstain if top score &lt; 0.72". Good idea?
+<details><summary>Answer</summary><div class="answer">Weak as the only guard. The score distributions of answerable and unanswerable queries overlap heavily, because "topically similar" isn't "contains the answer" (the FD-rates chunk is about interest rates, just not home loans). A fixed threshold will both block good answers and let bad ones through, and it shifts whenever you change the embedding model. Better: keep an abstain instruction in the prompt, add a reranker (cross-encoder scores separate relevance better), and measure abstention precision/recall on a golden set containing unanswerable questions. A threshold can be one signal among several, tuned on that set.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://arxiv.org/abs/2005.11401">Lewis et al., Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks</a> <span class="src">(the original RAG paper; read the abstract and Section 2 for the retriever + generator framing)</span></li>
+<li><a href="https://arxiv.org/abs/2307.03172">Liu et al., Lost in the Middle</a> <span class="src">(Figure 1 and the conclusion: why context position matters)</span></li>
+<li><a href="https://www.anthropic.com/news/contextual-retrieval">Anthropic: Introducing Contextual Retrieval</a> <span class="src">(why prepending context to chunks improves retrieval; the numbers table)</span></li>
+<li><a href="https://www.sbert.net/examples/sentence_transformer/applications/semantic-search/README.html">Sentence-Transformers: semantic search</a> <span class="src">(symmetric vs asymmetric search and normalization)</span></li>
+<li><a href="https://github.com/facebookresearch/faiss/wiki/Getting-started">FAISS wiki: Getting started</a> <span class="src">(IndexFlatIP/IndexFlatL2 basics)</span></li>
+<li><a href="https://docs.ollama.com/openai">Ollama: OpenAI compatibility</a> <span class="src">(the base URL and which endpoints are supported)</span></li>
+</ul>
+
+<div class="pager"><a href="day-70.html">← Day 70: Review + mock #2 + coding drills</a><a href="day-72.html">Day 72: LangChain fundamentals →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 71 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

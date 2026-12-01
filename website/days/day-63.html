@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 63 · Review + mock interview #1</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-64.html">Day 64 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 9 · Transformers &amp; LLMs · Week 9</p>
+<h1>Day 63: Review + mock interview #1</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Review</span><span class="pill">Mock interview</span><span class="pill">SQL: dates, gaps and islands</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="63"> Mark Day 63 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#recall">Recall quiz: Days 43–62 (with answers)</a></li>
+<li><a href="#mock">Mock interview #1 (15 questions, model answers hidden)</a></li>
+<li><a href="#sql">SQL practice: date functions and gaps-and-islands</a></li>
+<li><a href="#weak">Weak-spot log</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>20 min</td><td>Recall quiz: Days 43–62. Write answers first, then check.</td></tr>
+<tr><td>60 min</td><td>Mock interview: ML theory (20 min, Q1–5), DL/NLP/transformers (20 min, Q6–10), Artemis deep-dive (20 min, Q11–15)</td></tr>
+<tr><td>25 min</td><td>SQL: date functions, then a gaps-and-islands problem</td></tr>
+<tr><td>15 min</td><td>Update the weak-spot log</td></tr>
+</table></div>
+
+<div class="card"><strong>How to run the mock interview (important).</strong>
+<ul>
+<li>Set a timer for 4 minutes per question. Speak your answer out loud or type it fully <em>before</em> opening the model answer. Opening it early defeats the purpose.</li>
+<li>After each answer, open the hidden model answer and mark yourself: <strong>2</strong> = hit all the key points in a clear structure, <strong>1</strong> = right idea but missing trade-offs or a number, <strong>0</strong> = blank or wrong. Be harsh.</li>
+<li>Anything scored 0 or 1 goes in the weak-spot log with the day to revisit.</li>
+<li>Optional: paste a question into a chat with an AI assistant and ask it to act as the interviewer: give your answer, send "submit", and only then read its feedback.</li>
+</ul></div>
+
+<h2 id="recall">Recall quiz: Days 43–62</h2>
+<p>Twelve questions mixing concept, numerical, code and scenario. Cover the answer, write yours, then check.</p>
+
+<div class="q"><span class="tag">Concept</span> (Day 43) Why does a neural network need non-linear activation functions?
+<details><summary>Answer</summary><div class="answer">Without non-linearity, a stack of linear layers collapses into a single linear map (W₂(W₁x) = (W₂W₁)x), so depth adds nothing. Non-linear activations (ReLU, GELU, tanh) let the network represent non-linear decision boundaries. ReLU is the default in hidden layers because it is cheap and does not saturate for positive inputs.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> (Day 44) Logits [2, 1, 0] with true class 0. Compute the softmax probability of the true class and the cross-entropy loss.
+<details><summary>Answer</summary><div class="answer">exp = [7.389, 2.718, 1]; sum = 11.107. p₀ = 7.389 / 11.107 = <strong>0.665</strong>. Loss = −ln(0.665) = <strong>0.408</strong>. The gradient of the loss with respect to the logits is p − y = [−0.335, 0.245, 0.090].</div></details></div>
+
+<div class="q"><span class="tag">Code</span> (Day 45) What are the five steps in the body of a PyTorch training loop, in order, and what happens if you forget <code>optimizer.zero_grad()</code>?
+<details><summary>Answer</summary><div class="answer">(1) forward pass <code>out = model(x)</code>; (2) <code>loss = criterion(out, y)</code>; (3) <code>optimizer.zero_grad()</code> (can come first); (4) <code>loss.backward()</code>; (5) <code>optimizer.step()</code>. Forgetting <code>zero_grad()</code> makes gradients accumulate across batches, so every update uses the sum of all past gradients and training diverges or behaves like a huge batch with a wrong learning rate. Also remember <code>model.train()</code> / <code>model.eval()</code> and <code>torch.no_grad()</code> for evaluation.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> (Day 46) Why does Adam usually work better out of the box than plain SGD, and what is AdamW's change?
+<details><summary>Answer</summary><div class="answer">Adam keeps running averages of the gradient (momentum) and of the squared gradient (per-parameter scale) and divides one by the other, so each weight gets an adaptive step size. That handles badly scaled parameters and sparse gradients. AdamW applies weight decay directly to the weights instead of adding it to the gradient (where Adam's adaptive scaling distorts it), which gives proper regularization; it is the standard for transformers. Well-tuned SGD with momentum can generalize as well on vision tasks.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> (Day 46/47) With dropout p = 0.2 in "inverted dropout" training, by what factor are the surviving activations scaled? What happens at inference?
+<details><summary>Answer</summary><div class="answer">Keep probability is 0.8, so surviving activations are multiplied by 1/0.8 = <strong>1.25</strong>, which keeps the expected activation unchanged. At inference dropout is off (<code>model.eval()</code>) and nothing is scaled.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> (Day 47) Training loss decreases but validation loss starts rising after epoch 6. List four actions in the order you would try them.
+<details><summary>Answer</summary><div class="answer">(1) Early stopping / keep the best checkpoint (free). (2) Stronger regularization: weight decay, dropout. (3) More data or augmentation. (4) Reduce model capacity or learning rate. Also check for leakage and that the validation set is representative. Diagnose first with the learning curve: a growing gap = overfitting.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> (Day 48) A 32×32 input, a 5×5 convolution with stride 1 and no padding: output spatial size? A 3×3 conv layer with 3 input channels and 16 filters: parameter count including biases?
+<details><summary>Answer</summary><div class="answer">Output size = (32 − 5)/1 + 1 = <strong>28</strong>. Parameters = 3 × 3 × 3 × 16 + 16 = 432 + 16 = <strong>448</strong>. Convolutions share weights across positions, which is why they have far fewer parameters than a dense layer on the same image.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> (Day 43) Parameter count of an MLP 784 → 128 → 10 with biases?
+<details><summary>Answer</summary><div class="answer">Layer 1: 784 × 128 + 128 = 100,480. Layer 2: 128 × 10 + 10 = 1,290. Total <strong>101,770</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> (Day 50) How does the LSTM forget gate help with vanishing gradients?
+<details><summary>Answer</summary><div class="answer">The cell state is updated additively, <code>cₜ = fₜ ⊙ cₜ₋₁ + iₜ ⊙ c̃ₜ</code>. The gradient along the cell-state path is multiplied by the forget gate values (near 1 when the gate is open) rather than repeatedly by a weight matrix and a squashing derivative. So gradients can flow across many steps. The network learns when to keep or erase memory.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> (Days 52–53) Static versus contextual embeddings: what does each do with the word "bank"?
+<details><summary>Answer</summary><div class="answer">A static embedding (Word2Vec, GloVe, FastText) gives one vector per word type, so "bank" (river) and "bank" (lender) share a vector, a blend of senses. Contextual embeddings (ELMo, BERT) compute a different vector per occurrence from the surrounding words, so the senses separate.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> (Day 57) Scaled dot-product attention: d_k = 64 and a raw query·key score of 16. After scaling, what is the score and why divide by √d_k?
+<details><summary>Answer</summary><div class="answer">16 / √64 = 16 / 8 = <strong>2</strong>. If query and key entries have unit variance, the dot product has variance d_k, so it grows like √d_k; large scores push softmax into saturated regions with tiny gradients. Dividing by √d_k keeps the variance at about 1.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> (Days 61–62) You need to extract fields from rate-card text with a consistent format, and separately route customer messages to 77 intents with 10k labelled examples. Which model families fit each?
+<details><summary>Answer</summary><div class="answer">Extraction with a fixed JSON schema: a decoder LLM with low temperature (greedy or T ≈ 0), structured/constrained output and validation, maybe few-shot examples; fine-tune with LoRA if volume and format-consistency needs justify it (Day 64). Intent routing with 10k labels: an encoder such as a fine-tuned DistilBERT, or sentence embeddings + logistic regression as a cheap baseline, because it is a closed-set classification where an encoder is cheaper, faster, calibrated and measurable. A zero-shot LLM is the expensive last resort here.</div></details></div>
+
+<h2 id="mock">Mock interview #1</h2>
+<p>Fifteen questions, 4 minutes each. Answers first, then open the model answers, and score yourself 0–2.</p>
+
+<h3>Part A: ML theory (20 min)</h3>
+
+<div class="q"><strong>Q1. Explain the bias-variance trade-off and how you diagnose which one you have.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Expected test error decomposes into bias² (error from wrong assumptions, underfitting), variance (sensitivity to the particular training sample, overfitting), and irreducible noise. Simple models have high bias and low variance; complex models the reverse. Diagnosis uses learning curves: if training and validation error are both high and close, it's high bias, so use a richer model or better features. If training error is low and validation error is much higher, it's high variance, so get more data, regularize, simplify, bag/ensemble, or early stop. Cross-validation gives the validation estimate; I also check for leakage when the gap looks suspiciously good or bad.</p></div></details></div>
+
+<div class="q"><strong>Q2. Your classifier has 98% accuracy on a fraud dataset where 1% of transactions are fraud. Is it good? What do you report instead?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Not necessarily: predicting "not fraud" for everything gives 99%. I'd report precision, recall and F1 for the fraud class, the precision-recall curve and PR-AUC (more informative than ROC-AUC under heavy imbalance), and the confusion matrix at a chosen threshold. The threshold comes from business costs: the cost of a missed fraud versus the cost of a false alert (analyst time, customer friction). I'd use stratified splits, consider class weights or resampling inside the training folds only, calibrate probabilities, and monitor recall and alert volume in production.</p></div></details></div>
+
+<div class="q"><strong>Q3. Random forest versus gradient boosting: how do they differ and when would you choose each?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Random forests train many deep, decorrelated trees in parallel on bootstrap samples with random feature subsets and average them, which reduces variance. Gradient boosting trains shallow trees sequentially, each fitting the residual errors (gradient of the loss) of the ensemble so far, which reduces bias, and it usually reaches higher accuracy with tuning (learning rate, depth, number of trees, regularization, early stopping). Random forests are more robust to hyperparameters and noisy labels and trivially parallel; boosting is more sensitive and can overfit noise but wins on most tabular benchmarks. I'd start with a boosted model (XGBoost/LightGBM) with early stopping and use a forest as a sanity baseline.</p></div></details></div>
+
+<div class="q"><strong>Q4. How do L1 and L2 regularization differ, geometrically and in practice?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>L2 adds λ‖w‖₂² (ridge) and shrinks all weights smoothly toward zero, never exactly to zero; the constraint region is a ball, and the solution rarely lands on an axis. L1 adds λ‖w‖₁ (lasso); the constraint region has corners on the axes, so the solution is often at a corner: some weights are exactly zero, giving built-in feature selection and sparser models. L2 handles correlated features by spreading weight across them; L1 tends to pick one of them arbitrarily. Elastic net mixes both. Features must be scaled first, and λ is chosen by cross-validation. In neural nets, L2 appears as weight decay (decoupled in AdamW).</p></div></details></div>
+
+<div class="q"><strong>Q5. How would you evaluate a time-series forecasting model, and what mistake do people make when validating it?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Use time-ordered splits: rolling or expanding-window backtests (e.g., <code>TimeSeriesSplit</code>), forecasting at the horizon you actually need, and comparing against naive and seasonal-naive baselines. Metrics: MAE/RMSE, MAPE or sMAPE (careful with zeros), or MASE for scale-free comparison; report by segment and horizon. The classic mistake is random K-fold, which leaks the future into training, plus lag features or scalers fit on the whole series. Also check that business decisions (inventory, an LP downstream) are robust to forecast error, not just that RMSE is low. This links to Auto-Nesting: how the forecast error propagated into the optimization.</p></div></details></div>
+
+<h3>Part B: DL, NLP and transformers (20 min)</h3>
+
+<div class="q"><strong>Q6. Explain self-attention with Q, K and V.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Each token's vector x is projected three ways: a query (Q = xW_Q: what am I looking for), a key (K = xW_K: what do I offer for matching), and a value (V = xW_V: what information I pass on). For each token, scores against all keys are dot products Q·Kᵀ, scaled by √d_k so softmax doesn't saturate; softmax turns them into weights summing to 1; the output is the weighted sum of the values: softmax(QKᵀ/√d_k)V. It is a soft, differentiable lookup in a database where keys are indexed by content. Every token attends to every other in parallel, so long-range links are one step away, at O(n²) cost in sequence length. A causal mask blocks attention to future tokens in decoders. Multi-head attention runs several of these in parallel in different subspaces and concatenates the results.</p></div></details></div>
+
+<div class="q"><strong>Q7. Why did transformers replace RNNs?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>RNNs process tokens sequentially, so training cannot be parallelized over time and the hardware is underused; long-range dependencies pass through many steps and suffer vanishing gradients even with LSTM gates; and a hidden state has to compress the past. Transformers use self-attention, which connects any two positions directly, parallelizes across the whole sequence during training, and scales smoothly with data and compute, so large-scale pretraining became feasible. The price is quadratic attention cost and no built-in order (so positional encodings are needed). I'd still use an LSTM or GRU for small streaming sequences with tight latency and memory budgets.</p></div></details></div>
+
+<div class="q"><strong>Q8. Compare BERT, GPT and T5. Which would you use for a 77-class intent classifier, for drafting email replies, and for translation?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>BERT is an encoder-only, bidirectional model pretrained with masked-token prediction; it produces contextual representations good for classification, NER and embeddings. GPT is decoder-only with a causal mask, trained on next-token prediction, which makes it a generator and in-context learner. T5 is encoder–decoder: the encoder reads the input, the decoder generates conditioned on it through cross-attention, trained in a text-to-text format. Intent classifier: a fine-tuned encoder (DistilBERT) or embeddings + LR, since it's closed-set classification and cheap and fast. Email reply drafting: a decoder LLM, with grounding and human review. Translation: a seq2seq model (T5/MarianMT-style) or an LLM, chosen by quality, cost and latency measurements.</p></div></details></div>
+
+<div class="q"><strong>Q9. When fine-tuning BERT on a small labelled set, what can go wrong and how do you guard against it?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Overfitting (memorizing a few hundred examples), catastrophic forgetting from too large a learning rate, high variance across seeds, instability at the start with a random head, and truncation that drops the informative part of long inputs. Guards: learning rate around 2e-5 to 5e-5 with warmup and decay, 2–5 epochs with evaluation every epoch and best-checkpoint loading, weight decay, a stratified validation set, multiple seeds with mean and spread, checking token lengths before choosing max_length, and a frozen-embedding + LR baseline to confirm fine-tuning is worth it. With very few labels, use SetFit or few-shot prompting.</p></div></details></div>
+
+<div class="q"><strong>Q10. Why do LLMs hallucinate, and what would you do about it in a banking assistant?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The training objective is to produce plausible next tokens, not true ones; the model has no built-in notion of "I don't know", gaps and outdated knowledge get filled with fluent guesses, and sampling can pick low-probability continuations. Mitigations: ground answers in retrieved, authoritative documents (RAG) with citations; constrain output (structured formats, schema validation); low temperature for factual tasks; instruct and test the model to abstain when context is insufficient; verification steps (a second check, rule-based validation of amounts and account numbers); evaluation sets that include unanswerable questions; human approval for high-impact actions; and logging for audit. Measure faithfulness to the source rather than assuming it.</p></div></details></div>
+
+<h3>Part C: Artemis deep-dive (20 min)</h3>
+<p>The interviewer has your resume line: <em>Artemis: email classification with LLM cleaning, embeddings and XGBoost, about 80% precision and 80% recall.</em> Answer with your real details. The hidden notes say what a strong answer must contain, not facts about your project.</p>
+
+<div class="q"><strong>Q11. Walk me through Artemis in three minutes.</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<p>Use the 7-part template, one sentence each:</p>
+<ol>
+<li><strong>Problem and why it mattered:</strong> what was classified, who consumed the labels, and the cost of the manual process, with one number.</li>
+<li><strong>Data:</strong> source, volume, number of classes, class distribution, label quality issues, languages.</li>
+<li><strong>Approach:</strong> 4–6 boxes: raw email → LLM cleaning/translation → embedding → (label consolidation) → XGBoost → confidence routing.</li>
+<li><strong>Alternatives rejected:</strong> at least two, with the reason (TF-IDF + LR, fine-tuned BERT, zero-shot LLM).</li>
+<li><strong>Evaluation:</strong> metric, baseline, how the 80/80 was computed (macro/micro/weighted) and on what split.</li>
+<li><strong>Limitations and next steps:</strong> weakest classes, drift, cost.</li>
+<li><strong>Impact:</strong> how it was measured.</li>
+</ol>
+<p>Practise it until it takes under 3 minutes without notes. Day 28 defense sheet is the source of truth for the details.</p></div></details></div>
+
+<div class="q"><strong>Q12. Why XGBoost on embeddings instead of logistic regression, a fine-tuned BERT, or zero-shot LLM classification?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>Honest reasoning given the constraints at the time: labelled data volume, compute, latency, team skills, time.</li>
+<li>Whether you actually compared alternatives, and with what result. If you did not, say what you would test now, and cite the banking77 experiment (Day 56, 62): embeddings + LR is a strong baseline, XGBoost may add little on dense embeddings, a fine-tuned encoder usually adds some accuracy at a higher cost, and a zero-shot LLM is the most expensive and least accurate for many fine-grained labels.</li>
+<li>Where XGBoost genuinely helps: mixing embeddings with tabular metadata (sender type, time, counts), robustness, fast CPU inference, feature importance.</li>
+<li>Do not oversell: acknowledging that LR on embeddings should have been a baseline earns credibility.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>Q13. Is 80% precision and 80% recall micro, macro or weighted? How many classes, and what does the distribution look like?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>Say which average, the number of classes, and the class counts (top classes and the tail).</li>
+<li>The relationship: in single-label multiclass, micro-precision = micro-recall = accuracy, so an 80/80 pair with identical values hints at micro (or that you are quoting a macro pair), and you must know which.</li>
+<li>Per-class numbers for the business-critical and the rarest classes, and the weak spots.</li>
+<li>The split: random or time-based, any leakage guards (duplicate or near-duplicate emails across splits, thread leakage).</li>
+<li>Confidence intervals or at least the size of the test set, because a few hundred emails gives wide error bars.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>Q14. How did you choose the cosine threshold for merging labels, and how did you check that you did not merge different intents?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>The threshold was chosen by inspecting pairs around the cutoff with a subject-matter expert, not guessed. Show an example pair just above and just below.</li>
+<li>Awareness that embeddings handle negation and opposite outcomes poorly ("approved" vs "rejected"), so cosine proposes and a human approves.</li>
+<li>Transitivity: how you avoided chains (A≈B, B≈C) merging A with C: clustering or merge into a canonical label.</li>
+<li>Impact measurement: classifier macro-F1 and per-class confusion before and after consolidation.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>Q15. The LLM cleaning and translation step adds cost and latency. How did you justify it, and how would you monitor the system after deployment?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>An ablation: the same classifier with and without cleaning/translation on the same split, with the gain in macro-F1 and in the key classes, against cost per email and added latency.</li>
+<li>Cheaper alternatives you considered: regex/rule cleaning, a multilingual embedding model, or an open-source MT model, and why you did or did not choose them.</li>
+<li>Failure modes: the LLM altering amounts, names or intent; spot-check procedure.</li>
+<li>Monitoring: input drift (language mix, length, topic distribution), prediction distribution and mean confidence, abstention/escalation rate, periodic labelled samples to track precision and recall, LLM cost and error rates, alerts and a retraining trigger.</li>
+</ul></div></details></div>
+
+<div class="warn"><strong>Interview trap.</strong> If you realize while answering that you do not know a number about your own project (class count, per-class recall, how the threshold was set), do not bluff. Say "I don't have that figure in front of me; here's how I'd get it and what I expect it to show". Then go and find it and write it into the Artemis defense sheet. Unknowns about your own project are the most damaging gaps.</div>
+
+<h2 id="sql">SQL practice: date functions and gaps-and-islands</h2>
+<p>These are written for SQLite (3.25 or newer for window functions; Python's built-in <code>sqlite3</code> is fine). In PostgreSQL or MySQL the date function names differ, so note the equivalents: <code>strftime('%Y-%m', ts)</code> is <code>to_char(ts, 'YYYY-MM')</code> or <code>DATE_TRUNC('month', ts)</code> in PostgreSQL; <code>julianday(a) − julianday(b)</code> is <code>a::date − b::date</code> in PostgreSQL or <code>DATEDIFF(a, b)</code> in MySQL.</p>
+
+<div class="card"><h4>Problem 1: Date functions on transactions (10 min)</h4>
+<pre><code>CREATE TABLE transactions (
+  txn_id     INTEGER PRIMARY KEY,
+  account_id TEXT,
+  amount     REAL,
+  txn_ts     TEXT      -- 'YYYY-MM-DD HH:MM:SS'
+);
+INSERT INTO transactions VALUES
+ (1, 'A1',  500.00, '2024-01-05 10:15:00'),
+ (2, 'A1',  300.00, '2024-01-28 09:00:00'),
+ (3, 'A1',  700.00, '2024-02-02 18:30:00'),
+ (4, 'B2', 1200.00, '2024-01-31 23:59:00'),
+ (5, 'B2',  150.00, '2024-02-01 00:01:00'),
+ (6, 'B2',  250.00, '2024-02-14 12:00:00'),
+ (7, 'A1',  100.00, '2024-03-10 08:00:00');</code></pre>
+<p><strong>(a)</strong> Total amount per calendar month. <strong>(b)</strong> For each transaction, the number of whole days since the same account's previous transaction (NULL for the first). <strong>(c)</strong> Using the reference date <code>'2024-03-20'</code>, list the accounts whose last transaction was more than 30 days earlier ("dormant"), with the number of days.</p>
+<details><summary>Show solution</summary><div class="answer">
+<p><strong>(a)</strong></p>
+<pre><code>SELECT strftime('%Y-%m', txn_ts) AS month, SUM(amount) AS total
+FROM transactions
+GROUP BY month
+ORDER BY month;
+-- 2024-01 | 2000.0   (500 + 300 + 1200)
+-- 2024-02 | 1100.0   (700 + 150 + 250)
+-- 2024-03 |  100.0</code></pre>
+<p>Note the trap: B2's transactions at 23:59 on Jan 31 and 00:01 on Feb 1 are two minutes apart but fall in different months, so they correctly land in different groups.</p>
+<p><strong>(b)</strong> Take the date part first, otherwise the time of day produces fractional days.</p>
+<pre><code>SELECT txn_id, account_id, date(txn_ts) AS d,
+       CAST(julianday(date(txn_ts)) - julianday(date(
+            LAG(txn_ts) OVER (PARTITION BY account_id ORDER BY txn_ts))) AS INTEGER) AS days_since_prev
+FROM transactions
+ORDER BY account_id, txn_ts;
+-- A1: 2024-01-05 NULL | 2024-01-28 23 | 2024-02-02 5 | 2024-03-10 37
+-- B2: 2024-01-31 NULL | 2024-02-01 1  | 2024-02-14 13</code></pre>
+<p>The gaps: Jan 28 to Feb 2 is 3 + 2 = 5 days. Feb 2 to Mar 10 is 29 − 2 + 10 = 37 days because 2024 is a leap year. Date arithmetic across month ends is exactly where hand-written logic breaks and library functions do not.</p>
+<p><strong>(c)</strong></p>
+<pre><code>SELECT account_id,
+       MAX(date(txn_ts)) AS last_txn_date,
+       CAST(julianday('2024-03-20') - julianday(MAX(date(txn_ts))) AS INTEGER) AS days_since
+FROM transactions
+GROUP BY account_id
+HAVING days_since &gt; 30;
+-- B2 | 2024-02-14 | 35      (A1: last txn 2024-03-10, 10 days, excluded)</code></pre>
+<p>Always pass the reference date as a parameter rather than using <code>date('now')</code>, so results are reproducible. Related LeetCode practice: <a href="https://leetcode.com/problems/rising-temperature/">Rising Temperature</a> (compare each day with the previous day).</p></div></details></div>
+
+<div class="card"><h4>Problem 2: Gaps and islands, login streaks (15 min)</h4>
+<p>A "gaps and islands" problem asks you to find runs of consecutive values (islands) and the breaks between them (gaps). Here: for each user, find every streak of consecutive login days with its start date, end date and length. Then find each user's longest streak.</p>
+<pre><code>CREATE TABLE logins (user_id TEXT, login_date TEXT);   -- 'YYYY-MM-DD'
+INSERT INTO logins VALUES
+ ('u1','2024-03-01'), ('u1','2024-03-02'), ('u1','2024-03-03'),
+ ('u1','2024-03-05'), ('u1','2024-03-06'), ('u1','2024-03-09'),
+ ('u2','2024-03-01'), ('u2','2024-03-03'), ('u2','2024-03-04'),
+ ('u2','2024-03-04');      -- duplicate login on the same day</code></pre>
+<p><strong>Hint:</strong> if you number each user's dates 1, 2, 3, … in order, then date − row_number stays <em>constant</em> inside a streak of consecutive days and jumps when a day is skipped. That constant is the island's label.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>WITH d AS (                                   -- 1. remove duplicate days
+  SELECT DISTINCT user_id, login_date FROM logins
+),
+g AS (                                        -- 2. island label = date - row number
+  SELECT user_id, login_date,
+         julianday(login_date)
+           - ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY login_date) AS grp
+  FROM d
+)
+SELECT user_id,
+       MIN(login_date) AS start_date,
+       MAX(login_date) AS end_date,
+       COUNT(*)        AS days
+FROM g
+GROUP BY user_id, grp
+ORDER BY user_id, start_date;</code></pre>
+<p>Result:</p>
+<pre><code>u1 | 2024-03-01 | 2024-03-03 | 3
+u1 | 2024-03-05 | 2024-03-06 | 2
+u1 | 2024-03-09 | 2024-03-09 | 1
+u2 | 2024-03-01 | 2024-03-01 | 1
+u2 | 2024-03-03 | 2024-03-04 | 2</code></pre>
+<p><strong>Why it works.</strong> For u1 let J be the Julian day of 2024-03-01. The labels are: Mar 1 → J − 1, Mar 2 → (J+1) − 2 = J − 1, Mar 3 → (J+2) − 3 = J − 1, Mar 5 → (J+4) − 4 = J, Mar 6 → (J+5) − 5 = J, Mar 9 → (J+8) − 6 = J + 2. Equal labels mean the same island. Skipping Mar 4 raised the label, so a new island starts.</p>
+<p><strong>The traps.</strong> Without <code>DISTINCT</code>, u2's duplicate login on Mar 4 would get two row numbers, break the arithmetic and split a real streak. And you must PARTITION BY user, otherwise different users' rows share one numbering.</p>
+<p><strong>Longest streak per user:</strong> wrap the final query:</p>
+<pre><code>WITH d AS (SELECT DISTINCT user_id, login_date FROM logins),
+g AS (
+  SELECT user_id, login_date,
+         julianday(login_date) - ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY login_date) AS grp
+  FROM d),
+islands AS (
+  SELECT user_id, MIN(login_date) AS start_date, MAX(login_date) AS end_date, COUNT(*) AS days
+  FROM g GROUP BY user_id, grp)
+SELECT user_id, MAX(days) AS longest_streak FROM islands GROUP BY user_id;
+-- u1 | 3
+-- u2 | 2</code></pre>
+<p><strong>Alternative with LAG:</strong> flag a new island when the gap to the previous date is not 1, then take a running sum of the flags as the island id.</p>
+<pre><code>WITH d AS (SELECT DISTINCT user_id, login_date FROM logins),
+f AS (
+  SELECT user_id, login_date,
+         CASE WHEN julianday(login_date)
+                 - julianday(LAG(login_date) OVER (PARTITION BY user_id ORDER BY login_date)) = 1
+              THEN 0 ELSE 1 END AS new_island
+  FROM d),
+s AS (
+  SELECT *, SUM(new_island) OVER (PARTITION BY user_id ORDER BY login_date) AS island_id FROM f)
+SELECT user_id, island_id, MIN(login_date), MAX(login_date), COUNT(*)
+FROM s GROUP BY user_id, island_id;</code></pre>
+<p>For the first row of each user LAG is NULL, the comparison is NULL (not 1), so the CASE falls into ELSE and starts island 1, which is what we want. Related LeetCode practice: <a href="https://leetcode.com/problems/consecutive-numbers/">Consecutive Numbers</a> (find values that appear 3 times in a row).</p>
+<p><strong>Where this shows up in banking:</strong> consecutive months of missed payments (delinquency streaks), runs of days with failed logins (account takeover signals), continuous coverage periods, and uninterrupted activity for retention analysis.</p></div></details></div>
+
+<h2 id="weak">Weak-spot log</h2>
+<p>Copy this table into <code>weak_spots.md</code> in your repo. Add one row for every recall question or mock answer you scored 0 or 1. Revisit the "next review" day, and mark a row done only after you can answer it unprompted.</p>
+<pre><code>| Date | Topic / question | What I got wrong or missed | Source day to re-read | Fix (flashcard / re-implement / explain aloud) | Next review | Done |
+|------|------------------|----------------------------|-----------------------|------------------------------------------------|-------------|------|
+| D63  | Q8 BERT vs GPT vs T5 | Forgot T5 is encoder-decoder | 54, 58 | Flashcard + table from memory | D70 | [ ] |
+| D63  | Q13 micro vs macro (Artemis) | Could not recall which average | Defense sheet D28, 55 | Write the per-class table | D66 | [ ] |</code></pre>
+<div class="tip"><strong>Patterns to look for.</strong> If most misses are in Part C, spend the next review slot on your Artemis defense sheet. If they cluster in numerical questions, redo Days 44 and 57 by hand. If you rambled, practise answers in the structure "one-line answer, why, trade-off, example from my work". Mock interview #2 is in a later review week, and these misses should be gone by then.</div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://huggingface.co/learn/nlp-course/chapter1/1">Hugging Face NLP Course, Ch. 1: Transformer models</a> <span class="src">(re-read the encoder / decoder / encoder-decoder overview, 15 min)</span></li>
+<li><a href="https://jalammar.github.io/illustrated-transformer/">Jay Alammar: The Illustrated Transformer</a> <span class="src">(redo the self-attention walkthrough if Q6 felt shaky)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/model_evaluation.html">scikit-learn: model evaluation</a> <span class="src">(metrics section, for Q2 and Q13)</span></li>
+<li><a href="https://www.sqlite.org/lang_datefunc.html">SQLite date and time functions</a> <span class="src">(strftime, julianday, date modifiers)</span></li>
+<li><a href="https://www.sqlite.org/windowfunctions.html">SQLite window functions</a> <span class="src">(ROW_NUMBER, LAG, running SUM)</span></li>
+<li><a href="https://d2l.ai/">Dive into Deep Learning</a> <span class="src">(look up whichever Days 43–50 topic your recall quiz exposed)</span></li>
+</ul>
+
+<div class="pager"><a href="day-62.html">← Day 62: Fine-tuning BERT for classification</a><a href="day-64.html">Day 64: LoRA, QLoRA &amp; quantization →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 63 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

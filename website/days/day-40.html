@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 40 · Graphical method &amp; simplex</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-41.html">Day 41 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 6 · Real-world ML, time series, OR / LP · Week 6</p>
+<h1>Day 40: Graphical method &amp; simplex</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Optimization</span><span class="pill">Links to: Auto-Nesting LP, infeasibility debugging</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="40"> Mark Day 40 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: feasible polygon, iso-profit lines, corner-point theorem, special cases, simplex, interior-point</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 38–39 flashcards (variables, objective, constraints, LP assumptions, slack)</td></tr>
+<tr><td>45 min</td><td>Read the 6 sections. Draw the polygon by hand before looking at the figure.</td></tr>
+<tr><td>35 min</td><td>Practice: solve and plot the LP with matplotlib, then replay simplex on paper</td></tr>
+<tr><td>15 min</td><td>Interview questions out loud, then model answers</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>How to solve a 2-variable LP by drawing it, and why the answer is always at a corner.</li>
+<li>The four outcomes of any LP: unique optimum, many optima, infeasible, unbounded.</li>
+<li>How simplex walks from vertex to vertex, and what "basic" and "non-basic" mean.</li>
+<li>What an "infeasible" message from a solver tells you, and how to debug it.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+<p>We use one running problem all day. It is the classic textbook LP (a small factory with three resources), and Day 41 reuses it to read shadow prices.</p>
+<div class="formula">maximize   Z = 3x + 5y
+subject to   x          ≤ 4        (constraint 1)
+                  2y     ≤ 12       (constraint 2)
+             3x + 2y     ≤ 18       (constraint 3)
+             x, y ≥ 0</div>
+<p>Think of x and y as the number of two products (in hundreds, say). Each constraint is a limited resource: constraint 1 only involves product x, constraint 2 only product y, constraint 3 is a shared machine.</p>
+
+<h3>1. Plotting constraints and the feasible polygon</h3>
+<p><strong>Intuition.</strong> A constraint like 3x + 2y ≤ 18 splits the plane into two halves by the line 3x + 2y = 18. You are allowed to stand on one half only. Do that for every constraint, and what remains is the area where all permissions overlap: the <strong>feasible region</strong>. Because every constraint is linear, each is a half-plane, and an intersection of half-planes is a <strong>convex polygon</strong> (no dents, any line between two feasible points stays feasible).</p>
+<p><strong>Recipe.</strong></p>
+<ol>
+<li>Replace "≤" with "=" and draw the line. Two points are enough: set x = 0, then y = 0.</li>
+<li>Test the origin (0, 0). If it satisfies the inequality, the allowed side is the one containing the origin.</li>
+<li>Shade the overlap, including x ≥ 0 and y ≥ 0.</li>
+</ol>
+<p><strong>Worked example.</strong></p>
+<table>
+<tr><th>Constraint</th><th>Line passes through</th><th>Origin allowed?</th></tr>
+<tr><td>x ≤ 4</td><td>vertical line at x = 4</td><td>0 ≤ 4 yes, so left side</td></tr>
+<tr><td>2y ≤ 12</td><td>horizontal line at y = 6</td><td>0 ≤ 12 yes, so below</td></tr>
+<tr><td>3x + 2y ≤ 18</td><td>(6, 0) and (0, 9)</td><td>0 ≤ 18 yes, so below-left</td></tr>
+</table>
+<p>The feasible polygon has five corners (vertices). You find each one by intersecting two boundary lines and checking the point obeys the rest:</p>
+<div class="table-wrap"><table>
+<tr><th>Vertex</th><th>Which lines meet</th><th>Z = 3x + 5y</th></tr>
+<tr><td>(0, 0)</td><td>x = 0 and y = 0</td><td>0</td></tr>
+<tr><td>(4, 0)</td><td>x = 4 and y = 0</td><td>12</td></tr>
+<tr><td>(4, 3)</td><td>x = 4 and 3x + 2y = 18 (12 + 2y = 18, y = 3)</td><td>27</td></tr>
+<tr><td>(2, 6)</td><td>y = 6 and 3x + 2y = 18 (3x + 12 = 18, x = 2)</td><td><strong>36</strong></td></tr>
+<tr><td>(0, 6)</td><td>x = 0 and y = 6</td><td>30</td></tr>
+</table></div>
+<p>(Other intersections such as (4, 6) violate constraint 3: 12 + 12 = 24 &gt; 18, so they are not vertices of the feasible region.) The best vertex is <strong>(2, 6) with Z = 36</strong>.</p>
+<svg viewBox="0 0 360 400" width="360" style="max-width:100%;height:auto" role="img" aria-label="Feasible polygon for Max 3x+5y with vertices (0,0),(4,0),(4,3),(2,6),(0,6) and iso-profit lines">
+  <polygon points="40,370 200,370 200,250 120,130 40,130" fill="currentColor" fill-opacity="0.15" stroke="none"/>
+  <line x1="40" y1="20" x2="40" y2="370" stroke="currentColor"/><line x1="40" y1="370" x2="350" y2="370" stroke="currentColor"/>
+  <line x1="200" y1="370" x2="200" y2="90" stroke="currentColor" stroke-width="2"/>
+  <line x1="40" y1="130" x2="260" y2="130" stroke="currentColor" stroke-width="2"/>
+  <line x1="280" y1="370" x2="80" y2="70" stroke="currentColor" stroke-width="2"/>
+  <line x1="40" y1="250" x2="240" y2="370" stroke="currentColor" stroke-opacity="0.5" stroke-dasharray="2 4"/>
+  <line x1="40" y1="82" x2="200" y2="178" stroke="currentColor" stroke-dasharray="6 4"/>
+  <circle cx="120" cy="130" r="5" fill="currentColor"/>
+  <text x="128" y="122" font-size="12" fill="currentColor">(2, 6) Z = 36</text>
+  <text x="206" y="246" font-size="11" fill="currentColor">(4, 3) Z = 27</text>
+  <text x="206" y="364" font-size="11" fill="currentColor">(4, 0)</text>
+  <text x="46" y="124" font-size="11" fill="currentColor">(0, 6)</text>
+  <text x="206" y="110" font-size="11" fill="currentColor">x = 4</text>
+  <text x="250" y="126" font-size="11" fill="currentColor">y = 6</text>
+  <text x="236" y="330" font-size="11" fill="currentColor">3x + 2y = 18</text>
+  <text x="46" y="244" font-size="10" fill="currentColor">Z = 15</text>
+  <text x="46" y="76" font-size="10" fill="currentColor">Z = 36</text>
+  <text x="335" y="388" font-size="12" fill="currentColor">x</text><text x="24" y="30" font-size="12" fill="currentColor">y</text>
+</svg>
+<p>Shaded: feasible polygon. Dotted: the iso-profit line Z = 15. Dashed: Z = 36, which touches the polygon only at (2, 6).</p>
+
+<h3>2. Iso-profit lines: sliding the objective</h3>
+<p><strong>Intuition.</strong> The objective 3x + 5y = k is itself a line, for each value of k. All points on that line earn exactly k. Pick k = 15 and draw it: it is a line through (5, 0) and (0, 3). Pick k = 30: a parallel line further up-right. <strong>Parallel lines, one for each profit level.</strong> Increasing k slides the line away from the origin in the direction of the gradient (3, 5).</p>
+<p>So the geometric method is: start with a line that is inside the polygon, slide it in the "better" direction, and stop at the last moment it still touches the polygon. The touching point is the optimum.</p>
+<div class="formula">Z = 3x + 5y  →  y = −(3/5)x + Z/5        slope −0.6, intercept grows with Z
+Z = 36: passes through (2, 6)  →  y = −0.6x + 7.2
+Any larger Z (e.g. 37): the line is entirely outside the polygon.</div>
+<p><strong>Worked check.</strong> Compare the neighbours of (2, 6) along the two edges leaving it. Along the edge toward (4, 3), Z drops from 36 to 27. Along the edge toward (0, 6), Z drops from 36 to 30. Both edges go downhill, so (2, 6) is a local peak, and because the polygon is convex, a global one.</p>
+<p>Why does the slope matter? If the objective were 3x + 2y, its iso-lines would have slope −1.5, exactly the slope of constraint 3. See section 4: the optimum then isn't unique.</p>
+
+<h3>3. The corner-point (vertex) theorem</h3>
+<div class="formula">If an LP has an optimal solution, then at least one optimal solution is a vertex of the feasible region.</div>
+<p><strong>Why, intuitively.</strong> The objective is a straight "slope". On a flat tilted tabletop (the polygon), the highest point is always at an edge or corner, never in the middle, because from any interior point you can walk uphill and keep gaining until something stops you. If you are on an edge, the objective changes <em>linearly</em> along it, so it either gets better toward one end, or is constant (a tie). Either way a corner is at least as good as everything on the edge. The same argument works in 100 dimensions.</p>
+<p><strong>Why it matters.</strong> A polygon has infinitely many feasible points, but only a finite number of vertices (in 2-D with n constraints, at most about n(n−1)/2 intersection points). The theorem turns an infinite search into a finite one. <strong>Brute force:</strong> enumerate every vertex, evaluate Z, keep the best. That is what you did in the table above.</p>
+<div class="warn"><strong>Pitfall: brute force doesn't scale.</strong> With m constraints and n variables, the number of candidate vertices can be as large as "m+n choose n". A model with 100 variables and 100 constraints has more candidate vertices than atoms in the Earth. Simplex works because it visits only a tiny, improving fraction of them.</div>
+<p><strong>The theorem needs linearity.</strong> If the objective were curved (say, minimize distance to a point inside the polygon), the optimum can be interior. Linear programs have no interior optima.</p>
+
+<h3>4. Special cases: four outcomes of any LP</h3>
+<p>Whatever solver you use, an LP ends in exactly one of four ways. Each one has a picture and a business meaning.</p>
+<div class="table-wrap"><table>
+<tr><th>Outcome</th><th>Picture</th><th>Example</th><th>Business meaning / what to do</th></tr>
+<tr><td><strong>Unique optimum</strong></td><td>One vertex is strictly best</td><td>Today's LP: (2, 6)</td><td>The normal case.</td></tr>
+<tr><td><strong>Multiple optima</strong></td><td>The iso-profit line is parallel to a binding constraint, so a whole edge ties</td><td>Max 3x + 2y on today's region: Z = 18 on the whole edge from (4, 3) to (2, 6)</td><td>Several plans are equally profitable. Use a secondary rule (fewer changeovers, balanced load) to choose.</td></tr>
+<tr><td><strong>Infeasible</strong></td><td>No point satisfies all constraints (empty region)</td><td>x + y ≤ 4 together with x + y ≥ 6</td><td>The requirements conflict. Relax one: more capacity, lower commitments.</td></tr>
+<tr><td><strong>Unbounded</strong></td><td>Region is open in the direction of improvement; Z can grow forever</td><td>Max x + y s.t. x − y ≤ 2, x, y ≥ 0</td><td>A constraint is missing (usually an upper bound like demand or capacity). Real businesses have no infinite profit, so this signals a modelling bug.</td></tr>
+</table></div>
+<p><strong>Worked example (multiple optima).</strong> Max 3x + 2y on the same constraints. At (4, 3): 12 + 6 = 18. At (2, 6): 6 + 12 = 18. Any point between, e.g. (3, 4.5), also gives 9 + 9 = 18. Both end-vertices are optimal and so is every convex combination of them. The solver reports one of the vertices, which one may depend on the solver version.</p>
+<p><strong>Degenerate vertices.</strong> A vertex in 2-D is normally the meeting of exactly two lines. If three or more constraint lines pass through the same point, the vertex is <strong>degenerate</strong>. It isn't an error. It means one constraint is redundant there, and simplex may take a pivot that doesn't change the point or the objective (a "stall"). Modern solvers handle this automatically.</p>
+<div class="warn"><strong>Interview trap / Auto-Nesting connection: "Your LP says infeasible. Now what?"</strong> This is question 7 in the Auto-Nesting list and it is also today's scenario quiz. A strong answer is a procedure, not a guess:
+<ol>
+<li><strong>Find which constraints clash.</strong> Typical cause: minimum commitments (contract floors) add up to more than capacity, e.g. contracts of 4,200 TEU on a 4,000 TEU vessel.</li>
+<li><strong>Inspect inputs, not just the model.</strong> A forecast or data bug (a demand of −50 after cleaning, units in the wrong scale, a plug limit of 0 from a null) is more common than a real conflict.</li>
+<li><strong>Add elastic (slack) variables</strong> to the "must" constraints with a big penalty in the objective. The LP is then always feasible, and the non-zero slacks list exactly what to relax and by how much.</li>
+<li><strong>In production, fall back</strong> to a safe default plan and alert a human, rather than outputting nothing.</li>
+</ol></div>
+
+<h3>5. The simplex method: walking the vertices</h3>
+<p><strong>Intuition.</strong> Imagine the polygon as a diamond-shaped hill and you want the top. You stand at a corner (start at the origin, always feasible when all constraints are "≤" with positive right-hand sides). Look at the edges leaving your corner. If one goes uphill, walk along it until you hit the next corner. Repeat. When none of the edges goes uphill, you are at the top. Because of convexity, "no uphill edge" means "no better point anywhere", so a local optimum is the global optimum.</p>
+<p>The algorithm is mechanically simple. The only subtlety is how to do the walking with algebra, not pictures.</p>
+<p><strong>Step A: slack variables turn inequalities into equalities.</strong> Add a slack for the unused amount of each resource:</p>
+<div class="formula">x        + s₁           = 4
+     2y        + s₂      = 12
+3x + 2y             + s₃ = 18          all of x, y, s₁, s₂, s₃ ≥ 0</div>
+<p>Now there are 5 variables and 3 equations. A vertex of the polygon corresponds to a solution where <strong>2 variables are zero</strong> (5 − 3) and the 3 others are solved from the equations.</p>
+<ul>
+<li><strong>Non-basic variables:</strong> the ones set to 0 at the current vertex. At the origin: x = y = 0.</li>
+<li><strong>Basic variables:</strong> the ones solved for. At the origin: s₁ = 4, s₂ = 12, s₃ = 18 (all resources unused).</li>
+</ul>
+<p>Geometrically, "x = 0" means you are on the y-axis edge, "s₃ = 0" means you are on the line 3x + 2y = 18. A vertex is where enough of these "= 0" conditions meet.</p>
+<p><strong>Step B: a pivot swaps one variable in and one out.</strong> Moving along an edge means releasing one non-basic variable from zero (it enters the basis and increases), while some basic variable falls to zero first (it leaves). The leaving variable is picked by the <strong>minimum ratio test</strong>: the first constraint that would be violated.</p>
+<p><strong>Worked example (full run).</strong> The objective row is written as Z − 3x − 5y = 0. A negative coefficient means increasing that variable improves Z.</p>
+<div class="table-wrap"><table>
+<tr><th>Step</th><th>Vertex</th><th>Basic</th><th>Z</th><th>What happens next</th></tr>
+<tr><td>0</td><td>(0, 0)</td><td>s₁ = 4, s₂ = 12, s₃ = 18</td><td>0</td><td>Entering: y (coefficient −5 is the most negative, i.e. steepest gain per unit). Ratio test: s₂ allows y ≤ 12/2 = 6; s₃ allows y ≤ 18/2 = 9; s₁ doesn't involve y. Smallest = 6, so s₂ leaves.</td></tr>
+<tr><td>1</td><td>(0, 6)</td><td>s₁ = 4, y = 6, s₃ = 6</td><td>30</td><td>Substituting y = 6 − s₂/2 gives Z = 30 + 3x − 2.5 s₂. Entering: x (gain 3 per unit). Ratio test: s₁ allows x ≤ 4/1 = 4; s₃ = 6 − 3x + s₂ allows x ≤ 6/3 = 2. Smallest = 2, so s₃ leaves.</td></tr>
+<tr><td>2</td><td>(2, 6)</td><td>s₁ = 2, y = 6, x = 2</td><td>36</td><td>Objective row is now Z = 36 − 1.5 s₂ − 1 s₃. Both non-basic variables have a negative coefficient, so increasing either one lowers Z. <strong>Optimal. Stop.</strong></td></tr>
+</table></div>
+<p>The path was (0,0) → (0,6) → (2,6): 2 pivots, visiting 3 of 5 vertices. Notice the last objective row: Z = 36 − <strong>1.5</strong>·s₂ − <strong>1</strong>·s₃. These coefficients are the <strong>shadow prices</strong> of the constraints 2 and 3 (and constraint 1 has slack s₁ = 2, basic, so its price is 0). Raising the right-hand side of constraint 2 by one unit gives one unit of s₂ "back", worth +1.5. That's Day 41's quiz answer 0, 1.5, 1. You get the duals as a free by-product of simplex.</p>
+<p>Verify the shadow price directly: change 2y ≤ 12 to 2y ≤ 13. Then y = 6.5, x = (18 − 13)/3 = 5/3, Z = 5 + 32.5 = 37.5. That's 36 + 1.5 ✓.</p>
+<p><strong>In a tableau form</strong> (what textbooks and exam questions show), the final table looks like:</p>
+<div class="formula">basis |  x   y   s₁    s₂     s₃  | rhs
+  s₁  |  0   0   1    1/3   −1/3 |  2
+  y   |  0   1   0    1/2     0  |  6
+  x   |  1   0   0   −1/3    1/3 |  2
+  Z   |  0   0   0    3/2     1  | 36</div>
+<p>(Here the Z row carries +1.5 and +1 because the convention writes Z − 3x − 5y = 0; reading them as the shadow prices is the standard interpretation.)</p>
+<p><strong>Why simplex is fast in practice.</strong> In the worst case simplex can visit exponentially many vertices (constructed examples exist). But on real problems it typically takes a number of pivots about proportional to the number of constraints. It is also <em>warm-startable</em>: after a small change to the data (tomorrow's demand), you restart from yesterday's vertex and need only a few pivots. That's why capacity planners re-solve LPs all day.</p>
+<p><strong>Initial vertex.</strong> If the origin is infeasible (a "≥" constraint such as a contract minimum), simplex first needs a feasible start. Solvers do this with a <em>Phase 1</em> (or "big-M") step that solves an auxiliary LP. You don't need to code it. You need to know that it exists, and that infeasibility is detected here: if Phase 1 cannot reach zero artificial infeasibility, the LP is infeasible.</p>
+
+<h3>6. Interior-point methods (one paragraph)</h3>
+<p>Instead of walking along the surface, <strong>interior-point methods</strong> cut through the inside of the polygon, following a smooth path (the "central path") that approaches the optimum from within, by taking Newton steps on a barrier-penalised problem. They need a polynomial, small number of iterations (often 20–60) regardless of size, each iteration solving a large linear system. Simplex tends to win on small and warm-started problems and gives a clean vertex solution with a basis (needed for sensitivity analysis and for branch-and-bound). Interior point tends to win on very large, sparse LPs. SciPy's HiGHS and PuLP's CBC offer both flavours; modern default is HiGHS, which chooses automatically.</p>
+
+<div class="note"><strong>Related topic (Day 41).</strong> MILP adds integrality. Then the corner-point argument no longer applies to the original polygon; solvers instead solve a series of LPs (branch and bound) and each LP is solved with simplex. Everything you learn today is the inner engine of integer programming.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Create <code>week06/day40_graphical.ipynb</code>. Needs only <code>numpy</code>, <code>matplotlib</code>, <code>scipy</code>.</p>
+
+<div class="card"><h4>Task 1: Plot the region, the iso-profit lines, and list the vertices (20 min)</h4>
+<p>Fill in the TODOs. Expected: five vertices, best Z = 36 at (2, 6).</p>
+<pre><code>import numpy as np, itertools
+import matplotlib.pyplot as plt
+
+# constraints written as  a1*x + a2*y &lt;= b  (include x &gt;= 0, y &gt;= 0 as -x &lt;= 0, -y &lt;= 0)
+A = np.array([[1, 0], [0, 2], [3, 2], [-1, 0], [0, -1]], dtype=float)
+b = np.array([4, 12, 18, 0, 0], dtype=float)
+c = np.array([3, 5], dtype=float)           # maximize c @ [x, y]
+
+# TODO 1: for every pair of constraint lines, solve the 2x2 system -> candidate point
+# TODO 2: keep only the points with A @ p &lt;= b + 1e-9 (feasible)
+# TODO 3: print each feasible vertex with its Z, and the best one
+
+# TODO 4: plot: fill the polygon, draw the 3 constraint lines, draw iso-profit lines Z = 15, 27, 36
+</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>verts = []
+for i, j in itertools.combinations(range(len(A)), 2):
+    M = A[[i, j]]
+    if abs(np.linalg.det(M)) &lt; 1e-12:     # parallel lines, no intersection
+        continue
+    p = np.linalg.solve(M, b[[i, j]])
+    if np.all(A @ p &lt;= b + 1e-9):          # feasible?
+        verts.append(p)
+verts = np.unique(np.round(verts, 9), axis=0)
+for p in verts:
+    print(p, "Z =", c @ p)
+best = verts[np.argmax(verts @ c)]
+print("best:", best, c @ best)               # [2. 6.] 36.0
+
+# order the vertices counter-clockwise for plotting
+cx, cy = verts.mean(axis=0)
+order = np.argsort(np.arctan2(verts[:, 1] - cy, verts[:, 0] - cx))
+poly = verts[order]
+
+fig, ax = plt.subplots(figsize=(5, 5))
+ax.fill(poly[:, 0], poly[:, 1], alpha=0.25)
+xs = np.linspace(0, 7, 100)
+ax.axvline(4, color="k"); ax.axhline(6, color="k")
+ax.plot(xs, (18 - 3 * xs) / 2, color="k")                 # 3x + 2y = 18
+for Z in (15, 27, 36):
+    ax.plot(xs, (Z - 3 * xs) / 5, "--", label=f"Z = {Z}")  # iso-profit lines
+ax.scatter(*best, s=60, zorder=5)
+ax.set_xlim(0, 7); ax.set_ylim(0, 9); ax.legend(); plt.show()</code></pre>
+<p>Observe: the five vertices are (0,0), (4,0), (4,3), (2,6), (0,6) with Z = 0, 12, 27, 36, 30. The Z = 36 line touches the polygon at one point only.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Check against a real solver and trigger the special cases (10 min)</h4>
+<p>Use <code>scipy.optimize.linprog</code> (it minimises, so pass <code>-c</code>). Solve today's LP, then (a) change the objective to <code>[3, 2]</code>, (b) make it infeasible, (c) make it unbounded. Print <code>res.status</code> and <code>res.message</code>. Status codes: 0 optimal, 2 infeasible, 3 unbounded.</p>
+<pre><code>from scipy.optimize import linprog
+A_ub = [[1, 0], [0, 2], [3, 2]]; b_ub = [4, 12, 18]
+res = linprog(-np.array([3, 5]), A_ub=A_ub, b_ub=b_ub, bounds=[(0, None)] * 2, method="highs")
+print(res.x, -res.fun, res.status)
+# TODO: (a) objective [3, 2]   (b) add the constraint x + y &gt;= 10   (c) drop constraints 1-3 and use x - y &lt;= 2 with objective max x + y</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>print(res.x, -res.fun, res.status)            # [2. 6.] 36.0 0
+
+# (a) ties along an edge: the optimal value is 18, the solver returns one vertex
+r = linprog(-np.array([3, 2]), A_ub=A_ub, b_ub=b_ub, bounds=[(0, None)] * 2, method="highs")
+print(r.x, -r.fun)                            # a vertex on the (4,3)-(2,6) edge, Z = 18.0
+
+# (b) x + y &gt;= 10  ->  -x - y &lt;= -10. Max of x+y under the original is 8 (at (2,6)), so it's infeasible
+r = linprog(-np.array([3, 5]), A_ub=A_ub + [[-1, -1]], b_ub=b_ub + [-10], bounds=[(0, None)] * 2, method="highs")
+print(r.status, r.message)                    # 2 -> infeasible
+
+# (c) unbounded: x - y &lt;= 2, maximize x + y
+r = linprog([-1, -1], A_ub=[[1, -1]], b_ub=[2], bounds=[(0, None)] * 2, method="highs")
+print(r.status, r.message)                    # 3 -> unbounded</code></pre></div></details></div>
+
+<div class="card"><h4>Task 3: Replay simplex by hand (10 min, paper)</h4>
+<p>Without code, run the three steps from section 5 yourself. For each step write: the vertex, the basic variables with values, the entering variable, the ratio test numbers, the leaving variable. Then re-run with the other entering choice at step 0 (enter x first instead of y). Which path do you get, and how many pivots?</p>
+<details><summary>Show solution</summary><div class="answer">
+<p>Entering x first: ratios are s₁: 4/1 = 4 and s₃: 18/3 = 6, so s₁ leaves and you reach (4, 0), Z = 12. Then enter y: s₂ allows y ≤ 12/2 = 6, s₃ = 6 − 2y allows y ≤ 3. Min = 3, so s₃ leaves and you reach (4, 3), Z = 27. Now the objective row reads Z = 27 + 4.5 s₁ − 2.5 s₃, so s₁ enters (x starts to fall). Ratios: x = 4 − s₁ allows s₁ ≤ 4, s₂ = 6 − 3 s₁ allows s₁ ≤ 2. Min = 2, so s₂ leaves and you reach (2, 6), Z = 36. Path: (0,0) → (4,0) → (4,3) → (2,6): 3 pivots, versus 2 for the steepest-coefficient rule. Same answer, longer path.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards to <code>flashcards.md</code>, for example: "Why is the LP optimum at a vertex?", "The four possible outcomes of an LP", "What is the minimum ratio test for?"</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Why is the optimal solution of an LP at a corner?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The feasible region of an LP is a convex polygon (polytope) because it is an intersection of half-planes, and the objective is linear. A linear function has no interior peaks: from any interior point there is a direction that improves it, or the objective is constant. Along an edge, the objective changes linearly, so one endpoint is at least as good as any interior point of the edge. Therefore if an optimum exists, one exists at a vertex. This turns an infinite search into a finite one and is the foundation of simplex. A subtlety worth adding: if the objective is parallel to an edge, the whole edge is optimal, but its end-vertices still are too.</p></div></details></div>
+
+<div class="q"><strong>2. Explain the simplex method intuitively.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Simplex starts at a feasible vertex, often "do nothing" (all decision variables zero). At each iteration it checks whether moving along any edge improves the objective. If so, it picks one (e.g. the steepest per-unit gain), moves along that edge until a constraint becomes binding (that is the minimum ratio test), and arrives at the adjacent vertex. If no adjacent vertex is better, it stops, and by convexity that vertex is globally optimal. Algebraically, each vertex is a basis: some variables are non-basic (fixed to zero) and the rest are solved from the equations. A pivot swaps one variable into the basis and one out. A nice by-product is the final objective row, which gives the shadow prices. Worst case is exponential, but in practice it is fast, and it warm-starts well when data changes slightly.</p></div></details></div>
+
+<div class="q"><strong>3. What does an unbounded LP mean in business terms?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>It means the model claims you can improve the objective forever, e.g. unlimited profit. Since no real business can, it almost always signals a modelling error: a missing upper bound (capacity, demand, budget), a wrong sign (maximizing cost, or an inequality pointing the wrong way), or a unit mistake. The fix is to find the direction in which the solver can run off and add the real-world constraint that stops it. In the capacity LP, the natural guard is "allocation ≤ forecast demand" and "total ≤ vessel capacity".</p></div></details></div>
+
+<div class="q"><strong>4. Simplex versus interior-point: when would you choose each?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Simplex moves along vertices, returns a basic solution, and warm-starts well, so it's good for small and medium models and for repeated re-solves with small changes. It also underpins branch-and-bound for integer programs because the dual simplex re-optimises quickly after adding a branching constraint. Interior-point methods move through the interior and converge in a few dozen iterations independent of size, so they shine on very large sparse LPs. They return a point that can be "crossed over" to a vertex if needed. In practice I'd let the solver (HiGHS, Gurobi, CBC) choose unless I have a reason.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) In Auto-Nesting, what would you do if the LP came back infeasible for next week?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>First check <em>data</em>: forecast, capacities and commitments for that week (nulls, negative values, units). Most infeasibilities are data bugs.</li>
+<li>Then check whether hard constraints truly conflict: contract minimums exceed capacity, or reefer minimums exceed plug count.</li>
+<li>Use elastic "slack with penalty" variables to find the minimal relaxation, or an IIS (irreducible infeasible subset) tool if the solver offers it.</li>
+<li>Define the operational fallback: last week's plan, or a rule-based allocation, plus an alert to a planner. Never ship an empty plan.</li>
+<li>Say how you prevented it: pre-solve validation checks and a unit test with edge-case inputs. Use your real details.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers on paper first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> For Max Z = 3x + 5y s.t. x ≤ 4, 2y ≤ 12, 3x + 2y ≤ 18, x, y ≥ 0: list all vertices and the optimal Z.
+<details><summary>Answer</summary><div class="answer">Vertices: (0,0) Z=0, (4,0) Z=12, (4,3) Z=27, (2,6) Z=36, (0,6) Z=30. The optimum is (2, 6) with Z = 36. (Check: (4,3) comes from x = 4, 12 + 2y = 18; (2,6) from y = 6, 3x + 12 = 18.)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> How can an LP have infinitely many optimal solutions?
+<details><summary>Answer</summary><div class="answer">When the objective's iso-profit line is parallel to a binding constraint, so an entire edge of the polygon ties. Example: Max 3x + 2y on the quiz region has Z = 18 along the entire edge between (4, 3) and (2, 6). Every point on that segment is optimal: any convex combination of two optimal vertices is optimal. Business meaning: several equally profitable plans, so you can choose by a secondary criterion.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Infeasible versus unbounded: what is each and how do they differ geometrically?
+<details><summary>Answer</summary><div class="answer"><strong>Infeasible:</strong> no point satisfies all constraints (the feasible region is empty), e.g. x + y ≤ 4 and x + y ≥ 6. The constraints conflict. <strong>Unbounded:</strong> feasible points exist, but the region extends infinitely in a direction that keeps improving the objective, e.g. max x + y s.t. x − y ≤ 2. A constraint is missing. Infeasible has no solution at all; unbounded has solutions but no best one. Note that an unbounded <em>region</em> is fine as long as the objective doesn't improve in the open direction.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your capacity LP returns "infeasible" for next week. List 3 likely causes and how you'd debug.
+<details><summary>Answer</summary><div class="answer"><ol>
+<li><strong>Bad inputs:</strong> a forecast with nulls or negatives, wrong units, or a cap of 0. Debug: print the inputs and run range assertions.</li>
+<li><strong>Commitments exceed capacity:</strong> the sum of contract minimums (for example 1,000 + 300 = 1,300 TEU) is more than the vessel capacity or the reefer plugs. Debug: sum the lower bounds and compare each resource's capacity.</li>
+<li><strong>Conflicting bounds:</strong> a minimum bigger than the forecast demand ceiling for the same product (x ≥ 300 and x ≤ 250). Debug: loop over variables and check lower ≤ upper.</li>
+</ol>
+Systematic approach: add penalised slack variables to the hard constraints and read which slack is non-zero. Fall back to a safe plan and alert a planner meanwhile.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Holding c<sub>x</sub> = 3 fixed, for which values of the y-coefficient c<sub>y</sub> does (2, 6) stay the unique-or-tied optimum of the quiz LP?
+<details><summary>Answer</summary><div class="answer">(2, 6) is optimal when the objective gradient (3, c<sub>y</sub>) lies between the normals of the two binding constraints: (0, 1) for 2y ≤ 12 and (3, 2) for 3x + 2y ≤ 18. That holds when c<sub>y</sub> ≥ 2. At c<sub>y</sub> = 2 the objective is parallel to constraint 3, so the edge to (4, 3) ties (both give 18). Check c<sub>y</sub> = 1.9: Z(4,3) = 12 + 5.7 = 17.7 and Z(2,6) = 6 + 11.4 = 17.4, so the optimum moves to (4, 3).</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> After adding slack variables, today's LP has 5 variables and 3 equations. At the optimal vertex, how many variables are basic and which ones?
+<details><summary>Answer</summary><div class="answer">Three basic variables (the number of equations), two non-basic (set to 0). At (2, 6): x = 2, y = 6 and s₁ = 4 − 2 = 2 are basic; s₂ = 0 and s₃ = 0 are non-basic (constraints 2 and 3 are binding). That matches the final objective row, which only has non-zero entries (1.5, 1) for s₂ and s₃.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> What does <code>linprog</code> return in <code>res.status</code> for infeasible and unbounded problems, and why do you pass <code>-c</code> for a maximisation?
+<details><summary>Answer</summary><div class="answer">Status 2 means infeasible, 3 means unbounded, 0 means optimal (1 iteration limit, 4 numerical difficulties). <code>linprog</code> only minimises, so max c·x is solved as min (−c)·x, and the reported <code>res.fun</code> must be negated to get the real objective value.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> True or false: simplex always visits fewer vertices than exist, and takes exponentially many steps on real problems.
+<details><summary>Answer</summary><div class="answer">Mostly false on the second half. Simplex can in theory need exponentially many pivots on contrived inputs, but on real-world models the number of pivots is usually modest (roughly a small multiple of the number of constraints). It visits only improving vertices, typically a tiny fraction of the total. Interior-point methods have polynomial worst-case guarantees.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://en.wikipedia.org/wiki/Linear_programming">Wikipedia: Linear programming</a> <span class="src">(read "Geometric interpretation" and the sections on the possible outcomes)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Simplex_algorithm">Wikipedia: Simplex algorithm</a> <span class="src">(read "Algorithm" and the worked tableau example)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Interior-point_method">Wikipedia: Interior-point method</a> <span class="src">(introduction and the barrier-method section only)</span></li>
+<li><a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.linprog.html">SciPy <code>linprog</code> reference</a> <span class="src">(the Returns section: status codes and messages)</span></li>
+<li><a href="https://highs.dev/">HiGHS solver</a> <span class="src">(the solver behind SciPy's linprog: overview of its simplex and interior-point options)</span></li>
+</ul>
+
+<div class="pager"><a href="day-39.html">← Day 39: Formulating linear programs</a><a href="day-41.html">Day 41: Solving LPs in Python: duals &amp; MILP →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 40 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

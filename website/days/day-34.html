@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 34 · Interpretability &amp; SHAP</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-35.html">Day 35 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 5 · More algorithms, features, explainability · Week 5</p>
+<h1>Day 34: Interpretability &amp; SHAP</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Explainability</span><span class="pill">Links to: Project 3 (fraud XGBoost), Project 4 reason codes, Artemis</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="34"> Mark Day 34 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: global vs local, permutation importance, PDP/ICE, SHAP, LIME, counterfactuals, banking context</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's feature-engineering flashcards</td></tr>
+<tr><td>40 min</td><td>Read the 8 sections below. Compute the small Shapley example by hand.</td></tr>
+<tr><td>45 min</td><td>Practice tasks 1–4</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud, then model answers</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>The difference between global and local explanations, and intrinsic vs post-hoc methods.</li>
+<li>What a SHAP value is: a fair share of the prediction credited to each feature, using Shapley values from game theory.</li>
+<li>How to read a SHAP summary (beeswarm), dependence, and waterfall plot.</li>
+<li>Why SHAP and permutation importance answer different questions, and where each misleads.</li>
+<li>Why explainability is a legal and risk requirement in lending, and how reason codes are produced.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Why explain a model at all?</h3>
+<p>A fraud model flags a payment. A credit model declines a loan. In banking someone will ask "why?": the customer, the call-centre agent, the model validator, the regulator. Explainability serves four needs:</p>
+<ul>
+<li><strong>Trust and debugging.</strong> If the top feature is "transaction ID", you have leakage.</li>
+<li><strong>Regulation.</strong> Lenders in many jurisdictions must give declined applicants the main reasons (in the US these are <em>adverse action notices</em> under ECOA/FCRA; EU GDPR and the AI Act add transparency duties). Banks also validate models under model-risk-management guidance (SR 11-7 in the US): a model must be understood, documented, and challenged, not just accurate.</li>
+<li><strong>Fairness.</strong> You cannot check whether a protected attribute, or a proxy for it such as ZIP code, drives decisions if you cannot see what drives decisions.</li>
+<li><strong>Actionability.</strong> Fraud analysts triage faster when an alert says "unusual merchant, amount 8× the customer's average".</li>
+</ul>
+
+<h3>2. Global vs local; intrinsic vs post-hoc</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>Question answered</th><th>Examples</th></tr>
+<tr><td><strong>Global</strong></td><td>How does the model behave overall? Which features matter most?</td><td>LR coefficients, permutation importance, PDP, mean |SHAP|</td></tr>
+<tr><td><strong>Local</strong></td><td>Why did the model give <em>this</em> prediction for <em>this</em> customer?</td><td>SHAP waterfall, LIME, counterfactuals</td></tr>
+<tr><td><strong>Intrinsic</strong></td><td>The model is simple enough to read directly</td><td>Linear/logistic regression, small decision tree, scorecards, GAMs</td></tr>
+<tr><td><strong>Post-hoc</strong></td><td>A separate method explains a trained black box</td><td>Permutation importance, PDP, SHAP, LIME</td></tr>
+</table></div>
+<p>The trade-off: a logistic regression scorecard is fully transparent but may leave accuracy on the table. A gradient-boosted model (GBM) with 500 trees is more accurate but opaque. Many banks use GBM plus SHAP, or keep a simple model for regulated decisions and a GBM for challenger comparison. A good candidate says "it depends on the regulatory burden and the accuracy gap", and can quantify that gap.</p>
+
+<h3>3. Permutation importance</h3>
+<p><strong>Idea.</strong> Take a trained model and a held-out set. Shuffle one feature's values (breaking its link to the target), re-score, and see how much performance drops. A big drop means the model relied on that feature.</p>
+<div class="formula">importance(j) = score(original data) − score(data with feature j shuffled)     (averaged over several shuffles)</div>
+<p><strong>Worked example.</strong> Validation AUC is 0.90. Shuffling "utilization" drops AUC to 0.78 (importance 0.12). Shuffling "num_cards" drops it to 0.899 (importance 0.001). The model barely uses num_cards.</p>
+<p><strong>Strengths:</strong> model-agnostic, easy to explain, tied to the metric you care about, and computed on held-out data (it shows what generalizes, unlike impurity importance computed on training data).</p>
+<p><strong>Pitfalls:</strong></p>
+<ul>
+<li><strong>Correlated features.</strong> If income and salary are near-copies, shuffling one leaves the other to carry the signal, so both look unimportant. Group correlated features and shuffle them together.</li>
+<li>Shuffling can create unrealistic rows (a 22-year-old with a 30-year employment history).</li>
+<li>It gives only a global ranking, not direction or per-customer reasons.</li>
+</ul>
+<p>sklearn: <code>sklearn.inspection.permutation_importance(model, X_val, y_val, scoring="roc_auc", n_repeats=10)</code>.</p>
+
+<h3>4. Partial dependence (PDP) and ICE</h3>
+<p><strong>PDP.</strong> For feature j, set it to each value on a grid for <em>every</em> row, predict, and average. The curve shows the average predicted risk as that feature changes. <strong>ICE</strong> (individual conditional expectation) draws one curve per row instead of averaging, revealing whether different customers react differently. If ICE lines cross or fan out, the average hides interactions.</p>
+<p><strong>Example.</strong> The PDP for "utilization" rises slowly to 60%, then steeply: the model has learned a risk threshold near 60%.</p>
+<p><strong>Pitfalls:</strong> assumes the feature can vary independently of the others (same issue as permutation: unrealistic combinations when features are correlated). Use <code>PartialDependenceDisplay.from_estimator(model, X, ["utilization"], kind="both")</code> to show PDP with ICE. Alternatives that handle correlation better: ALE plots.</p>
+
+<h3>5. SHAP: Shapley values</h3>
+<p><strong>The credit-allocation idea.</strong> Imagine a team of players produces a profit together. How do you fairly split it? Lloyd Shapley's answer (1953): a player's fair share is their <em>average marginal contribution</em> over all possible orders in which the team could have been assembled. In ML, the "players" are features, and the "profit" is the prediction (minus a baseline).</p>
+<div class="formula">φⱼ = Σ over subsets S of the other features:  [ |S|! (n − |S| − 1)! / n! ] · [ v(S ∪ {j}) − v(S) ]</div>
+<p>Here v(S) is the model's expected output when only the features in S are known (the others are averaged out over background data). The weight is just the share of orderings in which S comes right before j.</p>
+
+<p><strong>Worked example (2 features).</strong> A model's average prediction with no information is v(∅) = 10. With only A known, v(A) = 16. With only B known, v(B) = 13. With both known, v(AB) = 20.</p>
+<div class="formula">Orders: A first then B, or B first then A (each weight ½)
+φ_A = ½·[v(A) − v(∅)] + ½·[v(AB) − v(B)] = ½·(16 − 10) + ½·(20 − 13) = 3 + 3.5 = 6.5
+φ_B = ½·[v(B) − v(∅)] + ½·[v(AB) − v(A)] = ½·(13 − 10) + ½·(20 − 16) = 1.5 + 2 = 3.5
+Check: 6.5 + 3.5 = 10 = v(AB) − v(∅)</div>
+<p>Feature A gets 6.5 and B gets 3.5. Notice A's contribution differs depending on whether B is already known (6 vs 7): the interaction is split fairly by averaging.</p>
+
+<p><strong>Key properties.</strong></p>
+<ul>
+<li><strong>Additivity / local accuracy:</strong> base value + Σ SHAP values = the model's output for that row. This is the "waterfall" arithmetic.</li>
+<li><strong>Efficiency, symmetry, dummy:</strong> credit sums to the total, equal features get equal credit, and a feature that never changes the output gets zero.</li>
+</ul>
+<p><strong>Units matter.</strong> For a classifier like XGBoost, <code>TreeExplainer</code> gives SHAP values in <em>log-odds</em> (margin) space by default. Add them to the base value to get log-odds, then apply a sigmoid to get probability. Example: base = −2.0, sum of SHAP = +1.5 gives log-odds −0.5, and p = 1/(1+e<sup>0.5</sup>) = 0.378.</p>
+
+<p><strong>Computing it.</strong> Exact Shapley values need 2<sup>n</sup> subsets, which is impossible for many features. <strong>TreeSHAP</strong> exploits tree structure to compute exact values in polynomial time, which is why SHAP + XGBoost/LightGBM/CatBoost is the industry default. For arbitrary models there is <code>KernelExplainer</code> (slow, approximate) and for deep nets <code>DeepExplainer</code>/<code>GradientExplainer</code>.</p>
+<pre><code>import shap
+explainer = shap.TreeExplainer(model)       # model = fitted XGBClassifier
+sv = explainer(X_val)                       # shap.Explanation; sv.values shape (n, n_features)
+shap.plots.beeswarm(sv)                     # global summary
+shap.plots.bar(sv)                          # mean |SHAP| per feature
+shap.plots.scatter(sv[:, "utilization"])    # dependence plot
+shap.plots.waterfall(sv[0])                 # one row, local explanation</code></pre>
+
+<p><strong>How to read the plots.</strong></p>
+<ul>
+<li><strong>Beeswarm (summary):</strong> one dot per row per feature. Horizontal position = SHAP value (push toward higher or lower risk). Colour = the feature's value (red high, blue low). Reading: "high utilization (red) sits far right: it pushes risk up". Features are sorted by mean |SHAP|.</li>
+<li><strong>Dependence (scatter):</strong> x = feature value, y = its SHAP value. Shows the shape of the effect, with a second feature as colour revealing interactions.</li>
+<li><strong>Waterfall:</strong> starts at the base value E[f(X)], each bar adds one feature's push, and ends at this row's output f(x). The best plot for a single decision and for a business audience.</li>
+</ul>
+
+<p><strong>Explaining SHAP to a business stakeholder.</strong> "Think of the average applicant as scoring 10% risk. For this applicant, each fact about them nudges that number up or down. High card utilization added 8 points, a long account history subtracted 3, and so on. SHAP is a fair way of splitting up those nudges so they add exactly to this applicant's final score."</p>
+
+<div class="warn"><strong>SHAP pitfalls (the follow-up questions).</strong>
+<ul>
+<li><strong>SHAP explains the model, not the world.</strong> A large SHAP value means the model used the feature, not that the feature <em>causes</em> default. Never present it as causal.</li>
+<li><strong>Correlated features.</strong> Credit is split between them, sometimes arbitrarily, so each may look less important than the pair deserves. Interventional (default with a background set) SHAP can also evaluate unrealistic feature combinations. Group features or check correlation before interpreting.</li>
+<li><strong>Background data and baseline.</strong> The base value depends on the background distribution. Explanations are relative to an "average" applicant, which may not be the right comparison.</li>
+<li><strong>Instability and adversarial manipulation.</strong> Explanations can differ across retrains. Research has shown that a biased model can be built to give innocuous SHAP/LIME explanations.</li>
+<li><strong>Cost.</strong> TreeSHAP is fast, but explaining millions of rows still takes time. Compute on a sample for global plots.</li>
+</ul></div>
+
+<h3>6. LIME</h3>
+<p><strong>LIME</strong> (Local Interpretable Model-agnostic Explanations) explains one prediction by sampling perturbed rows around it, getting the black box's predictions for them, and fitting a small weighted linear model locally. The linear weights are the explanation. Pros: works on any model, text and images too. Cons: results depend on the sampling and kernel width, so the same row can give different explanations on different runs, and the neighbours it samples can be unrealistic. SHAP has stronger theoretical guarantees (additivity, consistency) and is usually preferred for tabular models. In practice: SHAP for tree models, LIME when you have no better option.</p>
+
+<h3>7. Counterfactual explanations</h3>
+<p>A counterfactual answers "what would have to change for a different decision?" Example: "Your loan would have been approved if your credit utilization were below 45% instead of 72%". These are natural for customers, because they are actionable. Good counterfactuals must be <strong>feasible</strong> (don't ask someone to become 10 years younger), <strong>minimal</strong>, and ideally <strong>diverse</strong>. Tools: DiCE, Alibi. Risk: the advice is valid only for this model version, and changing one feature may in reality shift the others.</p>
+
+<h3>8. Banking context: reason codes, model risk, fairness</h3>
+<p><strong>Adverse-action reason codes.</strong> When a lender declines or offers worse terms, it must communicate the principal reasons, commonly 4 or fewer, in plain language ("Credit utilization too high", "Short credit history"). With a GBM the workflow is:</p>
+<ol>
+<li>Compute SHAP values for the applicant.</li>
+<li>Take the features pushing most toward <em>decline</em> (largest positive SHAP toward default).</li>
+<li>Map each to an approved, legally reviewed reason-code text. Never show raw feature names to customers.</li>
+<li>Exclude features that cannot lawfully be cited, and handle correlated features so the same reason is not listed twice.</li>
+<li>Log the explanation with the model version for audit.</li>
+</ol>
+<p><strong>Model risk management (SR 11-7 style).</strong> A validation team independently reviews the model's concept, data, performance, and limitations, and monitors it after deployment (drift, back-testing). Explainability artifacts such as permutation importance, PDPs, and SHAP are part of the documentation, demonstrating that the model behaves in a way a domain expert finds sensible (e.g., risk should not <em>decrease</em> with utilization; enforce this with monotonic constraints in XGBoost: <code>monotone_constraints</code>).</p>
+<p><strong>Fairness overlap.</strong> Explainability reveals whether protected attributes or their proxies drive decisions. It is not a fairness proof: you still measure outcomes by group (approval rate, error rates) separately.</p>
+<div class="warn"><strong>Project connection (interview trap).</strong> Project 3 (fraud XGBoost) and Project 4 (reason codes) are where you will practise this. In interviews: "Your Artemis classifier used embeddings. How would you explain one prediction when the features are 384 opaque dimensions?" A strong answer: embedding dimensions have no individual meaning, so SHAP on them is useless. Instead explain at the input level (which words or sentences drove the score, e.g. by occlusion or token attributions), show nearest labelled examples, and use the confusion matrix per class for global behaviour. Be honest about the limitation.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Notebook: <code>week05/day34_shap.ipynb</code>. Install: <code>pip install shap xgboost scikit-learn pandas matplotlib</code>. Project 3's model is not required: the fallback below builds a comparable one. If you have the P3 model and data, use them instead.</p>
+
+<div class="card"><h4>Task 1: Train an XGBoost credit-risk model on synthetic data (10 min)</h4>
+<pre><code>import numpy as np, pandas as pd, xgboost as xgb
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import roc_auc_score
+
+rng = np.random.default_rng(0)
+n = 12000
+X = pd.DataFrame({
+    "utilization":      rng.beta(2, 3, n),
+    "income":           rng.lognormal(10.5, 0.5, n),
+    "late_payments_12m": rng.poisson(0.6, n),
+    "account_age_yrs":  rng.gamma(3, 2, n),
+    "inquiries_6m":     rng.poisson(1.0, n),
+    "num_cards":        rng.integers(1, 8, n),
+})
+logit = (-3 + 3.0*X.utilization + 0.6*X.late_payments_12m + 0.25*X.inquiries_6m
+         - 0.12*X.account_age_yrs - 0.00001*X.income)
+y = (rng.random(n) &lt; 1/(1+np.exp(-logit))).astype(int)
+Xtr, Xva, ytr, yva = train_test_split(X, y, test_size=0.25, random_state=0, stratify=y)
+# TODO: fit XGBClassifier (n_estimators=300, max_depth=4, learning_rate=0.05) and print validation AUC</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>model = xgb.XGBClassifier(n_estimators=300, max_depth=4, learning_rate=0.05,
+                          subsample=0.8, colsample_bytree=0.8, eval_metric="auc", random_state=0)
+model.fit(Xtr, ytr)
+print(roc_auc_score(yva, model.predict_proba(Xva)[:, 1]))</code></pre>
+<p>The true generating logit uses utilization, late payments, inquiries, account age and income, and ignores num_cards. Keep this in mind for the next tasks: a good explanation should agree.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Permutation importance and PDP/ICE (10 min)</h4>
+<p>Compute permutation importance on the validation set (AUC, 10 repeats). Plot PDP with ICE for <code>utilization</code>. Does <code>num_cards</code> rank near the bottom?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.inspection import permutation_importance, PartialDependenceDisplay
+import matplotlib.pyplot as plt
+
+pi = permutation_importance(model, Xva, yva, scoring="roc_auc", n_repeats=10, random_state=0)
+print(pd.Series(pi.importances_mean, index=Xva.columns).sort_values(ascending=False))
+
+PartialDependenceDisplay.from_estimator(model, Xva, ["utilization"], kind="both",
+                                        subsample=200, random_state=0)
+plt.show()</code></pre>
+<p>Expect utilization and late payments near the top and num_cards near 0. The PDP for utilization should rise monotonically.</p></div></details></div>
+
+<div class="card"><h4>Task 3: SHAP global and local plots, and the additivity check (15 min)</h4>
+<p>Compute SHAP values on the validation set. Make the beeswarm, one dependence plot, and a waterfall for the validation row with the highest predicted risk. Then verify numerically that base value + sum of SHAP = the model's raw margin.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import shap
+explainer = shap.TreeExplainer(model)
+sv = explainer(Xva)                         # log-odds space
+
+shap.plots.beeswarm(sv)
+shap.plots.scatter(sv[:, "utilization"], color=sv)
+i = int(np.argmax(model.predict_proba(Xva)[:, 1]))
+shap.plots.waterfall(sv[i])
+
+margin = model.predict(Xva, output_margin=True)
+recon = sv.base_values + sv.values.sum(axis=1)
+print(np.allclose(margin, recon, atol=1e-3))   # expect True</code></pre>
+<p>Reading it: in the beeswarm, high (red) utilization dots sit right of zero. The waterfall starts at the base value and ends at the row's log-odds. The additivity check confirms the explanation is exact for the model, whether or not the model is right about the world.</p></div></details></div>
+
+<div class="card"><h4>Task 4: "Top 3 reasons" text for a declined applicant (10 min)</h4>
+<p>Write <code>reasons(sv_row, feature_names, k=3)</code> returning plain-English reasons using only features pushing toward decline (positive SHAP). Use a dictionary of approved texts. Test on the highest-risk row.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>REASON_TEXT = {
+    "utilization": "Credit utilization is high relative to your limits",
+    "late_payments_12m": "Recent late payments on your accounts",
+    "inquiries_6m": "Several recent credit applications",
+    "account_age_yrs": "Short credit history",
+    "income": "Income is low relative to the requested exposure",
+    "num_cards": "Number of open cards",
+}
+
+def reasons(sv_row, names, k=3):
+    order = np.argsort(-sv_row.values)              # most positive (risk-increasing) first
+    out = []
+    for j in order:
+        if sv_row.values[j] &lt;= 0 or len(out) == k:
+            break
+        out.append(f"{REASON_TEXT[names[j]]} (contribution {sv_row.values[j]:+.2f} log-odds)")
+    return out
+
+for r in reasons(sv[i], list(Xva.columns)): print("-", r)</code></pre>
+<p>In production you would drop the numeric contribution from the customer text, keep it in the audit log, and merge reasons that map to the same code.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards to add:</strong> (1) "State the SHAP additivity equation." (base value + Σφⱼ = prediction; log-odds for XGBoost classifiers.) (2) "Permutation importance vs SHAP: when does each mislead?" (correlated features for both; permutation is global and metric-based, SHAP local and model-output-based.) (3) "How do you produce adverse-action reasons from a GBM?" (SHAP, then risk-increasing features, then approved text.)</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds before opening the model answer.</p>
+
+<div class="q"><strong>1. Explain SHAP to a business stakeholder.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>"The model starts from the average risk across all applicants. For one applicant, SHAP breaks the gap between that average and this applicant's score into pieces, one per factor. For example, high card utilization adds 8 points of risk, a long account history takes away 3. The pieces always add up exactly to the final score, and the method is based on a fair-division idea from game theory: each factor gets credit equal to its average contribution across all the orders in which the information could be revealed. It tells us what the model is using, not what causes default, so we use it to check the model is sensible and to explain individual decisions."</p></div></details></div>
+
+<div class="q"><strong>2. SHAP vs permutation importance?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Permutation importance is a global measure: how much does held-out performance drop when a feature is scrambled. It is tied to the metric and shows what the model relies on to generalize. SHAP decomposes each individual prediction, and aggregating mean |SHAP| gives a global ranking too. It also provides direction and local reasons. They can disagree: SHAP measures contribution to the model's output, permutation importance measures contribution to accuracy. A feature that moves predictions but not correctly, such as a noisy one the model overfits, can have high SHAP but low (even negative) permutation importance, which is useful for spotting overfitting. Both are distorted by correlated features. I use permutation importance on validation data for feature pruning and SHAP for explanations and sanity checks.</p></div></details></div>
+
+<div class="q"><strong>3. How would you explain a loan rejection from a GBM?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Compute TreeSHAP for that applicant. Take the features that push most toward decline, usually the top 3 or 4. Map each to a pre-approved plain-language reason code, excluding anything legally restricted and merging features that map to the same reason. Present it as "principal reasons for this decision" and keep the full SHAP vector, model version and inputs in an audit log. Add a counterfactual if the policy allows ("approval would be likely if utilization were below 45%"). I would also have validated that the explanations are stable on near-identical applicants, and that monotonic constraints keep the model's behaviour sensible, since the regulator will ask whether the explanations are consistent.</p></div></details></div>
+
+<div class="q"><strong>4. Two near-identical applicants got different decisions. How do you investigate?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>First, diff the inputs exactly, since "near-identical" often hides a feature that differs a lot (a recent inquiry, a missing value). Compare their SHAP vectors to see which features account for the gap. Check whether the score difference is smaller than the model's own noise (retrain variance, score near the cut-off), because a tiny score difference across a hard threshold can flip the decision. Check for data-quality issues and for proxies of protected attributes. If the model is discontinuous there (trees have sharp splits), consider smoothing or monotonic constraints. Document findings and, if it reveals unfairness, escalate to model risk.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> Base value 0.1, SHAP values +0.3, −0.05, +0.15. What is the model output?
+<details><summary>Answer</summary><div class="answer">0.1 + 0.3 − 0.05 + 0.15 = 0.50. (Additivity: output = base value + sum of SHAP values. If these were log-odds, the probability would be sigmoid(0.5) ≈ 0.62; if they were probability units, the prediction is 0.50.)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Can correlated features make SHAP misleading? How?
+<details><summary>Answer</summary><div class="answer">Yes. Credit for the shared signal is split between the correlated features (and the split can change between retrains), so each may look less important than the underlying factor really is. Interventional SHAP also evaluates combinations that never occur in reality (high income with a tiny balance, say). Mitigate by grouping or dropping redundant features, checking correlation, and reading explanations at the factor level rather than the single-column level.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Get the top-3 SHAP features (by absolute value) for one row.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>row = sv[0]                                   # shap.Explanation for one row
+top3 = np.argsort(-np.abs(row.values))[:3]
+print([(row.feature_names[j], round(row.values[j], 3)) for j in top3])
+# for reason codes you would sort by row.values (risk-increasing) not abs</code></pre></div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A regulator asks why two near-identical applicants got different decisions. How do you investigate?
+<details><summary>Answer</summary><div class="answer">Diff the exact inputs, compare the two SHAP vectors to see which features account for the score gap, check whether both scores sit right at the cut-off (a tiny difference flips a threshold), look for data issues such as missing values or a stale feed, test for protected-attribute proxies, and document. If the model is unstable near the threshold, consider monotonic constraints or a review band for borderline scores.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Two features. v(∅) = 10, v(A) = 16, v(B) = 13, v(A,B) = 20. Compute both Shapley values.
+<details><summary>Answer</summary><div class="answer">φ_A = ½(16 − 10) + ½(20 − 13) = 3 + 3.5 = 6.5. φ_B = ½(13 − 10) + ½(20 − 16) = 1.5 + 2 = 3.5. Check: 6.5 + 3.5 = 10 = v(A,B) − v(∅).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> An XGBoost classifier has a base value of −2.0 (log-odds) and the SHAP values for one applicant sum to +1.5. What is the predicted probability of default?
+<details><summary>Answer</summary><div class="answer">Log-odds = −2.0 + 1.5 = −0.5. p = 1 / (1 + e<sup>0.5</sup>) = 0.3775, about 37.8%. (Base probability was sigmoid(−2) ≈ 11.9%.)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> A feature has high mean |SHAP| but near-zero permutation importance on the validation set. What might that mean?
+<details><summary>Answer</summary><div class="answer">The model moves its predictions a lot because of this feature, but those moves do not improve validation accuracy. That points to overfitting to noise in training (or a train/validation shift), or to a feature whose signal is duplicated by a correlated one (shuffling it is harmless because the twin compensates). Investigate by checking correlations, comparing SHAP on train vs validation, and retraining without the feature.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A product manager wants to show customers raw SHAP values with feature names like <code>late_payments_12m</code>. Your response?
+<details><summary>Answer</summary><div class="answer">Don't. Raw values are log-odds units that mean nothing to customers, feature names are internal, and some features may not be lawfully citable. Map risk-increasing features to compliance-approved reason texts, show at most the top few, merge duplicates, and keep the full numeric explanation in the audit log. Offer counterfactual guidance only if it is feasible and legally reviewed.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://shap.readthedocs.io/en/latest/">SHAP documentation</a> <span class="src">(the "An introduction to explainable AI with Shapley values" and the beeswarm / waterfall plot pages)</span></li>
+<li><a href="https://arxiv.org/abs/1705.07874">Lundberg &amp; Lee (2017): A Unified Approach to Interpreting Model Predictions</a> <span class="src">(the SHAP paper; read the intro and the properties section)</span></li>
+<li><a href="https://arxiv.org/abs/1602.04938">Ribeiro et al. (2016): "Why Should I Trust You?" (LIME)</a> <span class="src">(sections 3 and 4: the local surrogate idea)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/permutation_importance.html">scikit-learn user guide: Permutation feature importance</a> <span class="src">(including the correlated-features warning)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/partial_dependence.html">scikit-learn user guide: Partial dependence and ICE</a></li>
+<li><a href="https://christophm.github.io/interpretable-ml-book/">Interpretable Machine Learning (Christoph Molnar, free book)</a> <span class="src">(chapters on Shapley values, PDP, and counterfactuals)</span></li>
+</ul>
+
+<div class="pager"><a href="day-33.html">← Day 33: Feature engineering &amp; selection</a><a href="day-35.html">Day 35: Project 4: Segmentation + SHAP + Python drills →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 34 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

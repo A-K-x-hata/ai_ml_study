@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 83 · Monitoring, drift, scaling, cost, testing</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-84.html">Day 84 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 4 · Agents &amp; production AI · Week 12</p>
+<h1>Day 83: Monitoring, drift, scaling, cost, testing</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Production ML</span><span class="pill">Links to: Invoice Quality, SmartSOP</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="83"> Mark Day 83 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: monitoring, drift, detection, retraining, scaling, LLM cost, testing</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 82 (pipeline, registry, shadow vs canary, skew)</td></tr>
+<tr><td>40 min</td><td>Read the 8 sections below. Recompute the PSI examples by hand.</td></tr>
+<tr><td>45 min</td><td>Practice: simulate drift, compute PSI and KS per feature, write 5 pytest tests</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>What to monitor for an ML service, and how to monitor performance when labels arrive late.</li>
+<li>The three drift types (covariate, concept, label) and how to detect each with PSI, KS and chi-square.</li>
+<li>How to choose between scheduled and triggered retraining.</li>
+<li>Where latency and cost come from, and the levers to cut them, for classical ML and for LLM apps.</li>
+<li>A testing strategy for an ML or LLM service: unit, data, model gates, prompt regression, invariance and directional tests.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. What to monitor</h3>
+<p><strong>Intuition: a deployed model is a car, not a statue.</strong> A statue stays the same forever. A car needs a dashboard: speed, fuel, engine light. A model sits in a world that changes (customers, fraudsters, products, upstream systems), so its accuracy decays unless you watch it. And, unlike a car, a model fails <em>silently</em>: it keeps returning numbers.</p>
+<div class="table-wrap"><table>
+<tr><th>Layer</th><th>What to track</th><th>Example alert</th><th>Needs labels?</th></tr>
+<tr><td><strong>System health</strong></td><td>Latency p50/p95/p99, error rate, throughput, CPU/memory, queue depth</td><td>p95 &gt; 300 ms for 5 min</td><td>No</td></tr>
+<tr><td><strong>Input data quality</strong></td><td>Null rate, out-of-range values, schema changes, new categories, row counts</td><td>Null rate of <code>income</code> from 1% to 25%</td><td>No</td></tr>
+<tr><td><strong>Feature drift</strong></td><td>Distribution of each input vs training (PSI, KS, chi-square)</td><td>PSI(<code>amount</code>) &gt; 0.25</td><td>No</td></tr>
+<tr><td><strong>Prediction drift</strong></td><td>Distribution of scores, share flagged/approved</td><td>Alert rate from 1.0% to 2.5%</td><td>No</td></tr>
+<tr><td><strong>Performance</strong></td><td>Precision, recall, AUC, calibration, per segment</td><td>Recall at fixed FPR falls 5 points</td><td><strong>Yes</strong>, often delayed</td></tr>
+<tr><td><strong>Business / fairness</strong></td><td>Approval rate, losses, cost per decision, group metrics (Day 84)</td><td>Approval rate of one group drops</td><td>Partly</td></tr>
+<tr><td><strong>LLM-specific</strong></td><td>Tokens and cost per request, refusal rate, guardrail triggers, groundedness scores, user feedback</td><td>Cost per task +40% week over week</td><td>No (proxy metrics)</td></tr>
+</table></div>
+<p>The first four rows need <em>no labels</em> and can run in near real time. That's why they're your early-warning system: they can tell you something changed long before you can tell whether the model got worse.</p>
+
+<h3>2. Drift types</h3>
+<p>Let X be the inputs and Y the target. A model learned P(Y | X) from training data where X had a distribution P(X). Three things can change:</p>
+<div class="table-wrap"><table>
+<tr><th>Type</th><th>What changes</th><th>Fraud / bank example</th><th>Effect on the model</th><th>Detect without labels?</th></tr>
+<tr><td><strong>Data / covariate drift</strong></td><td>P(X), but P(Y|X) same</td><td>Festival season: more high-value e-commerce transactions than in training</td><td>Model sees regions it rarely saw; may be less accurate there</td><td>Yes (compare features)</td></tr>
+<tr><td><strong>Concept drift</strong></td><td>P(Y|X): the relationship</td><td>Fraudsters adapt: a pattern (night-time small payments) that used to mean fraud no longer does, and a new pattern appears</td><td>The model's rules are now wrong. Accuracy drops even if inputs look the same</td><td>No (needs labels or a proxy)</td></tr>
+<tr><td><strong>Label / prior drift</strong></td><td>P(Y)</td><td>Fraud rate rises from 0.5% to 1.2% during an attack</td><td>Thresholds and calibration are off; precision changes</td><td>Via prediction drift, confirmed with labels</td></tr>
+</table></div>
+<p>They often occur together. <strong>Concept drift is the dangerous one</strong> because input monitoring won't see it. Fraud is the textbook case, because the opponent actively adapts. A <strong>data pipeline bug</strong> (a column now in different units, a join that silently drops rows) looks like drift but is a defect: fix it, don't retrain on it.</p>
+
+<h3>3. Detecting drift: PSI, KS, chi-square</h3>
+<p><strong>PSI (Population Stability Index).</strong> Popular in banking (credit scorecards) because it gives one interpretable number per feature. Split the feature into bins using the <em>training (expected)</em> distribution (usually deciles). For each bin i, let e<sub>i</sub> be the share of training data and a<sub>i</sub> the share of live data.</p>
+<div class="formula">PSI = Σᵢ (aᵢ − eᵢ) · ln(aᵢ / eᵢ)
+
+Rule of thumb:  PSI &lt; 0.1   stable
+                0.1 – 0.25  moderate shift, investigate
+                &gt; 0.25     significant shift, act (retrain / fix upstream)</div>
+<p>Each term is always ≥ 0: if a<sub>i</sub> &gt; e<sub>i</sub> both factors are positive, and if a<sub>i</sub> &lt; e<sub>i</sub> both are negative. So PSI is a sum of non-negative contributions and 0 only when the distributions are identical. It is a symmetric version of KL divergence.</p>
+<p><strong>Worked example 1 (the quiz).</strong> Expected bins [0.5, 0.5], actual [0.7, 0.3].</p>
+<div class="formula">bin 1: (0.7 − 0.5) · ln(0.7/0.5) = 0.2 · ln 1.4 = 0.2 × 0.3365 = 0.0673
+bin 2: (0.3 − 0.5) · ln(0.3/0.5) = −0.2 · ln 0.6 = −0.2 × (−0.5108) = 0.1022
+PSI = 0.0673 + 0.1022 = 0.169     → moderate shift: investigate</div>
+<p><strong>Worked example 2.</strong> Four bins, expected [0.2, 0.3, 0.3, 0.2], actual [0.1, 0.2, 0.3, 0.4]:</p>
+<div class="formula">(−0.1)·ln(0.5) = 0.0693    (−0.1)·ln(0.667) = 0.0405    0·ln(1) = 0    (0.2)·ln(2) = 0.1386
+PSI = 0.2485     → right at the "significant" edge</div>
+<p><strong>Practical notes:</strong> use 10 quantile bins from the training data; avoid empty bins (add a small epsilon like 1e-4 to shares, since ln(0) is undefined); for categoricals, one bin per category (plus "other/new"). PSI depends on binning and sample size, and its 0.1/0.25 thresholds are conventions, not statistical tests.</p>
+
+<p><strong>KS test (Kolmogorov–Smirnov), two-sample.</strong> For continuous features. It compares the two empirical CDFs F₁ and F₂ and reports the largest vertical gap.</p>
+<div class="formula">D = maxₓ | F₁(x) − F₂(x) |        range 0 … 1; p-value tests "same distribution"</div>
+<p><strong>Worked example.</strong> Training sample x = [1, 2, 3, 4, 5], live y = [3, 4, 5, 6, 7]. At x = 2, F₁ = 2/5 = 0.4 and F₂ = 0 (no live value ≤ 2). The gap there is 0.4, and it's the largest, so D = 0.4. With only 5 points per sample the p-value is large; with 500,000 live points even a tiny D gets p ≈ 0. <strong>With big data every difference is "statistically significant"</strong>, so look at D (the effect size), not just the p-value.</p>
+
+<p><strong>Chi-square test</strong> for categorical features: compare category counts between reference and live with a contingency table.</p>
+<div class="formula">χ² = Σ (observed − expected)² / expected        df = (categories − 1) × (groups − 1)</div>
+<p><strong>Worked example.</strong> Merchant mix, training 1,000 transactions: grocery 400, travel 300, online 300. Live 500: grocery 150, travel 150, online 200. The shares moved from 40/30/30 to 30/30/40. The chi-square statistic of this 3×2 table is 19.09 with df = 2, giving p ≈ 0.00007. The change is real. Whether it's <em>important</em> is a business question: look at the PSI (about 0.06 here) and at what the model does with that feature.</p>
+
+<div class="table-wrap"><table>
+<tr><th>Method</th><th>Feature type</th><th>Output</th><th>Strength</th><th>Weakness</th></tr>
+<tr><td>PSI</td><td>Numeric (binned) or categorical</td><td>One number, with conventional thresholds</td><td>Interpretable, standard in credit risk</td><td>Binning dependent; no p-value</td></tr>
+<tr><td>KS</td><td>Continuous</td><td>D and p-value</td><td>No binning; sensitive to shifts in the middle of the distribution</td><td>Over-sensitive on large samples; less sensitive in the tails</td></tr>
+<tr><td>Chi-square</td><td>Categorical</td><td>Statistic and p-value</td><td>Standard test</td><td>Over-sensitive on large samples; needs adequate expected counts</td></tr>
+<tr><td>Prediction drift (PSI on scores)</td><td>Model output</td><td>One number</td><td>Catches combined effects across features</td><td>Doesn't say which feature</td></tr>
+</table></div>
+<div class="warn"><strong>Pitfall: alert fatigue.</strong> With 200 features and daily checks, some will cross a threshold by chance or because of weekday patterns (weekends differ from weekdays). Compare like with like (live Monday vs training Mondays or a rolling same-weekday baseline), prioritize features by importance (a drift in a feature with near-zero importance is rarely worth a page), and alert on prediction drift and a handful of top features.</div>
+
+<h3>4. Monitoring when labels arrive late</h3>
+<p>Fraud chargebacks can take 30–60 days. Credit default takes months. You can't wait 60 days to learn the model broke. A layered approach:</p>
+<ol>
+<li><strong>Proxy metrics now:</strong> input drift, prediction drift (alert rate, score distribution), data quality, and system metrics. These are your leading indicators.</li>
+<li><strong>Early labels:</strong> some feedback arrives fast (analyst review outcomes on flagged cases, customer disputes within days). They're biased, since you only see labels for cases you flagged, but still informative about <em>precision</em>.</li>
+<li><strong>Delayed ground truth, evaluated by cohort:</strong> when the labels finally arrive, compute performance for the cohort of predictions made 60 days ago. Track the <em>trend of cohorts</em>. Know that today's number describes the model as it was two months ago.</li>
+<li><strong>A small randomized holdout or audit sample:</strong> review a random sample of unflagged cases (a "random approve" sample) to estimate recall, correcting the selection bias of only labelling flagged cases.</li>
+<li><strong>Challenger in shadow:</strong> a retrained model scored on the same traffic gives a direct comparison once labels arrive.</li>
+</ol>
+
+<h3>5. Retraining strategies</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>Scheduled</th><th>Triggered</th></tr>
+<tr><td>Rule</td><td>Retrain every N weeks/months</td><td>Retrain when a metric crosses a threshold (PSI, performance drop, alert rate)</td></tr>
+<tr><td>Pros</td><td>Simple, predictable, easy to approve and audit</td><td>Spends effort only when needed; reacts faster to a sudden shift</td></tr>
+<tr><td>Cons</td><td>May retrain needlessly, or too late for a sudden shift</td><td>Thresholds need tuning; noisy triggers cause churn; slow for label-based triggers</td></tr>
+<tr><td>Typical use</td><td>Stable domains, regulated models with change-control cycles</td><td>Fraud, volatile domains</td></tr>
+</table></div>
+<p>Most banks do <strong>both</strong>: a scheduled retrain with the same gates as any release, plus triggered investigation when drift alerts fire. Retraining is not automatically the answer: first ask whether the shift is a bug, a real change, or a one-off (a holiday). Retraining on a week of attack data can make the model chase the attacker; choose the training window deliberately (recency weighting, a rolling window). Every retrained model goes through the Day 82 gates, shadow, canary and sign-off.</p>
+
+<h3>6. Scalability and latency</h3>
+<p><strong>Intuition: a bank branch at lunchtime.</strong> Average footfall is fine; the 1 pm rush causes the queue. Capacity planning is about <em>peaks</em> and <em>tails</em> (p95/p99), not averages.</p>
+<p><strong>Worked example: sizing replicas.</strong> 2 million requests a day is 2,000,000 / 86,400 ≈ 23.1 requests per second on average. Peak traffic is often 3× the average: ≈ 69.4 rps. One replica handles 50 rps at full load, but you plan for about 70% utilization so latency stays low: 35 rps. Replicas needed = 69.4 / 35 ≈ 1.98, so 2. Add one for failure tolerance (N+1) and you run 3.</p>
+<div class="table-wrap"><table>
+<tr><th>Lever</th><th>How it helps</th><th>Trade-off</th></tr>
+<tr><td><strong>Horizontal scaling</strong> (more replicas, autoscaling on CPU or queue depth)</td><td>Throughput; fault tolerance</td><td>Cost; stateful features need a shared store; cold-start delay</td></tr>
+<tr><td><strong>Batching</strong></td><td>One vectorized call for many items uses CPU/GPU much better</td><td>Adds waiting time (dynamic batching with a few ms window)</td></tr>
+<tr><td><strong>Caching</strong></td><td>Repeated inputs or expensive features return instantly</td><td>Staleness; memory; never cache across customers where data is personal</td></tr>
+<tr><td><strong>Async I/O</strong></td><td>Don't block a worker while waiting on a database or LLM API</td><td>More complex code</td></tr>
+<tr><td><strong>Smaller / faster model</strong></td><td>Distillation, fewer trees, simpler model</td><td>Some accuracy</td></tr>
+<tr><td><strong>Quantization</strong> (8-bit or 4-bit weights)</td><td>Less memory and faster inference, especially for transformers</td><td>Small accuracy loss; needs validation</td></tr>
+<tr><td><strong>Optimized runtimes</strong> (ONNX Runtime, TorchScript, TensorRT)</td><td>Faster CPU/GPU inference</td><td>Export complexity</td></tr>
+<tr><td><strong>Precompute features</strong></td><td>Move heavy work out of the request path</td><td>Freshness</td></tr>
+</table></div>
+<p><strong>Debugging a latency regression.</strong> The quiz: p95 jumped from 80 ms to 900 ms after a deploy. Work from the outside in: (1) confirm scope (all endpoints or one, all replicas or one, p50 too or only the tail); (2) diff what changed (model version, dependency versions, config, feature calls, traffic mix); (3) break the request into spans with tracing (feature fetch, preprocessing, model, serialization, downstream calls) to see where the time went; (4) check resources (CPU throttling, memory swapping, cold starts, GC, thread pool exhaustion, a larger model); (5) check downstream dependencies (a slower feature store or database); (6) mitigate first (roll back, scale out), then fix.</p>
+
+<h3>7. LLM cost optimization</h3>
+<p>LLM apps add a per-token bill to everything above. The levers, with a worked comparison for 1,000,000 requests a day, each with 2,000 input and 300 output tokens on a large model at $3 / $15 per million tokens:</p>
+<div class="formula">One call = 2,000 × 3 + 300 × 15 = 6,000 + 4,500 = 10,500 (units of $ per 1e6) = $0.0105
+1,000,000 calls a day = $10,500 a day (baseline)</div>
+<div class="table-wrap"><table>
+<tr><th>Lever</th><th>How</th><th>Effect in this example</th></tr>
+<tr><td><strong>Prompt caching</strong></td><td>A repeated prefix (system prompt, tool schemas, policy text) is billed at a discount (often ~10% of the input price). Put stable content first.</td><td>1,500 of the 2,000 input tokens cached: input cost 500×3 + 1,500×0.3 = 1,950 instead of 6,000. Call cost 6,450: <strong>-39%</strong>, $6,450 a day</td></tr>
+<tr><td><strong>Model routing / cascades</strong></td><td>A cheap model handles easy requests; escalate to the strong model on low confidence or hard cases. A router can be a classifier or rules.</td><td>60% to a small model at $0.25 / $1.25 (2,000×0.25 + 300×1.25 = 875 per call): 0.6×875 + 0.4×10,500 = 4,725: <strong>-55%</strong>, $4,725 a day</td></tr>
+<tr><td><strong>Both together</strong></td><td>Cache the large model's prefix and route</td><td>0.6×875 + 0.4×6,450 = 3,105: <strong>-70%</strong>, $3,105 a day</td></tr>
+<tr><td><strong>Shorter prompts and outputs</strong></td><td>Trim instructions, retrieve fewer/shorter chunks, cap <code>max_tokens</code>, ask for terse structured output</td><td>Output tokens cost 5× more here: cutting output from 300 to 150 tokens saves 2,250 per call (-21%)</td></tr>
+<tr><td><strong>Smaller fine-tuned model</strong></td><td>For a narrow, high-volume task (classification, extraction), a small fine-tuned model can match a large one's accuracy at a fraction of the cost and latency</td><td>Pays back if volume is high and the task is stable; has training and maintenance cost</td></tr>
+<tr><td><strong>Batch APIs</strong></td><td>Providers offer discounts (often ~50%) for asynchronous work finishing within hours</td><td>Use for non-interactive jobs: nightly document processing, evals</td></tr>
+<tr><td><strong>Response / semantic caching</strong></td><td>Return stored answers for identical or near-identical questions</td><td>High for FAQ traffic; careful with personal data and freshness</td></tr>
+<tr><td><strong>Fewer steps for agents</strong></td><td>Workflow instead of agent where possible (Day 80)</td><td>Often the biggest saving</td></tr>
+</table></div>
+<p><strong>"Cut LLM cost by 50%": the method.</strong> Measure first (tokens and cost per node and per request type), find the biggest line, apply the cheapest lever with a quality check on your eval set, repeat. Never claim a saving without re-running the eval: a cheaper model that raises error rates is a cost shifted elsewhere.</p>
+<div class="warn"><strong>Interview trap / project connection: SmartSOP, Marketing, Rate Card.</strong> If you ran an LLM in production for the SOP RAG or the Rate Card conversion, expect: "What did one document cost? Where did most tokens go? What would you do to halve it?" Know your numbers (or the method to estimate them): chunk count × chunk size × calls. Typical strong answers name prompt caching of the system prompt, smaller models for easy documents, retrieving fewer chunks after measuring that retrieval quality didn't drop, and batch processing for non-urgent conversions.</div>
+
+<h3>8. Testing ML and LLM applications</h3>
+<p>Testing an ML system has more layers than testing ordinary software because failures can hide in data and in model behaviour, not only in code.</p>
+<div class="table-wrap"><table>
+<tr><th>Layer</th><th>What it checks</th><th>Example</th></tr>
+<tr><td><strong>Unit tests for features</strong></td><td>Pure functions give the right output on small, hand-made inputs, including edge cases</td><td><code>avg_spend_30d</code> on 3 rows with a null and a refund; window boundary inclusive or not</td></tr>
+<tr><td><strong>Data validation tests</strong></td><td>Incoming data matches expectations</td><td>Schema, types, null rate &lt; 2%, amount &gt; 0, category in allowed set (tools: Great Expectations, Pandera, Pydantic)</td></tr>
+<tr><td><strong>API / schema tests</strong></td><td>The service rejects bad input with 422, returns the contract</td><td>Day 82 tests</td></tr>
+<tr><td><strong>Model performance gate</strong></td><td>A model must meet a minimum on a fixed test set before release</td><td>AUC ≥ 0.85 and recall at 1% FPR ≥ champion − 0.01 on the frozen holdout</td></tr>
+<tr><td><strong>Invariance tests</strong></td><td>Prediction must <em>not</em> change under irrelevant edits</td><td>Changing customer name, or "Rajesh" to "Priya" in an email, leaves the class and score the same (a fairness smoke test too)</td></tr>
+<tr><td><strong>Directional tests</strong></td><td>Prediction must move in an expected direction</td><td>Raising the transaction amount with all else equal should not lower the fraud score for a model with a monotone relationship; adding a missed payment should not raise a credit score</td></tr>
+<tr><td><strong>Minimum functionality tests</strong></td><td>Simple, clear cases are right</td><td>"My card was stolen" is classified as card-related</td></tr>
+<tr><td><strong>Determinism and latency tests</strong></td><td>Same input, same output; one prediction under the latency budget</td><td>Called twice; &lt; 200 ms</td></tr>
+<tr><td><strong>LLM: prompt regression tests</strong></td><td>After a prompt or model change, a fixed set of inputs still gives acceptable outputs</td><td>30 golden cases with checks: valid JSON, required fields, no banned phrases, a judge score ≥ threshold; compare to the last passing run</td></tr>
+<tr><td><strong>LLM: behavioural tests</strong></td><td>Safety and format</td><td>Injection attempts refused; PII not echoed; answer cites a source or says "I don't know"</td></tr>
+</table></div>
+<p><strong>Testing LLM apps without flakiness:</strong> set temperature to 0 where possible; assert on <em>properties</em> (valid JSON schema, contains the id, doesn't contain a forbidden phrase) rather than exact strings; use an LLM judge with a fixed rubric for quality, and calibrate that judge against human labels; keep API calls out of unit tests (mock them) and run the expensive eval suite in a scheduled or pre-release job. Treat the prompt as code: version it, review it, and run the suite on every change.</p>
+<div class="note"><strong>A test strategy in one sentence:</strong> many fast deterministic tests on features and schemas on every commit; a medium set of model gates and invariance tests on every training run; a slower evaluation suite and shadow comparison before release; monitoring after release. Each layer catches what the one before can't.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Work in <code>week12/day83_monitoring/</code>. Install: <code>pip install numpy pandas scipy scikit-learn pytest</code>.</p>
+
+<div class="card"><h4>Task 1: Simulate drift in a fraud-style dataset (10 min)</h4>
+<p>Create a reference dataset of 20,000 transactions with <code>amount</code> (lognormal), <code>hour</code> (0–23, mostly daytime), <code>merchant_category</code> (grocery 40%, travel 30%, online 30%), and a binary <code>is_fraud</code> label with a rate of about 0.5% that depends on amount and hour. Then build a "live" dataset of 10,000 rows with three changes: (1) the amount distribution shifts upward, (2) a new merchant category <code>crypto</code> appears with 8% share, (3) <code>hour</code> is unchanged (a control feature that should <em>not</em> alarm).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import numpy as np, pandas as pd
+rng = np.random.default_rng(42)
+
+def make(n, amount_mu=6.0, amount_sigma=1.0, cats=("grocery", "travel", "online"), probs=(0.4, 0.3, 0.3)):
+    amount = rng.lognormal(amount_mu, amount_sigma, n)
+    hour = np.clip(rng.normal(14, 5, n).round(), 0, 23).astype(int)
+    cat = rng.choice(cats, n, p=probs)
+    logit = -7.5 + 0.0004 * amount + 0.15 * (hour &lt; 5)
+    fraud = rng.random(n) &lt; 1 / (1 + np.exp(-logit))
+    return pd.DataFrame({"amount": amount, "hour": hour, "merchant_category": cat, "is_fraud": fraud.astype(int)})
+
+ref = make(20_000)
+live = make(10_000, amount_mu=6.4, amount_sigma=1.1,
+            cats=("grocery", "travel", "online", "crypto"), probs=(0.32, 0.30, 0.30, 0.08))
+print(ref.is_fraud.mean(), live.is_fraud.mean())
+print(ref.amount.describe()[["mean", "50%"]].round(0).to_dict(), live.amount.describe()[["mean", "50%"]].round(0).to_dict())</code></pre>
+<p>What to observe: the live median and mean amount are visibly higher; the fraud rate in live is higher too (because it depends on amount). Fraud rate in the reference is roughly 0.5–1%: it isn't fixed exactly, since the label is simulated from a logit.</p></div></details></div>
+
+<div class="card"><h4>Task 2: PSI and KS per feature, and chi-square for the category (15 min)</h4>
+<p>Write <code>psi(expected, actual, bins=10)</code> for numeric features using <em>quantile bins of the reference</em>, with open-ended outer bins and epsilon smoothing; and <code>psi_categorical(expected, actual)</code> that treats unseen categories as their own bin. Verify your function on the worked example [0.5, 0.5] vs [0.7, 0.3] (expect 0.1695). Then produce a table with PSI, KS D, KS p-value for <code>amount</code> and <code>hour</code>, and PSI plus a chi-square p-value for <code>merchant_category</code>. Apply the 0.1 / 0.25 thresholds and print a verdict. Also compute PSI on the <em>model score</em> if you have a model (optional).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from scipy.stats import ks_2samp, chi2_contingency
+EPS = 1e-4
+
+def _psi_from_shares(e, a):
+    e, a = np.clip(e, EPS, None), np.clip(a, EPS, None)
+    return float(np.sum((a - e) * np.log(a / e)))
+
+def psi(expected, actual, bins=10):
+    edges = np.quantile(expected, np.linspace(0, 1, bins + 1))
+    edges[0], edges[-1] = -np.inf, np.inf                        # outer bins open-ended: catches out-of-range live values
+    e = np.histogram(expected, edges)[0] / len(expected)
+    a = np.histogram(actual, edges)[0] / len(actual)
+    return _psi_from_shares(e, a)
+
+def psi_categorical(expected, actual):
+    cats = sorted(set(expected) | set(actual))                    # unseen categories get their own bin
+    e = np.array([np.mean(np.asarray(expected) == c) for c in cats])
+    a = np.array([np.mean(np.asarray(actual) == c) for c in cats])
+    return _psi_from_shares(e, a)
+
+print(round(_psi_from_shares(np.array([0.5, 0.5]), np.array([0.7, 0.3])), 4))     # 0.1695
+
+def verdict(v): return "stable" if v &lt; 0.1 else "investigate" if v &lt; 0.25 else "ACT"
+
+rows = []
+for col in ["amount", "hour"]:
+    ks = ks_2samp(ref[col], live[col])
+    p = psi(ref[col].to_numpy(), live[col].to_numpy())
+    rows.append((col, round(p, 3), round(ks.statistic, 3), f"{ks.pvalue:.2g}", verdict(p)))
+cats = sorted(set(ref.merchant_category) | set(live.merchant_category))
+table = np.array([[ (ref.merchant_category == c).sum(), (live.merchant_category == c).sum()] for c in cats])
+chi2, pval, dof, _ = chi2_contingency(table)
+pc = psi_categorical(ref.merchant_category.tolist(), live.merchant_category.tolist())
+rows.append(("merchant_category", round(pc, 3), "-", f"chi2 p={pval:.2g}", verdict(pc)))
+print(pd.DataFrame(rows, columns=["feature", "PSI", "KS D", "p-value", "verdict"]))</code></pre>
+<p>What to observe: <code>hour</code> is stable (PSI near 0.00); <code>amount</code> shows PSI well above 0.25 and a KS p-value near 0; the category feature flags mainly because of the new <code>crypto</code> category (a PSI contribution of 0.08 × ln(0.08/0.0001) ≈ 0.5 once epsilon smoothing gives the unseen bin a tiny reference share). That huge term is the point: a brand-new category is a big signal. In production, also alert explicitly on "unseen category" because the model's encoder may not know how to handle it.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Five pytest tests for your FastAPI model service (20 min)</h4>
+<p>Use the Day 82 service (<code>app/main.py</code> with <code>/predict</code>, a 12-feature input, and the registered champion). Write <code>tests/test_service.py</code> with exactly these 5 tests: (1) <strong>schema</strong>: wrong feature count gives 422, and a non-numeric feature gives 422; (2) <strong>invariance</strong>: changing the <code>txn_id</code> (an irrelevant field, standing in for a customer name) doesn't change the probability; (3) <strong>determinism</strong>: the same input twice gives identical output; (4) <strong>performance gate</strong>: regenerate the Day 82 synthetic test set (same seed) and assert the champion's PR-AUC through the API's model exceeds a threshold you choose from your MLflow runs minus a small margin; (5) <strong>latency</strong>: a single request completes in under 200 ms after a warm-up call. If you didn't do Day 82, create a tiny FastAPI app with a trained <code>LogisticRegression</code> and apply the same tests.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># tests/test_service.py
+import time
+import pytest
+from fastapi.testclient import TestClient
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import average_precision_score
+from app.main import app, state
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:                 # runs lifespan: loads the champion model
+        yield c
+
+def test_schema_rejects_bad_input(client):
+    assert client.post("/predict", json={"features": [1.0, 2.0]}).status_code == 422
+    assert client.post("/predict", json={"features": ["a"] * 12}).status_code == 422
+
+def test_invariance_to_irrelevant_field(client):
+    x = [0.1 * i for i in range(12)]
+    a = client.post("/predict", json={"txn_id": "T-ALICE", "features": x}).json()["fraud_probability"]
+    b = client.post("/predict", json={"txn_id": "T-BOB", "features": x}).json()["fraud_probability"]
+    assert a == b
+
+def test_deterministic(client):
+    x = [0.5] * 12
+    r1 = client.post("/predict", json={"features": x}).json()
+    r2 = client.post("/predict", json={"features": x}).json()
+    assert r1 == r2
+
+def test_performance_gate(client):
+    # same generator and seed as Day 82 Task 1, so the split is identical
+    X, y = make_classification(n_samples=30000, n_features=12, n_informative=6, weights=[0.98],
+                               flip_y=0.005, class_sep=1.0, random_state=0)
+    _, Xte, _, yte = train_test_split(X, y, test_size=0.25, stratify=y, random_state=0)
+    p = state["model"].predict_proba(Xte)[:, 1]
+    assert average_precision_score(yte, p) &gt;= 0.50          # set from your MLflow runs, minus a margin
+
+def test_latency(client):
+    x = [0.0] * 12
+    client.post("/predict", json={"features": x})              # warm-up
+    t0 = time.perf_counter()
+    assert client.post("/predict", json={"features": x}).status_code == 200
+    assert (time.perf_counter() - t0) &lt; 0.2</code></pre>
+<p>Run <code>pytest -q</code>. If the gate threshold is too high or too low for your model, print the actual PR-AUC and set the threshold slightly below your champion's value. A gate that always passes is useless; one that fails on noise is worse.</p></div></details></div>
+
+<div class="card"><h4>Task 4: A drift report you could schedule (optional, 5 min)</h4>
+<p>Wrap Task 2 into a function <code>drift_report(ref, live, num_cols, cat_cols)</code> that returns a DataFrame and a boolean <code>needs_attention</code> (any PSI &gt; 0.25 or any unseen category). Print the report. Think about what you'd do when it returns True (section 5).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def drift_report(ref, live, num_cols, cat_cols):
+    rows = []
+    for c in num_cols:
+        p = psi(ref[c].to_numpy(), live[c].to_numpy()); ks = ks_2samp(ref[c], live[c])
+        rows.append((c, "numeric", p, ks.statistic))
+    unseen = False
+    for c in cat_cols:
+        p = psi_categorical(ref[c].tolist(), live[c].tolist())
+        unseen |= bool(set(live[c]) - set(ref[c]))
+        rows.append((c, "categorical", p, np.nan))
+    df = pd.DataFrame(rows, columns=["feature", "kind", "psi", "ks_d"])
+    return df, bool((df.psi &gt; 0.25).any() or unseen)
+
+df, flag = drift_report(ref, live, ["amount", "hour"], ["merchant_category"])
+print(df.round(3)); print("needs attention:", flag)     # True</code></pre></div></details></div>
+
+<div class="tip"><strong>Flashcards to add:</strong> "PSI formula and 0.1/0.25 thresholds", "Covariate vs concept vs label drift", "Three ways to cut LLM cost, with numbers".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds before opening the model answer.</p>
+
+<div class="q"><strong>1. Data drift vs concept drift?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Data (covariate) drift means the input distribution P(X) changes but the relationship between inputs and the target P(Y|X) is the same, for example more high-value transactions during a festival. The model may do worse on regions it saw rarely, and I can detect it without labels by comparing feature distributions with PSI or KS. Concept drift means P(Y|X) itself changes, for example fraudsters adopt a new pattern so the old signals no longer predict fraud. Inputs can look identical while accuracy drops, so I need labels, or proxies like analyst-review outcomes, to detect it. A third kind, label or prior drift, is a change in the base rate, such as an attack raising the fraud rate. Responses differ: for covariate drift I check coverage and maybe retrain with recent data; for concept drift I must retrain on new labelled data and often rethink the features; and I always rule out a pipeline bug first.</p></div></details></div>
+
+<div class="q"><strong>2. How do you monitor a model when labels arrive 60 days late?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>In layers. Immediately: system metrics, data-quality checks, feature drift and prediction drift (alert rate, score distribution), which need no labels. Within days: any early feedback, such as analyst decisions on flagged cases or customer disputes, which tell me about precision though they're biased toward what I flagged. At 60 days: cohort-based performance, evaluating the predictions from 60 days ago once labels land and tracking that trend, knowing it describes the past. I'd also keep a small randomized audit sample of unflagged cases to estimate recall without selection bias, and run a retrained challenger in shadow so that when labels arrive I can compare directly. The leading indicators trigger investigation; the lagging labels confirm or refute.</p></div></details></div>
+
+<div class="q"><strong>3. How do you cut LLM costs by 50%?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Measure first: tokens and cost per step and request type, then attack the biggest line. Typical levers in order of effort: prompt caching for the stable prefix (system prompt, tool schemas, policy text), which can cut input cost sharply; model routing, with a small model for easy requests and the large one only for hard or low-confidence cases; trimming prompts, retrieving fewer chunks, and capping output length since output tokens cost several times more; batch APIs for non-interactive jobs; semantic or response caching for repeated questions; and for a narrow high-volume task, a smaller fine-tuned model. Replacing an agent loop with a workflow is often the largest saving. For example, on 1M requests a day at 2,000 input and 300 output tokens, caching 1,500 input tokens plus routing 60% of traffic to a cheap model cuts the cost by about 70%. Every change must pass the eval set; otherwise the saving is just quality moved elsewhere.</p></div></details></div>
+
+<div class="q"><strong>4. (Your project) SmartSOP or Marketing: how would you monitor the RAG or agent system in production?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>System metrics: latency per stage (retrieval, rerank, generation), errors, timeouts, cost per query.</li>
+<li>Retrieval quality proxies: top-1 similarity score distribution, share of queries with no result above a threshold, queries with zero citations.</li>
+<li>Generation quality proxies: groundedness/faithfulness score from a judge on a sampled slice, refusal rate, thumbs up/down, escalation rate.</li>
+<li>Data drift of the corpus: documents changed or stale; index freshness; new query topics (embedding drift of incoming queries).</li>
+<li>A golden question set run on a schedule (prompt regression) and after every prompt, model, or index change.</li>
+<li>Be honest about what you actually had, and what you would add first.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>5. Your PSI alert fired on one feature. What do you do?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>First, is it real or a bug? Check the data pipeline for a changed upstream definition, unit change, null explosion, or a join problem; and check seasonality by comparing with the same weekday or period last year. Then, how important is the feature (importance and effect on predictions), and did prediction drift move too? If the model's outputs and, when available, performance proxies haven't moved, I log it and watch. If outputs shifted, I'd quantify the impact on decisions (alert volume, approval rate), run the challenger in shadow, and, if justified, retrain on a recent window through the normal gates. I'd never auto-retrain and deploy on a single alert in a regulated setting.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first, then check.</p>
+
+<div class="q"><span class="tag">Numerical</span> Expected bins [0.5, 0.5], actual [0.7, 0.3]. What is the PSI, and how do you interpret it?
+<details><summary>Answer</summary><div class="answer">PSI = (0.7−0.5)·ln(0.7/0.5) + (0.3−0.5)·ln(0.3/0.5) = 0.2×0.3365 + (−0.2)×(−0.5108) = 0.0673 + 0.1022 = <strong>0.169</strong>. That's between 0.1 and 0.25: a moderate shift. Investigate (is it a bug or real, does it matter for the model?), but it isn't automatically a retrain trigger.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Give an example of concept drift in fraud.
+<details><summary>Answer</summary><div class="answer">Fraud rings adapt to the detection rules: small card-testing payments late at night used to be a strong fraud signal, so fraudsters switch to daytime, larger-but-plausible purchases and use compromised accounts with normal histories. The features (amount, hour) may look the same in distribution, but the relationship between them and fraud has changed: P(fraud | features) is different, so the old model's recall drops. A second example: a new payment method (UPI autopay) changes what normal behaviour means.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> p95 latency jumped from 80 ms to 900 ms after a deploy. Debug steps?
+<details><summary>Answer</summary><div class="answer">(1) Scope: all endpoints or one, all replicas or one, p50 or just tail. (2) Diff the deploy: model version (larger?), dependency versions, config, a new feature call, changed traffic mix. (3) Trace the request into spans to find where time is spent (feature fetch, preprocessing, inference, serialization, downstream call). (4) Resource check: CPU throttling, memory pressure, cold starts, thread-pool exhaustion (a blocking call inside an <code>async def</code>). (5) Downstream check: feature store or database latency. (6) Mitigate first: roll back or scale out; then fix the root cause and add a latency test or alert so it can't regress silently.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> A pytest checking that predictions are invariant to customer-name changes.
+<details><summary>Answer</summary><div class="answer"><pre><code>import pytest
+
+@pytest.mark.parametrize("name_a, name_b", [("Rajesh Kumar", "Priya Sharma"), ("A", "Zoya Khan")])
+def test_prediction_invariant_to_name(client, name_a, name_b):
+    base = {"amount": 4500.0, "hour": 14, "merchant_risk": 0.2}
+    a = client.post("/predict", json={**base, "customer_name": name_a}).json()["fraud_probability"]
+    b = client.post("/predict", json={**base, "customer_name": name_b}).json()["fraud_probability"]
+    assert a == pytest.approx(b, abs=1e-9)</code></pre>
+(If the model never receives the name as a feature the test passes trivially, which is itself the desired guarantee; it matters for text models, where names appear inside the input and can change an embedding or an LLM's answer.)</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A service averages 2,000,000 requests a day, peaks at 3× average, each replica handles 50 requests/s at full load, and you plan for 70% utilization. How many replicas, with one spare?
+<details><summary>Answer</summary><div class="answer">Average = 2,000,000 / 86,400 = 23.1 rps; peak = 69.4 rps. Usable per replica = 50 × 0.7 = 35 rps. 69.4 / 35 = 1.98, so <strong>2</strong> replicas; plus 1 for failure tolerance gives <strong>3</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A call costs 2,000 input tokens at $3/M and 300 output tokens at $15/M. At 1M calls a day, what is the daily cost, and what if 1,500 of the input tokens are cached at 10% of the input price?
+<details><summary>Answer</summary><div class="answer">Baseline per call: 2,000×3 + 300×15 = 6,000 + 4,500 = 10,500 (units of $1e-6) = $0.0105; × 1M = <strong>$10,500/day</strong>. With caching: input = 500×3 + 1,500×0.3 = 1,950; plus output 4,500 = 6,450 per call = $0.00645; × 1M = <strong>$6,450/day</strong>, a 38.6% saving (about 39%). Output tokens aren't discounted, so they dominate what remains.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Training sample [1, 2, 3, 4, 5] and live sample [3, 4, 5, 6, 7]. What is the two-sample KS statistic?
+<details><summary>Answer</summary><div class="answer">D is the largest gap between the empirical CDFs. At x = 2: F₁ = 0.4, F₂ = 0, gap 0.4. At x = 3: 0.6 vs 0.2, gap 0.4. At x = 5: 1.0 vs 0.6, gap 0.4. No gap is larger, so <strong>D = 0.4</strong> (with n = 5 each, that is not statistically significant).</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your invariance test fails: swapping a name inside an email changes the predicted class. What does it mean and what do you do?
+<details><summary>Answer</summary><div class="answer">The model (or the embedding/LLM in front of it) uses the name as a signal. That's a robustness problem and potentially a fairness problem (names correlate with gender, religion, region). Quantify how often the class flips on a larger set of swaps; check whether the training data has name-class correlations; mitigate by masking names (PII/entity redaction) before the model, augmenting training with name swaps, or adding the invariance check as a release gate. Document the finding for model risk.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://docs.evidentlyai.com/introduction">Evidently AI docs</a> <span class="src">(open-source drift and data-quality reports: the introduction and metrics overview)</span></li>
+<li><a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.ks_2samp.html">SciPy <code>ks_2samp</code></a> <span class="src">(statistic, p-value, and the notes on interpretation)</span></li>
+<li><a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.chi2_contingency.html">SciPy <code>chi2_contingency</code></a> <span class="src">(the test used in the categorical example)</span></li>
+<li><a href="https://huyenchip.com/2022/02/07/data-distribution-shifts-and-monitoring.html">Chip Huyen: Data distribution shifts and monitoring</a> <span class="src">(covariate, label and concept shift; detection and handling)</span></li>
+<li><a href="https://docs.pytest.org/en/stable/getting-started.html">pytest: Get started</a> <span class="src">(fixtures and parametrize, used in today's tests)</span></li>
+<li><a href="https://arxiv.org/abs/2005.04118">Beyond Accuracy: Behavioral Testing of NLP Models with CheckList</a> <span class="src">(the invariance, directional and minimum-functionality test types)</span></li>
+</ul>
+
+<div class="pager"><a href="day-82.html">← Day 82: MLOps: pipelines, tracking, serving</a><a href="day-84.html">Day 84: AI security &amp; responsible AI →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 83 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 55 · NLP evaluation &amp; how NLP evolved</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-56.html">Day 56 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 8 · Sequence models &amp; NLP · Week 8</p>
+<h1>Day 55: NLP evaluation &amp; how NLP evolved</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Metrics</span><span class="pill">evaluate library</span><span class="pill">Links to: Artemis metrics, Rate Card, SmartSOP</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="55"> Mark Day 55 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: metrics by task, generation metrics, evolution of NLP</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: perplexity, teacher forcing, attention (Day 54 flashcards)</td></tr>
+<tr><td>40 min</td><td>Read sections 1–7. Recompute the macro/micro-F1 and BLEU numbers by hand.</td></tr>
+<tr><td>35 min</td><td>Practice tasks 1–2</td></tr>
+<tr><td>20 min</td><td>Interview questions. Spend most of it saying the evolution story out loud, twice.</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Which metric fits which NLP task, and why accuracy alone is dangerous on imbalanced classes.</li>
+<li>Macro vs micro vs weighted F1, and entity-level F1 for sequence labelling.</li>
+<li>How BLEU, ROUGE and BERTScore are computed, and what each gets wrong.</li>
+<li>Why n-gram metrics are weak for LLM outputs, and what to use instead.</li>
+<li>A clean 2-minute story: rules to statistics to embeddings to RNNs to transformers to LLMs.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Choosing a metric starts with the task</h3>
+<p>Before computing anything, ask: <em>what does a mistake cost, and what is the output type?</em></p>
+<div class="table-wrap"><table>
+<tr><th>Task type</th><th>Example</th><th>Typical metrics</th></tr>
+<tr><td>Classification</td><td>Email → intent (Artemis, banking77)</td><td>Accuracy, precision/recall/F1 (macro, micro, weighted), per-class report, confusion matrix, PR-AUC</td></tr>
+<tr><td>Sequence labelling</td><td>NER: find names, amounts, account numbers</td><td>Entity-level precision/recall/F1 (seqeval)</td></tr>
+<tr><td>Generation vs reference</td><td>Translation, summarization</td><td>BLEU, ROUGE, METEOR, chrF, BERTScore, human rating</td></tr>
+<tr><td>Language modelling</td><td>Pretraining a base model</td><td>Perplexity, bits-per-byte</td></tr>
+<tr><td>Open-ended generation / assistants</td><td>Reply drafts, chat, RAG answers</td><td>Human evaluation, pairwise preference, LLM-as-judge with rubrics, task-specific checks (Days 69–72)</td></tr>
+</table></div>
+
+<h3>2. Classification metrics: macro, micro and weighted F1</h3>
+<p>Per class, with TP, FP, FN counts: <code>precision = TP/(TP+FP)</code>, <code>recall = TP/(TP+FN)</code>, and <code>F1 = 2PR/(P+R) = 2TP/(2TP+FP+FN)</code>. With many classes you need a rule to combine per-class scores:</p>
+<ul>
+<li><strong>Macro-F1:</strong> compute F1 per class, then take the plain average. Every class counts equally, so rare classes matter as much as frequent ones.</li>
+<li><strong>Micro-F1:</strong> pool TP, FP, FN across classes, then compute F1 once. In single-label multiclass problems every error is one FP (for the predicted class) and one FN (for the true class), so ΣFP = ΣFN and <strong>micro-F1 = micro-precision = micro-recall = accuracy</strong>. Frequent classes dominate.</li>
+<li><strong>Weighted-F1:</strong> per-class F1 averaged with weights equal to class support. It sits between macro and micro, and still favours frequent classes.</li>
+</ul>
+<p><strong>Worked example.</strong> 120 test emails: class A has 100 emails, class B 10, class C 10. The model gets these results:</p>
+<div class="table-wrap"><table>
+<tr><th>Class</th><th>TP</th><th>FP</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th></tr>
+<tr><td>A (common)</td><td>90</td><td>14</td><td>10</td><td>0.865</td><td>0.900</td><td>0.882</td></tr>
+<tr><td>B (rare)</td><td>5</td><td>10</td><td>5</td><td>0.333</td><td>0.500</td><td>0.400</td></tr>
+<tr><td>C (rare)</td><td>1</td><td>0</td><td>9</td><td>1.000</td><td>0.100</td><td>0.182</td></tr>
+</table></div>
+<div class="formula">accuracy = micro-F1 = (90+5+1)/120 = 0.800
+macro-F1   = (0.882 + 0.400 + 0.182) / 3 = 0.488
+weighted-F1 = (100·0.882 + 10·0.400 + 10·0.182) / 120 ≈ 0.784</div>
+<p>Accuracy says "80%, fine". Macro-F1 says "the model is poor on the rare classes". <strong>Report macro-F1 whenever classes are imbalanced and every class matters</strong> (fraud types, complaint categories, regulatory flags). Report per-class precision/recall too, because class C has perfect precision and terrible recall: the model almost never predicts C, and that is invisible in accuracy.</p>
+<div class="warn"><strong>Interview trap / project connection (Artemis).</strong> Artemis reports about 80% precision and 80% recall. Expect: "Is that micro, macro or weighted? How many classes? What is the per-class distribution?" If most volume is in a few classes, the macro number may be much lower than 80%, and an interviewer will know it. Prepare the per-class table, the macro/micro/weighted numbers, and a statement of which classes matter most to the business and what their recall was. Also be ready to explain what happens to low-confidence predictions (abstain and route to a human) and how this changes the effective precision/recall.</div>
+<p><strong>Other classification tips:</strong> for a threshold you control, plot the precision-recall curve and choose an operating point from business cost. For heavy imbalance prefer PR-AUC to ROC-AUC (Day 26). Use a stratified split so rare classes appear in the test set.</p>
+
+<h3>3. Sequence-labelling metrics: entity-level F1</h3>
+<p>For NER you tag tokens (<code>B-PER I-PER O B-ORG …</code>), but the useful unit is the <em>entity span</em>. An entity counts as correct only if <strong>both the span boundaries and the type</strong> match exactly (strict mode, as in the <code>seqeval</code> library).</p>
+<p><strong>Worked example.</strong> Gold entities in a message: <em>Alice</em> (PER), <em>HDFC Bank</em> (ORG), <em>Mumbai</em> (LOC). The model predicts: <em>Alice</em> (PER), <em>HDFC</em> (ORG, boundary wrong), <em>Mumbai</em> (ORG, wrong type).</p>
+<div class="formula">TP = 1 (Alice)     FP = 2 (HDFC, Mumbai-as-ORG)     FN = 2 (HDFC Bank, Mumbai-as-LOC)
+precision = 1/3,  recall = 1/3,  F1 = 0.333</div>
+<p>Token-level accuracy would say 4 of 5 tokens right, which looks great but misleads. Entity-level F1 is stricter and matches what downstream systems need (an extracted account number that is off by a token is useless).</p>
+
+<h3>4. Generation metrics: BLEU</h3>
+<p><strong>BLEU</strong> (2002, machine translation) asks: what fraction of the candidate's n-grams appear in the reference? It is <em>precision</em>-oriented. Ingredients:</p>
+<ol>
+<li><strong>Clipped n-gram precision pₙ</strong> for n = 1…4: count each candidate n-gram at most as many times as it appears in the reference (so "the the the the" cannot score perfectly).</li>
+<li><strong>Brevity penalty</strong> (BP), because pure precision rewards very short candidates: <code>BP = 1 if c &gt; r, else exp(1 − r/c)</code> where c = candidate length, r = reference length.</li>
+<li>Combine with a geometric mean: <code>BLEU = BP · exp( Σ wₙ log pₙ )</code>, usually wₙ = 1/4.</li>
+</ol>
+<p><strong>Worked example.</strong> Reference: "the cat sat on the mat" (6 tokens). Candidate: "the cat on mat" (4 tokens).</p>
+<div class="formula">p₁ = 4/4 = 1.0        (the, cat, on, mat all occur in the reference)
+p₂ = 1/3 = 0.333      (candidate bigrams: "the cat" ✓, "cat on" ✗, "on mat" ✗)
+BP = exp(1 − 6/4) = exp(−0.5) = 0.607
+BLEU-2 = 0.607 · √(1.0 × 0.333) ≈ 0.350</div>
+<p>With the standard BLEU-4, p₃ = 0 (no matching trigram), so the geometric mean is 0 and BLEU-4 = 0 unless smoothed. This is why BLEU is meant for <strong>corpus-level</strong> scoring (counts pooled over thousands of sentences) and is unreliable on individual sentences. Always report the tool and tokenization (e.g., <code>sacreBLEU</code> signatures); scores from different tokenizations are not comparable.</p>
+
+<h3>5. Generation metrics: ROUGE, METEOR, BERTScore</h3>
+<p><strong>ROUGE</strong> (2004, summarization) is <em>recall</em>-oriented: how much of the reference is captured by the candidate?</p>
+<ul>
+<li><strong>ROUGE-1 / ROUGE-2:</strong> unigram / bigram overlap. Report precision, recall and F1.</li>
+<li><strong>ROUGE-L:</strong> longest common subsequence (words in order, gaps allowed), so it rewards in-order matches without fixing n.</li>
+</ul>
+<p>Same example: overlapping unigrams (clipped) are the, cat, on, mat = 4.</p>
+<div class="formula">ROUGE-1 precision = 4/4 = 1.00     (of the candidate's words)
+ROUGE-1 recall    = 4/6 = 0.667    (of the reference's words)
+ROUGE-1 F1        = 2·1·0.667 / 1.667 = 0.80
+ROUGE-L: LCS = "the cat on mat" = 4 → same P, R here</div>
+<p>BLEU and ROUGE are mirror images: BLEU = "is what you said in the reference?" and ROUGE = "did you say what the reference said?". Hence BLEU for translation, ROUGE for summarization.</p>
+<p><strong>METEOR</strong> adds stemming, synonyms (WordNet) and a word-order penalty, and correlates better with humans on sentence level. <strong>chrF</strong> uses character n-grams, which is robust for morphologically rich languages.</p>
+<p><strong>BERTScore</strong> (2020) moves from exact word matching to <em>meaning</em> matching. Embed every token of the candidate and the reference with a contextual model (BERT/RoBERTa). For each candidate token find its most similar reference token by cosine similarity (greedy matching); averaging gives precision. Do the reverse for recall, then combine into F1. A paraphrase such as "the feline rested upon the rug" shares almost no words with "the cat sat on the mat", so ROUGE-1 is low, but token embeddings of "feline"/"cat", "rested"/"sat", "rug"/"mat" are close, so BERTScore is high.</p>
+<div class="table-wrap"><table>
+<tr><th>Metric</th><th>Compares</th><th>Oriented to</th><th>Weakness</th></tr>
+<tr><td>BLEU</td><td>n-gram precision + brevity penalty</td><td>Precision</td><td>Paraphrase = penalty; poor at sentence level</td></tr>
+<tr><td>ROUGE-N / L</td><td>n-gram / LCS overlap</td><td>Recall</td><td>Rewards copying; misses meaning; ignores factuality</td></tr>
+<tr><td>METEOR</td><td>Unigrams with stems/synonyms</td><td>Recall-weighted F</td><td>Language-resource dependent</td></tr>
+<tr><td>BERTScore</td><td>Contextual embeddings, greedy cosine match</td><td>P, R, F1</td><td>Depends on the embedding model; blind to some factual errors and negation; scores bunch together</td></tr>
+</table></div>
+
+<h3>6. Why n-gram metrics fail for LLM outputs, and what to use instead</h3>
+<ul>
+<li><strong>Many correct answers.</strong> Open-ended tasks have many valid phrasings. A single reference gives a noisy target, and a better answer can score lower.</li>
+<li><strong>They miss facts.</strong> "The refund was approved" vs "The refund was rejected" overlap on 4 of 5 words. ROUGE/BLEU/BERTScore all score this highly. Factuality, negation and numbers are invisible.</li>
+<li><strong>They reward length and copying.</strong> Extractive copying scores well on ROUGE regardless of usefulness.</li>
+<li><strong>They ignore style, safety and instructions</strong> (tone, format, refusing when appropriate).</li>
+<li><strong>Weak correlation with human judgment</strong> for modern fluent models, which already write fluent text, so surface similarity stops discriminating.</li>
+</ul>
+<p>What practitioners do instead (covered in depth Days 69–72):</p>
+<ol>
+<li><strong>Task-specific programmatic checks</strong> where possible: JSON validity, exact match on extracted fields, regex for forbidden content, unit tests for code.</li>
+<li><strong>Human evaluation</strong> on a sample, with a clear rubric and multiple raters (measure agreement with Cohen's kappa). Slow and costly but the ground truth.</li>
+<li><strong>Pairwise preference</strong> (A vs B) is easier for humans than absolute scores.</li>
+<li><strong>LLM-as-judge</strong> with rubric, scored against a human-labelled calibration set, with known biases (position, length, self-preference).</li>
+<li><strong>For RAG:</strong> separate retrieval metrics (recall@k) from generation metrics (faithfulness to context, answer correctness).</li>
+</ol>
+<div class="warn"><strong>Project connection (Rate Card / SmartSOP).</strong> Rate Card conversion is a structured-output task: a strong answer uses field-level exact match and schema validity, not BLEU. SmartSOP (RAG) invites "how did you measure answer quality?" A strong answer separates retrieval from generation, uses a golden question set, checks faithfulness and abstention, and acknowledges where you relied on human review rather than an automatic metric. Do not claim metrics you did not compute; say what you would add.</div>
+
+<h3>7. How NLP evolved: the 2-minute story</h3>
+<p>Each era fixed the limit of the previous one. If you can say <em>what limit</em> each step addressed, you sound like you understand it rather than recite a list.</p>
+<div class="table-wrap"><table>
+<tr><th>Era</th><th>Representative methods</th><th>What it solved</th><th>The limit that motivated the next era</th></tr>
+<tr><td>Rules (1950s–1980s)</td><td>Hand-written grammars, regex, keyword lists</td><td>Precise and explainable in narrow domains</td><td>Brittle, expensive to write, can't cover language variety</td></tr>
+<tr><td>Statistical (1990s–2000s)</td><td>n-grams, Naive Bayes, BoW/TF-IDF + SVM/LR, HMM and CRF for tagging</td><td>Learn from data instead of writing rules</td><td>Sparse, no word similarity ("car" ≠ "automobile"), manual feature engineering, short context</td></tr>
+<tr><td>Word embeddings (2013+)</td><td>Word2Vec, GloVe, FastText</td><td>Dense vectors, similar words nearby, transfer from unlabelled text</td><td>One vector per word type, no context ("bank" the river vs the lender)</td></tr>
+<tr><td>RNN/LSTM + attention (2014–2017)</td><td>LSTM taggers, seq2seq, Bahdanau attention, ELMo contextual embeddings</td><td>Sequence modelling, variable length, context-dependent meaning, end-to-end translation</td><td>Sequential computation (slow, hard to scale), long-range dependencies still tough</td></tr>
+<tr><td>Transformers (2017)</td><td>"Attention Is All You Need"</td><td>Parallel training, direct long-range links, scales with data and compute</td><td>Needed a way to use unlabelled text at scale</td></tr>
+<tr><td>Pretrain then fine-tune (2018–2020)</td><td>BERT (encoder, masked LM), GPT-2/3 (decoder, next token), T5</td><td>One pretrained model, small labelled set per task; few-shot prompting</td><td>Models don't follow instructions; unsafe/unhelpful outputs</td></tr>
+<tr><td>Instruction-tuned LLMs (2022+)</td><td>InstructGPT/RLHF, chat models, DPO, tool use, RAG</td><td>Follow natural-language instructions; one model for many tasks</td><td>Hallucination, cost, latency, evaluation, safety (today's engineering work)</td></tr>
+</table></div>
+<p><strong>A 2-minute version to rehearse:</strong></p>
+<p><em>"Early NLP used hand-written rules, which were precise but brittle. In the 90s we moved to statistics: n-gram language models and bag-of-words features like TF-IDF into linear models, plus HMMs and CRFs for tagging. They learn from data but treat words as unrelated symbols. Word2Vec and GloVe in 2013 gave dense embeddings where similar words sit close, but one vector per word can't handle context. RNNs and LSTMs added sequence modelling and, with attention, solved the single-vector bottleneck in translation. But recurrence is sequential and hard to scale. The 2017 transformer replaced recurrence with self-attention, enabling parallel training at scale. That led to pretraining: BERT for encoders, GPT for decoders, fine-tuned or prompted per task. Finally, instruction tuning and RLHF turned next-token predictors into assistants. The work in industry now is the unglamorous part: grounding with RAG, evaluating, controlling cost and hallucination."</em></p>
+<div class="tip"><strong>Use it as a bridge in interviews.</strong> End your Artemis story with it: "Artemis used embeddings plus a gradient-boosted classifier, which is the embeddings era approach. Fine-tuning a transformer or zero-shot LLM classification are the alternatives I'd evaluate, and Day 56 is where I measured them on banking77."</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Notebook <code>week08/day55_eval.ipynb</code>. Install: <code>pip install evaluate rouge_score sacrebleu bert_score seqeval scikit-learn</code>.</p>
+
+<div class="card"><h4>Task 1: Macro vs micro vs weighted on an imbalanced problem (15 min)</h4>
+<p>Build an imbalanced 3-class set matching the worked example and verify all three numbers with sklearn. Then print <code>classification_report</code>.</p>
+<pre><code>import numpy as np
+from sklearn.metrics import f1_score, classification_report
+
+# Build y_true and y_pred so that TP/FP/FN per class match the worked example:
+# A: TP=90, FN=10 (all 10 -&gt; predicted B or C), B: TP=5, FN=5, C: TP=1, FN=9.
+# FPs: A gets 14, B gets 10, C gets 0.
+y_true, y_pred = [], []
+# TODO: fill the two lists so that micro-F1 = 0.80, macro-F1 = 0.488, weighted = 0.784
+
+print(f1_score(y_true, y_pred, average="macro"))
+print(f1_score(y_true, y_pred, average="micro"))
+print(f1_score(y_true, y_pred, average="weighted"))</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<p>Errors must sum consistently: FN total = 24 = FP total. Let the 10 missed A go to B (10 FP for B), the 5 missed B go to A (5 FP for A), and the 9 missed C go to A (9 FP for A): A gets 14 FP, B gets 10, C gets 0.</p>
+<pre><code>y_true  = ["A"]*100 + ["B"]*10 + ["C"]*10
+y_pred  = (["A"]*90 + ["B"]*10) \
+        + (["B"]*5  + ["A"]*5) \
+        + (["C"]*1  + ["A"]*9)
+print(f1_score(y_true, y_pred, average="macro"))     # 0.488
+print(f1_score(y_true, y_pred, average="micro"))     # 0.800
+print(f1_score(y_true, y_pred, average="weighted"))  # 0.784
+print(classification_report(y_true, y_pred, digits=3))</code></pre>
+<p>Notice micro-F1 equals accuracy, and macro-F1 is far lower because of class C's recall of 0.1.</p></div></details></div>
+
+<div class="card"><h4>Task 2: BLEU, ROUGE, BERTScore on 5 pairs, with a paraphrase trap (25 min)</h4>
+<p>Create 5 reference/candidate pairs about banking text. Include: an exact copy, a truncated version, a faithful paraphrase (low word overlap), a fluent but factually wrong candidate (flip "approved" to "rejected"), and an unrelated sentence. Compute all three metrics and put them in a DataFrame.</p>
+<pre><code>import evaluate, pandas as pd
+
+refs = ["Your refund of 500 rupees has been approved and will arrive in 3 days.",
+        # TODO: 4 more references
+       ]
+cands = ["Your refund of 500 rupees has been approved and will arrive in 3 days.",
+         # TODO: 4 more candidates (truncation, paraphrase, factually wrong, unrelated)
+        ]
+
+rouge = evaluate.load("rouge")
+bleu  = evaluate.load("sacrebleu")
+bert  = evaluate.load("bertscore")
+
+# TODO: compute per-pair scores (loop with one pair at a time for ROUGE/BLEU)
+# bert.compute(predictions=..., references=..., model_type="distilbert-base-uncased")</code></pre>
+<p>Observe: the paraphrase should score low on ROUGE/BLEU but high on BERTScore. The factually wrong candidate should score <em>high on all three</em>. That is the lesson: none of them detects the error.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>refs = [
+ "Your refund of 500 rupees has been approved and will arrive in 3 days.",
+ "Your refund of 500 rupees has been approved and will arrive in 3 days.",
+ "Your refund of 500 rupees has been approved and will arrive in 3 days.",
+ "Your refund of 500 rupees has been approved and will arrive in 3 days.",
+ "Your refund of 500 rupees has been approved and will arrive in 3 days.",
+]
+cands = [
+ "Your refund of 500 rupees has been approved and will arrive in 3 days.",   # exact
+ "Your refund of 500 rupees has been approved.",                              # truncated
+ "We have okayed returning Rs 500 to you; expect it within three days.",      # paraphrase
+ "Your refund of 500 rupees has been rejected and will not arrive.",          # fluent, wrong
+ "The branch is open from nine to five on weekdays.",                         # unrelated
+]
+
+rows = []
+bs = bert.compute(predictions=cands, references=refs,
+                  model_type="distilbert-base-uncased")
+for i, (r, c) in enumerate(zip(refs, cands)):
+    rg = rouge.compute(predictions=[c], references=[r])
+    bl = bleu.compute(predictions=[c], references=[[r]])
+    rows.append(dict(case=i, rouge1=rg["rouge1"], rougeL=rg["rougeL"],
+                     bleu=bl["score"], bertscore_f1=bs["f1"][i]))
+print(pd.DataFrame(rows).round(3))</code></pre>
+<p>Typical pattern: exact copy ≈ 1.0 on everything; truncated has ROUGE precision 1 but lower recall; paraphrase has ROUGE-1 ≈ 0.2–0.4 but BERTScore around 0.85–0.9; the "rejected" sentence keeps ROUGE-1 around 0.7–0.8 and BERTScore above 0.9, despite meaning the opposite. Exact values depend on the embedding model and library versions. Sentence-level sacreBLEU is on a 0–100 scale and is harsh on short text. Also note BERTScore values are typically compressed in a narrow high band unless you pass <code>rescale_with_baseline=True</code> with the matching <code>lang</code>.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: "Macro vs micro vs weighted F1: when to report which?", "BLEU vs ROUGE: which is precision, which is recall, which task?", "The 2-minute NLP evolution, with the limit each era fixed".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds (the evolution question: 2 minutes) <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. BLEU vs ROUGE?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Both measure n-gram overlap between a candidate and one or more references. BLEU is precision-oriented: it computes clipped n-gram precision (usually n = 1–4, geometric mean) and multiplies by a brevity penalty so that short candidates don't win. It was built for machine translation. ROUGE is recall-oriented: how much of the reference's content (unigrams, bigrams, or longest common subsequence) appears in the candidate, built for summarization. Both ignore meaning, so paraphrases are penalised and factual errors are not caught. I'd use them as cheap regression checks, not as final quality judgments, and pair them with embedding-based metrics and human or task-specific evaluation.</p></div></details></div>
+
+<div class="q"><strong>2. Why are BLEU and ROUGE weak for evaluating LLM outputs?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>There are many valid answers, so a single reference penalises correct but differently worded text. They measure surface overlap, not meaning, so "approved" vs "rejected" differ by one word and score nearly the same: factuality, negation, numbers and instruction following are invisible. They favour copying and certain lengths, and for fluent modern models they correlate poorly with human preference. Better options are task-specific checks (schema validity, field-level exact match), rubric-based human evaluation on a sample, pairwise preference, calibrated LLM-as-judge, and for RAG separate retrieval metrics and faithfulness checks against the retrieved context.</p></div></details></div>
+
+<div class="q"><strong>3. Walk me through how NLP evolved to transformers.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Give the story as a chain of limits and fixes. Rules were precise but brittle. Statistical methods (n-grams, TF-IDF with linear models, HMM/CRF) learned from data but treated words as unrelated symbols with sparse features. Word2Vec/GloVe gave dense embeddings where similar words are close, but one vector per word type ignored context. RNNs/LSTMs modelled sequences and with attention fixed the fixed-vector bottleneck in translation, but were sequential and hard to scale. The 2017 transformer replaced recurrence with self-attention, enabling parallel training and long-range dependencies. That unlocked large-scale pretraining: BERT (masked LM, encoders for classification/NER/embeddings) and GPT (next-token, decoders for generation). Instruction tuning and RLHF turned these into assistants. Today the engineering problems are grounding (RAG), evaluation, cost, latency and safety.</p></div></details></div>
+
+<div class="q"><strong>4. When would you report macro-F1 rather than accuracy?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>When classes are imbalanced and the rare classes matter, which is common in banking (fraud types, complaint categories, compliance flags). Accuracy is dominated by frequent classes: predicting the majority class can give 95% accuracy and be useless. Macro-F1 averages F1 across classes, so each class counts equally and failures on rare classes show. I'd still show the per-class report and confusion matrix, and choose the operating threshold from business costs. Weighted-F1 is a compromise when volume matters but I want to see imbalance effects.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) Artemis reports 80% precision and 80% recall. How would you defend that number?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>State exactly how it was averaged (micro, macro, weighted) and on what split: a time-based or randomly stratified hold-out never used for threshold tuning.</li>
+<li>Give the class count and distribution, and per-class numbers for the important classes.</li>
+<li>Explain the baseline it was compared to (rules, TF-IDF + LR) and the gain.</li>
+<li>Describe how low-confidence cases are handled and how that changes the end-to-end numbers.</li>
+<li>Mention label noise (merged labels, ambiguous emails) and how you estimated a ceiling, plus how you would monitor it in production.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> Reference "the cat sat on the mat", candidate "the cat on mat". Compute ROUGE-1 precision and recall.
+<details><summary>Answer</summary><div class="answer">Overlapping unigrams: the, cat, on, mat = 4. Precision = 4/4 = <strong>1.0</strong> (candidate has 4 tokens). Recall = 4/6 = <strong>0.667</strong> (reference has 6 tokens). F1 = 2 × 1 × 0.667 / 1.667 = 0.80.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> When would you report macro-F1 over accuracy?
+<details><summary>Answer</summary><div class="answer">When classes are imbalanced and the rare classes matter. Accuracy is dominated by common classes, while macro-F1 weights each class equally, so poor recall or precision on rare classes lowers it. Pair it with the per-class report.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does BERTScore compare?
+<details><summary>Answer</summary><div class="answer">Contextual token embeddings of the candidate and the reference. Each candidate token is greedily matched to its most cosine-similar reference token (precision), and vice versa (recall); these are combined into F1. It captures paraphrase and synonymy, but still misses many factual errors and negation, and depends on the embedding model.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Choose metrics for an email auto-reply generator for a bank's support team.
+<details><summary>Answer</summary><div class="answer">Primary: human or rubric-based evaluation on a sample (correctness against policy, tone, completeness, no hallucinated commitments) and pairwise preference against the current template or human reply. Automatic: programmatic checks (required fields, no forbidden phrases, correct names/amounts copied from the case), calibrated LLM-as-judge for scale, and for retrieval-grounded replies a faithfulness check. Operational: agent edit distance or acceptance rate of drafts, time saved, escalation rate. BLEU/ROUGE only as a weak regression signal. Guardrail metric: rate of unsafe or non-compliant drafts, which should be near zero.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A 3-class test set (support 100, 10, 10) has per-class F1 of 0.882, 0.400, 0.182 and 96 correct predictions. Compute macro-F1, micro-F1 (accuracy) and weighted-F1.
+<details><summary>Answer</summary><div class="answer">Macro = (0.882 + 0.400 + 0.182)/3 = <strong>0.488</strong>. Micro = accuracy = 96/120 = <strong>0.800</strong> (in single-label multiclass micro-P = micro-R = micro-F1 = accuracy). Weighted = (100×0.882 + 10×0.400 + 10×0.182)/120 = <strong>0.784</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Reference "the cat sat on the mat" (6 tokens), candidate "the cat on mat" (4 tokens). Compute the brevity penalty and BLEU-2.
+<details><summary>Answer</summary><div class="answer">p₁ = 4/4 = 1; p₂ = 1/3 (only "the cat" matches). BP = exp(1 − 6/4) = exp(−0.5) = <strong>0.607</strong>. BLEU-2 = 0.607 × √(1 × 1/3) = <strong>0.350</strong>. BLEU-4 would be 0 without smoothing since p₃ = 0.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> NER gold entities: Alice (PER), HDFC Bank (ORG), Mumbai (LOC). Predictions: Alice (PER), HDFC (ORG), Mumbai (ORG). Entity-level precision, recall, F1 under strict matching?
+<details><summary>Answer</summary><div class="answer">Only "Alice (PER)" matches span and type exactly: TP = 1. FP = 2 (HDFC with wrong boundary; Mumbai with wrong type). FN = 2 (HDFC Bank; Mumbai as LOC). Precision = 1/3, recall = 1/3, F1 = <strong>0.333</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write the call to compute macro-F1 in a HF Trainer <code>compute_metrics</code> (you'll need this on Day 62).
+<details><summary>Answer</summary><div class="answer"><pre><code>import numpy as np
+from sklearn.metrics import f1_score
+
+def compute_metrics(eval_pred):
+    logits, labels = eval_pred
+    preds = np.argmax(logits, axis=-1)
+    return {"macro_f1": f1_score(labels, preds, average="macro")}</code></pre></div></details></div>
+
+<div class="q"><span class="tag">Concept</span> A summary scores ROUGE-1 recall of 0.95. Does that mean it is a good summary?
+<details><summary>Answer</summary><div class="answer">No. Recall only says the reference's words appear in the candidate. A candidate that copies the whole source, or is very long, can reach high recall. Check precision/F1 and length, and judge factuality, coverage and concision by other means.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://huggingface.co/docs/evaluate/index">Hugging Face <code>evaluate</code> docs</a> <span class="src">(Quick tour and the metric cards for ROUGE, BLEU/sacreBLEU and BERTScore, which explain how each is computed)</span></li>
+<li><a href="https://arxiv.org/abs/1904.09675">BERTScore paper (Zhang et al.)</a> <span class="src">(Sec. 3 for the matching and F1 definitions)</span></li>
+<li><a href="https://aclanthology.org/W04-1013/">ROUGE paper (Lin, 2004)</a> <span class="src">(ROUGE-N and ROUGE-L definitions)</span></li>
+<li><a href="https://aclanthology.org/P02-1040/">BLEU paper (Papineni et al., 2002)</a> <span class="src">(clipped precision and brevity penalty)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/model_evaluation.html#from-binary-to-multiclass-and-multilabel">scikit-learn: multiclass and multilabel metrics</a> <span class="src">(macro, micro, weighted averaging)</span></li>
+<li><a href="https://web.stanford.edu/~jurafsky/slp3/">Jurafsky &amp; Martin, Speech and Language Processing</a> <span class="src">(Appendix on evaluation; Ch. 10 on the transformer for the timeline)</span></li>
+</ul>
+
+<div class="pager"><a href="day-54.html">← Day 54: Language models, seq2seq &amp; attention</a><a href="day-56.html">Day 56: Project 7: Banking intent classifier →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 55 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 36 · Real-world ML: leakage, model choice, error analysis</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-37.html">Day 37 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 6 · Real-world ML, time series, OR / LP · Week 6</p>
+<h1>Day 36: Real-world ML: leakage, model choice, error analysis</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">ML practice</span><span class="pill">Links to: Artemis model choice, Project 3 fraud model</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="36"> Mark Day 36 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: leakage, baselines, choosing an algorithm, error analysis, ablations, model selection, when not to use ML</a></li>
+<li><a href="#practice">Hands-on practice: the leakage hunt + slice analysis</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: flashcards from Days 29–35 (clustering, PCA, SHAP)</td></tr>
+<tr><td>40 min</td><td>Read the 7 sections below. For each leakage type, think of one example from your own work.</td></tr>
+<tr><td>40 min</td><td>Practice: the leakage hunt (Task 1–2) and the slice analysis (Task 3)</td></tr>
+<tr><td>15 min</td><td>Interview questions out loud, then the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>The four kinds of data leakage, with a banking example of each, and how you'd detect them.</li>
+<li>Why you build a baseline before any real model, and which baselines to use.</li>
+<li>A 5-factor answer to "how do you choose an algorithm?" that you can give in 90 seconds.</li>
+<li>How to do error analysis by slice and what an ablation study proves.</li>
+<li>Why "best CV score" isn't the same as "best model", and when you shouldn't use ML at all.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+<p>Days 15–35 taught you algorithms. Today is about the judgement that separates a scientist from someone who can call <code>.fit()</code>. Most failed ML projects don't fail because the algorithm was wrong. They fail because the evaluation lied (leakage), nobody knew what "good" looked like (no baseline), or the model was great on average and terrible where it mattered (no error analysis).</p>
+
+<h3>1. Data leakage: when your validation set cheats</h3>
+<p><strong>Intuition.</strong> Imagine a student who has seen the exam paper before the exam. Their score is excellent and means nothing. Leakage is the same thing: information that won't be available at prediction time sneaks into training or evaluation, so your offline metric looks great and production performance collapses.</p>
+<p>The test for leakage is one question: <em>"At the exact moment the model makes this prediction in production, would I know this value?"</em> If the answer is no, the feature or the evaluation design leaks.</p>
+<p>There are four kinds you should be able to name.</p>
+
+<div class="table-wrap"><table>
+<tr><th>Type</th><th>What happens</th><th>Banking example</th><th>Fix</th></tr>
+<tr><td><strong>Target leakage</strong></td><td>A feature is caused by the target, or is recorded after it.</td><td>"Number of collection calls in the next 90 days" used to predict default. Collection calls happen <em>because</em> the customer defaulted.</td><td>For every feature, record the timestamp when it becomes known. Drop anything recorded after the prediction time.</td></tr>
+<tr><td><strong>Train–test contamination</strong></td><td>Preprocessing learns from the test set.</td><td>Fitting a scaler, imputer, target encoder, SMOTE, or feature selector on the full dataset before splitting.</td><td>Put every learned step inside a <code>Pipeline</code> and fit it on training folds only.</td></tr>
+<tr><td><strong>Temporal leakage</strong></td><td>Training on the future to predict the past.</td><td>Random K-fold on 2 years of transactions. The model learns January 2025 fraud patterns and is "tested" on December 2024.</td><td>Split by time: train on the past, validate on a later period (<code>TimeSeriesSplit</code>, or one out-of-time holdout).</td></tr>
+<tr><td><strong>Group leakage</strong></td><td>The same entity appears in both train and test.</td><td>A customer with 4 loan applications: 3 in train and 1 in test. The model memorises the customer, not the risk pattern.</td><td>Split by entity: <code>GroupKFold</code> / <code>GroupShuffleSplit</code> with <code>groups=customer_id</code>.</td></tr>
+</table></div>
+
+<p><strong>Worked example (you'll reproduce it in Task 1).</strong> A synthetic loan dataset: 3,000 customers, 7,548 applications (customers repeat), default rate 22.8%. The leaky pipeline has all four problems: a scaler fitted on all rows, a random row split, a future feature (<code>collection_calls_90d</code>), and a target-derived feature (<code>recovery_amount</code>, which is non-zero only for defaulters).</p>
+<div class="table-wrap"><table>
+<tr><th>Version</th><th>Test ROC-AUC</th></tr>
+<tr><td>Leaky: all 4 leaks</td><td>1.000</td></tr>
+<tr><td>Future and target-derived features dropped, still a random row split</td><td>0.709</td></tr>
+<tr><td>Fully fixed: group split by customer, scaler in a pipeline</td><td>0.663 (gradient boosting), 0.685 (logistic regression)</td></tr>
+</table></div>
+<p>Read this table carefully. Removing the two obvious leaks took AUC from 1.0 to 0.71. Then the subtle one (repeated customers) was still worth about 0.05 of AUC. That's the dangerous kind: 0.709 looks believable, so nobody questions it. Production performance would be closer to 0.66–0.69.</p>
+
+<div class="formula">Detection checklist
+1. Any single feature with AUC &gt; 0.9 on its own?          → suspect target leakage
+2. Validation score far above published / previous work?    → suspect leakage
+3. Feature importance dominated by one odd feature?          → inspect it, find its timestamp
+4. Do IDs (customer, account, device) appear in train AND test? → group leakage
+5. Was anything .fit() before train_test_split?               → contamination
+6. Is the split random on time-ordered data?                  → temporal leakage</div>
+
+<div class="warn"><strong>Pitfall: "scaling on the full data" is real but usually small.</strong> Fitting a <code>StandardScaler</code> on all rows leaks only the mean and standard deviation, so the AUC barely moves. The same mistake with a <em>target encoder</em>, <em>SMOTE</em>, or <em>feature selection using the target</em> can inflate scores a lot, because those steps use the labels. Interviewers like this nuance: say that the scaler case is a leak in principle, that the label-using steps are the ones that really hurt, and that a <code>Pipeline</code> fixes all of them the same way.</div>
+
+<h3>2. Baselines first</h3>
+<p><strong>Intuition.</strong> A number without a reference point means nothing. "92% accuracy" is excellent for 10-class intent classification and useless for fraud, where predicting "never fraud" gets 99.83%. A baseline tells you what "for free" looks like, so you can say how much your model actually adds.</p>
+<p><strong>Worked example.</strong> The ULB credit-card fraud dataset has 492 frauds in 284,807 transactions, a fraud rate of 0.173%. A model that always says "legit":</p>
+<div class="formula">accuracy  = 1 − 492/284,807 = 0.9983   (99.83%)
+recall    = 0 / 492          = 0
+PR-AUC    ≈ 0.0017  (the positive rate: what a random ranking gets)</div>
+<p>So the useful baseline for PR-AUC is 0.0017, not 0.5. A model with PR-AUC 0.75 is 400× better than random ranking; a model with 99.9% accuracy may be barely better than the dummy.</p>
+<p><strong>Baseline ladder</strong>, from cheapest to strongest. Always report at least the first two:</p>
+<ol>
+<li><strong>Dummy:</strong> majority class / mean / last value (<code>DummyClassifier</code>, <code>DummyRegressor</code>, naive forecast).</li>
+<li><strong>Business rule:</strong> what the team does today, e.g. "flag if amount &gt; ₹50,000 and new device", or keyword routing for emails.</li>
+<li><strong>Simple model:</strong> logistic regression on a few well-understood features.</li>
+<li><strong>Your model.</strong></li>
+</ol>
+<div class="tip">If your GBM beats logistic regression by 0.005 AUC, the simpler model may be the right choice: it's easier to explain to a model-risk team, easier to monitor, and the gap is probably within CV noise.</div>
+
+<h3>3. Choosing an algorithm: the 5-factor answer</h3>
+<p>"How do you choose an algorithm?" is asked in nearly every ML interview. A weak answer lists algorithms. A strong answer lists the <em>factors</em> that decide, then gives a default and the reasons to deviate. Learn these five:</p>
+<div class="table-wrap"><table>
+<tr><th>Factor</th><th>Question</th><th>How it pushes the choice</th></tr>
+<tr><td>1. Data size</td><td>Hundreds, thousands, or millions of rows?</td><td>Small data → simple, regularised models (LR, small trees). Large data → GBMs or NNs can use the extra capacity.</td></tr>
+<tr><td>2. Modality</td><td>Tabular, text, images, time series, graph?</td><td>Tabular → gradient boosting by default. Images/audio → CNNs or pretrained models. Text → TF-IDF+LR baseline, then embeddings or fine-tuned transformers.</td></tr>
+<tr><td>3. Interpretability / regulation</td><td>Must you explain each decision (credit, adverse-action notices)?</td><td>Logistic regression or a scorecard, or a GBM with monotonic constraints + SHAP, with model-risk sign-off.</td></tr>
+<tr><td>4. Latency and cost</td><td>Batch overnight, or 20 ms per card swipe?</td><td>Real-time → small GBM or LR. LLMs are too slow/expensive for high-volume paths.</td></tr>
+<tr><td>5. Label quality and quantity</td><td>Are labels noisy, few, or delayed?</td><td>Few labels → pretrained embeddings + simple classifier, or zero/few-shot LLM. Noisy labels → robust models, clean the labels first.</td></tr>
+</table></div>
+<p><strong>The default for tabular data is gradient boosting</strong> (XGBoost/LightGBM/CatBoost). On tabular benchmarks, tuned GBMs usually match or beat neural networks, need less tuning, and handle missing values and mixed feature types. You deviate when interpretability is mandatory (use LR), when data is tiny (LR), or when the data isn't tabular.</p>
+<p><strong>Worked example: ranking the quiz scenarios.</strong></p>
+<div class="table-wrap"><table>
+<tr><th>Scenario</th><th>Ranking (best first)</th><th>Why</th></tr>
+<tr><td>5k rows, tabular, must explain</td><td>LR &gt; XGBoost (+SHAP, monotonic) &gt; RF &gt; NN</td><td>Small data and regulation. LR is inherently explainable; a constrained GBM is a defensible second choice.</td></tr>
+<tr><td>10M rows, tabular</td><td>XGBoost/LightGBM &gt; NN &gt; RF &gt; LR</td><td>GBMs scale well (histogram methods) and capture interactions. RF is fine but larger and usually slightly weaker.</td></tr>
+<tr><td>Images</td><td>NN (pretrained CNN/ViT) &gt;&gt; XGBoost ≈ RF ≈ LR</td><td>Pixels need learned spatial features; trees on raw pixels do poorly.</td></tr>
+<tr><td>Text, 200 labelled samples</td><td>LR on pretrained embeddings (or TF-IDF) ≈ few-shot LLM &gt; XGBoost &gt; training an NN from scratch</td><td>Too few labels to train a network. Reuse pretrained knowledge and keep the classifier simple.</td></tr>
+</table></div>
+<div class="warn"><strong>Artemis connection, interview trap.</strong> Your resume says you used LLM cleaning, then embeddings, then XGBoost. Expect "Why XGBoost on embeddings and not logistic regression? Did you try a fine-tuned transformer? Why not just ask the LLM to classify?" A strong answer walks through the five factors: volume and cost (LLM per email is expensive), latency, label count per class, and the baseline you compared against. If you didn't compare against LR on the same embeddings, say so honestly and say it's what you'd do next. Project 7 (Day 56) builds this comparison publicly.</div>
+
+<h3>4. Error analysis by slice</h3>
+<p><strong>Intuition.</strong> An average hides things. A fraud model with 90% overall recall might catch 98% of small-ticket fraud and 40% of the high-value fraud that actually costs money. Error analysis means cutting the evaluation set into meaningful groups ("slices") and computing the metric per slice.</p>
+<p><strong>How to do it:</strong></p>
+<ol>
+<li>Pick slice variables that matter to the business: amount bucket, channel, product, region, customer tenure, new vs existing customer, language.</li>
+<li>Compute the error rate (or recall, precision) <em>and the count</em> per slice. A 100% error rate on 2 rows is noise; on 2,000 rows it's a crisis.</li>
+<li>Sort by impact (error rate × count × cost), not by error rate alone.</li>
+<li>Read 20–50 actual errors from the worst slice. Patterns appear quickly: a missing feature, a labelling mistake, a data pipeline bug.</li>
+</ol>
+<p><strong>Worked example.</strong> 10 predictions with amount and channel:</p>
+<pre><code>import pandas as pd
+df = pd.DataFrame({
+  "amount":  [50, 120, 900, 15, 2500, 300, 75, 4000, 640, 20],
+  "channel": ["web","app","web","app","web","app","web","web","app","app"],
+  "y_true":  [0, 0, 1, 0, 1, 0, 0, 1, 1, 0],
+  "y_pred":  [0, 1, 1, 0, 0, 0, 0, 0, 1, 0],
+})
+df["error"] = (df["y_true"] != df["y_pred"]).astype(int)
+df["amount_bucket"] = pd.cut(df["amount"], bins=[0, 100, 1000, float("inf")],
+                             labels=["&lt;=100", "100-1k", "&gt;1k"])
+print(df.groupby("amount_bucket", observed=True)
+        .agg(n=("error", "size"), error_rate=("error", "mean"), positives=("y_true", "sum"))
+        .sort_values("error_rate", ascending=False))</code></pre>
+<pre><code>               n  error_rate  positives
+amount_bucket
+&gt;1k            2        1.00          2
+100-1k         4        0.25          2
+&lt;=100          4        0.00          0</code></pre>
+<p>The overall error rate is 30%, but every transaction above ₹1k was misclassified, and both were frauds. By channel, web has 40% errors and app 20%. In a real project you'd now ask why: maybe high-value fraud is rare in training, or the amount feature is capped by a preprocessing step.</p>
+<div class="tip"><code>observed=True</code> tells pandas to group only by categories that actually appear. Without it, pandas (≥2.1) warns about the changing default for categorical groupers.</div>
+
+<h3>5. Ablation studies</h3>
+<p><strong>Intuition.</strong> An ablation removes one component at a time and measures how much the result drops. It answers "which parts of my system actually matter?" The name comes from neuroscience: remove a part of the brain and see what stops working.</p>
+<p><strong>Worked example</strong> (illustrative numbers for an email classifier like Artemis):</p>
+<div class="table-wrap"><table>
+<tr><th>Variant</th><th>Macro-F1</th><th>Change vs full</th></tr>
+<tr><td>Full system (LLM cleaning + label merging + embeddings + XGBoost)</td><td>0.80</td><td>–</td></tr>
+<tr><td>Without LLM cleaning (raw text → embeddings)</td><td>0.74</td><td>−0.06</td></tr>
+<tr><td>Without label merging (original labels)</td><td>0.71</td><td>−0.09</td></tr>
+<tr><td>TF-IDF instead of embeddings</td><td>0.77</td><td>−0.03</td></tr>
+<tr><td>LR instead of XGBoost</td><td>0.79</td><td>−0.01</td></tr>
+</table></div>
+<p>Read it as: label merging and cleaning carry most of the gain, and the classifier choice barely matters. That's a strong, honest interview story, because it shows you know <em>why</em> your system works. Two cautions: run each variant with the same splits and seeds, and report CV standard deviation, since a −0.01 change is often noise.</p>
+
+<h3>6. Model selection: CV score plus the business metric</h3>
+<p>Cross-validation (Day 20) gives you a mean and a spread for each candidate. Three rules turn that into a decision:</p>
+<ol>
+<li><strong>Treat differences within about one standard deviation as ties.</strong> If model A scores 0.912 ± 0.004 and B scores 0.905 ± 0.006, they're close to indistinguishable. Break the tie on simplicity, latency, or explainability.</li>
+<li><strong>Evaluate at the operating point, in money.</strong> AUC summarises all thresholds, but the business runs at one threshold. Convert errors to cost.</li>
+<li><strong>Keep a final untouched test set</strong> (ideally out-of-time) for the one number you report. If you tuned on it, it's validation, not test.</li>
+</ol>
+<p><strong>Worked example.</strong> A missed fraud (FN) costs ₹5,000; a false alarm (FP) costs ₹50 of analyst time. At each model's chosen threshold on the same validation month:</p>
+<div class="formula">Model A (AUC 0.91):  FN = 40, FP =   900  → cost = 40×5,000 + 900×50  = ₹2,45,000
+Model B (AUC 0.89):  FN = 30, FP = 1,200  → cost = 30×5,000 + 1,200×50 = ₹2,10,000</div>
+<p>Model B has the lower AUC and the lower cost, because it does better in the region of thresholds the business actually uses. This is why you choose by the business metric, with AUC as a diagnostic.</p>
+
+<h3>7. When not to use ML</h3>
+<p>A good scientist says "don't use ML here" when it's true. Don't use ML when:</p>
+<ul>
+<li><strong>A rule is good enough and explainable.</strong> "Block transactions from sanctioned countries" is a rule, not a model.</li>
+<li><strong>There are no labels and no way to get them</strong>, and no clear unsupervised objective.</li>
+<li><strong>The cost of errors is unacceptable and can't be caught by a human</strong> (some regulatory decisions).</li>
+<li><strong>The problem is an optimization, not a prediction.</strong> "How should we allocate capacity?" is decided by an optimizer (Days 38–41). ML may provide the forecast that feeds it, but ML alone doesn't decide.</li>
+<li><strong>Data is too small or unstable</strong>, so the model would just learn noise or last quarter's regime.</li>
+</ul>
+<div class="note">The best ML projects often start as a rule-based baseline that runs in production for a few weeks. That gives you labels, a baseline number, and a working pipeline. Then ML replaces the rule only if it beats it clearly.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Work in <code>week06/day36_real_world.ipynb</code>. Only scikit-learn, pandas and NumPy are needed.</p>
+
+<div class="card"><h4>Task 1: The leakage hunt (25 min)</h4>
+<p>Run this notebook cell. It builds a loan dataset and a deliberately leaky pipeline with <strong>four planted leaks</strong>. Find all four, explain each in one sentence, and fix them. Don't read the solution until you've written down your four.</p>
+<pre><code>import numpy as np, pandas as pd
+from sklearn.model_selection import train_test_split, GroupShuffleSplit
+from sklearn.preprocessing import StandardScaler
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.metrics import roc_auc_score
+
+rng = np.random.default_rng(0)
+n_cust = 3000
+cust = pd.DataFrame({
+    "customer_id": np.arange(n_cust),
+    "income": rng.lognormal(10.5, 0.5, n_cust).round(-2),
+    "utilization": rng.beta(2, 5, n_cust).round(3),
+    "age": rng.integers(21, 70, n_cust),
+    "hidden_risk": rng.normal(0, 1.2, n_cust),     # unobserved, customer-specific
+})
+# each customer has 1-4 applications
+df = cust.loc[cust.index.repeat(rng.integers(1, 5, n_cust))].reset_index(drop=True)
+df["loan_amount"] = rng.lognormal(11, 0.6, len(df)).round(-2)
+logit = (-3.2 + 5*df["utilization"] - 1.0*np.log(df["income"]/36000)
+         + 0.3*np.log(df["loan_amount"]/60000) + df["hidden_risk"])
+df["default"] = (rng.random(len(df)) &lt; 1/(1+np.exp(-logit))).astype(int)
+df["collection_calls_90d"] = np.where(df["default"]==1, rng.poisson(4, len(df)), rng.poisson(0.2, len(df)))
+df["recovery_amount"] = np.where(df["default"]==1, df["loan_amount"]*rng.uniform(0.1, 0.6, len(df)), 0.0).round(0)
+df = df.drop(columns="hidden_risk")
+print(df.shape, round(df["default"].mean(), 3))
+
+# ---------------- the leaky pipeline ----------------
+feats = ["income", "utilization", "age", "loan_amount", "collection_calls_90d", "recovery_amount"]
+y = df["default"]
+X = StandardScaler().fit_transform(df[feats])
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.25, random_state=0, stratify=y)
+model = HistGradientBoostingClassifier(random_state=0).fit(Xtr, ytr)
+print("LEAKY AUC:", round(roc_auc_score(yte, model.predict_proba(Xte)[:, 1]), 3))</code></pre>
+<p><strong>Expected:</strong> <code>(7548, 8) 0.228</code> and <code>LEAKY AUC: 1.0</code>. An AUC of 1.0 on credit risk is the alarm bell.</p>
+<p><strong>Hint:</strong> compute each feature's AUC on its own with <code>roc_auc_score(y, df[f])</code>, and check <code>df.customer_id.duplicated().sum()</code>.</p>
+<details><summary>Show solution</summary><div class="answer">
+<p>The four leaks:</p>
+<ol>
+<li><strong>Scaler fit on all rows before splitting</strong> (contamination). Small effect here, but wrong in principle.</li>
+<li><strong><code>collection_calls_90d</code></strong> is recorded after the outcome (future / target leakage). Single-feature AUC ≈ 0.98.</li>
+<li><strong>Duplicate customers</strong> (4,548 repeated rows) split randomly, so the same customer is in train and test (group leakage).</li>
+<li><strong><code>recovery_amount</code></strong> is non-zero only for defaulters (target-derived). Single-feature AUC = 1.0.</li>
+</ol>
+<pre><code>for f in feats:
+    a = roc_auc_score(y, df[f]); print(f, round(max(a, 1 - a), 3))
+
+clean = ["income", "utilization", "age", "loan_amount"]
+
+# step 1: drop leaks 2 and 4 (still a random row split)
+Xtr, Xte, ytr, yte = train_test_split(df[clean], y, test_size=0.25, random_state=0, stratify=y)
+m = HistGradientBoostingClassifier(random_state=0).fit(Xtr, ytr)
+print("row split:", round(roc_auc_score(yte, m.predict_proba(Xte)[:, 1]), 3))      # 0.709
+
+# step 2: group split by customer + preprocessing inside a pipeline
+tr, te = next(GroupShuffleSplit(n_splits=1, test_size=0.25, random_state=0)
+              .split(df, y, groups=df["customer_id"]))
+for name, est in [("GBM", HistGradientBoostingClassifier(random_state=0)),
+                  ("LR", LogisticRegression(max_iter=1000))]:
+    pipe = make_pipeline(StandardScaler(), est).fit(df.iloc[tr][clean], y.iloc[tr])
+    print(name, round(roc_auc_score(y.iloc[te], pipe.predict_proba(df.iloc[te][clean])[:, 1]), 3))
+# GBM 0.663, LR 0.685</code></pre>
+<p>Two lessons: the honest AUC is around 0.66–0.69, and once leakage is gone the simpler logistic regression is slightly better, because the GBM had been partly memorising customers.</p>
+</div></details></div>
+
+<div class="card"><h4>Task 2: Add a temporal check (5 min)</h4>
+<p>Add an <code>application_date</code> column with <code>pd.to_datetime("2023-01-01") + pd.to_timedelta(rng.integers(0, 730, len(df)), unit="D")</code>. Write a split where you train on 2023 and test on 2024, <em>and</em> no 2024 test customer appears in training. Why might you need both conditions at once?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>df["application_date"] = pd.to_datetime("2023-01-01") + pd.to_timedelta(rng.integers(0, 730, len(df)), unit="D")
+train = df[df.application_date &lt; "2024-01-01"]
+test = df[(df.application_date &gt;= "2024-01-01") &amp; (~df.customer_id.isin(train.customer_id))]
+print(len(train), len(test))</code></pre>
+<p>The time split stops you training on the future. The customer filter stops memorisation of returning customers. Whether you need the second depends on the use case: if in production you <em>will</em> score returning customers whose history you have, it's fine to keep them, but then their history should be an explicit feature, not something the model memorises from labels.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Slice analysis of your Project 3 fraud model (10 min)</h4>
+<p>Load your Project 3 predictions (Kaggle ULB dataset: <a href="https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud">kaggle.com/datasets/mlg-ulb/creditcardfraud</a>). The ULB data has no merchant category (features V1–V28 are anonymised PCA components), so slice by <strong>amount bucket</strong> and <strong>hour of day</strong> (from <code>Time</code>, in seconds) instead.</p>
+<pre><code># val: DataFrame with columns Amount, Time, y_true, y_pred (from Project 3 at your chosen threshold)
+# If you don't have Project 3 handy, use this synthetic fallback:
+rng = np.random.default_rng(1)
+val = pd.DataFrame({"Amount": rng.lognormal(3.5, 1.4, 50000), "Time": rng.uniform(0, 172800, 50000)})
+val["y_true"] = (rng.random(50000) &lt; 0.01 + 0.04*(val.Amount &gt; 500)).astype(int)
+val["y_pred"] = np.where(val.y_true == 1, (rng.random(50000) &lt; np.where(val.Amount &gt; 500, 0.5, 0.85)), rng.random(50000) &lt; 0.001).astype(int)
+
+# TODO: amount buckets [0,10,50,200,1000,inf], hour = (Time // 3600) % 24
+# TODO: per slice: n, frauds, recall among frauds, false-positive rate among legit</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>val["amount_bucket"] = pd.cut(val.Amount, [0, 10, 50, 200, 1000, np.inf])
+val["hour"] = (val.Time // 3600 % 24).astype(int)
+
+def slice_report(d, col):
+    g = d.groupby(col, observed=True)
+    return pd.DataFrame({
+        "n": g.size(),
+        "frauds": g.y_true.sum(),
+        "recall": g.apply(lambda s: s.loc[s.y_true == 1, "y_pred"].mean(), include_groups=False),
+        "fpr": g.apply(lambda s: s.loc[s.y_true == 0, "y_pred"].mean(), include_groups=False),
+    })
+print(slice_report(val, "amount_bucket"))
+print(slice_report(val, "hour").sort_values("recall").head())</code></pre>
+<p>In the synthetic data, recall is about 0.82–0.86 in the buckets up to 200, then drops to about 0.69–0.73 above 200 (the planted pattern is 0.5 recall above 500, diluted by bucket edges). The top bucket has only 15 frauds, so its 0.73 has a very wide uncertainty. Always read the fraud <em>count</em> per slice before drawing conclusions. The worst hours show recall around 0.70 on 20–25 frauds each; with that few cases, a gap of 0.1 from the average is within noise, so don't call it a finding without more data.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "Name the 4 leakage types with one example each." (2) "The 5 factors for choosing an algorithm?" (3) "Model A has higher AUC but higher cost than B. Which do you ship, and why?"</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. How do you choose an algorithm for a new problem?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I start from the problem, not the algorithm. First, what decision does the prediction drive, and what does an error cost? Then five factors. <strong>Data size</strong>: thousands of rows favour regularised linear models; millions let GBMs and NNs use their capacity. <strong>Modality</strong>: tabular defaults to gradient boosting, text and images to pretrained neural models. <strong>Interpretability</strong>: in credit decisions I may need logistic regression or a monotonic GBM with SHAP for reason codes. <strong>Latency and cost</strong>: real-time scoring rules out large models. <strong>Labels</strong>: with few labels I reuse pretrained embeddings or few-shot LLMs instead of training from scratch.</p>
+<p>Then I build a ladder: dummy baseline, the current business rule, logistic regression, then a GBM, all on the same leakage-safe CV splits. I pick the simplest model whose improvement is outside CV noise and that wins on the business metric at the operating threshold, and I confirm on an out-of-time test set.</p></div></details></div>
+
+<div class="q"><strong>2. Give three examples of data leakage.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p><strong>Target leakage:</strong> using "number of collection calls" to predict default; the calls happen because of the default. <strong>Train–test contamination:</strong> fitting a target encoder or SMOTE on the full dataset before splitting, so test labels influence the training features. <strong>Temporal leakage:</strong> random K-fold on time-ordered transactions, so the model trains on next month's fraud patterns. A fourth is <strong>group leakage</strong>: the same customer in train and test. I detect leaks by checking each feature's timestamp against the prediction time, looking for single features with suspiciously high AUC, and checking that IDs don't overlap across splits. I prevent them with pipelines, time-based splits, and group splits.</p></div></details></div>
+
+<div class="q"><strong>3. Your model is 99% accurate offline and poor in production. Why?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I'd check, in order: (1) <strong>Metric</strong>: if the positive class is 1%, 99% accuracy is the dummy baseline, so the model may never have been good. (2) <strong>Leakage</strong>: a feature unavailable at prediction time, a random split on time-ordered data, or overlapping customers. (3) <strong>Training–serving skew</strong>: the feature is computed differently online (a different aggregation window, missing values filled differently, a stale lookup). I'd log production features and compare their distributions with training. (4) <strong>Distribution shift</strong>: the population or behaviour changed (new product, fraudsters adapting). (5) <strong>Threshold</strong>: the threshold was tuned on a different base rate. I'd confirm by replaying a recent production week through the offline pipeline and comparing predictions row by row.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) What is an ablation study, and why would you run one on a production system?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>An ablation removes or replaces one component at a time, keeping everything else fixed, to measure each component's contribution. In production it tells you which parts are worth their cost and complexity. For example, if removing an expensive LLM cleaning step costs only 0.01 F1, you can drop it and save money. It also makes the project story credible: you can say which design choice drove the result. Run each variant on the same CV splits, report means with standard deviations, and treat tiny differences as ties.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) In Artemis, how do you know the 80% precision / 80% recall is real and not leakage?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>How the split was made: random, by time, or by customer/thread. Email threads from the same customer in train and test are a group leak.</li>
+<li>Whether the LLM cleaning or label merging was designed using the test emails. If label merging looked at the test set, that's contamination.</li>
+<li>Whether 80/80 is macro or weighted, and per-class numbers for the rare classes.</li>
+<li>The baseline it beat (keyword rules, TF-IDF+LR) and the production numbers after deployment, if tracked.</li>
+</ul>
+<p>Use your real details. If something wasn't done, say what you'd do now.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> Rank LR, RF, XGBoost, NN for: (a) 5k rows tabular + must explain; (b) 10M rows tabular; (c) images; (d) text with 200 labelled samples.
+<details><summary>Answer</summary><div class="answer">(a) LR &gt; XGBoost (monotonic + SHAP) &gt; RF &gt; NN. (b) XGBoost &gt; NN &gt; RF &gt; LR. (c) NN (pretrained CNN) far ahead of the rest. (d) LR on pretrained embeddings or TF-IDF first; an NN trained from scratch is last because there are too few labels. Fine-tuning a small pretrained transformer or few-shot prompting an LLM are reasonable alternatives. The full reasoning is in the table in section 3.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Validation AUC jumped from 0.78 to 0.97 after adding one feature. What do you check?
+<details><summary>Answer</summary><div class="answer">Treat it as leakage until proven otherwise. (1) When is this feature populated relative to the prediction time? Look at its source table and timestamp. (2) Its single-feature AUC. (3) Its distribution for positives vs negatives: is it non-null or non-zero only for positives? (4) Whether it was computed with an aggregation that included the target period. (5) Retrain on an out-of-time split and check whether the gain survives. Real features rarely add 0.19 AUC.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What's an ablation study?
+<details><summary>Answer</summary><div class="answer">Remove or replace one component at a time (a feature group, a preprocessing step, a model stage), keep everything else fixed, and measure the change in the metric. It shows which components cause the performance.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Given <code>df</code> with <code>segment</code>, <code>y_true</code>, <code>y_pred</code>, write the error rate and row count per segment, sorted worst first.
+<details><summary>Answer</summary><div class="answer"><pre><code>(df.assign(error=(df.y_true != df.y_pred).astype(int))
+   .groupby("segment", observed=True)["error"]
+   .agg(n="size", error_rate="mean")
+   .sort_values("error_rate", ascending=False))</code></pre>
+Always print <code>n</code> next to the rate, so you don't chase tiny slices.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A dataset has 1,000 fraud cases in 500,000 transactions. What accuracy does "always predict legit" get, and what PR-AUC does a random ranking get?
+<details><summary>Answer</summary><div class="answer">Fraud rate = 1,000 / 500,000 = 0.002. Accuracy = 1 − 0.002 = 0.998 (99.8%). A random ranking has precision equal to the base rate at every recall, so PR-AUC ≈ 0.002.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> FN costs ₹5,000 and FP costs ₹50. Model A: FN = 40, FP = 900. Model B: FN = 30, FP = 1,200. Which is cheaper, and by how much?
+<details><summary>Answer</summary><div class="answer">A: 40×5,000 + 900×50 = 2,00,000 + 45,000 = ₹2,45,000. B: 30×5,000 + 1,200×50 = 1,50,000 + 60,000 = ₹2,10,000. B is cheaper by ₹35,000, even if its AUC is lower.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> You split loan applications randomly into train/test and get AUC 0.71. A colleague splits by customer and gets 0.66. Which do you report, and why?
+<details><summary>Answer</summary><div class="answer">The customer-level split (0.66), if production scores new customers or new applications whose outcomes aren't known. The random split let the model memorise customers who appear in both sets, which inflates the score. Report 0.66, and explain the gap as group leakage.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/common_pitfalls.html">scikit-learn: Common pitfalls and recommended practices</a> <span class="src">(read "Data leakage" and "Inconsistent preprocessing"; 15 min)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/cross_validation.html">scikit-learn: Cross-validation</a> <span class="src">(sections on group-wise and time-series splitters)</span></li>
+<li><a href="https://developers.google.com/machine-learning/guides/rules-of-ml">Google: Rules of Machine Learning</a> <span class="src">(Rules 1–3 "don't be afraid to launch without ML", and the training–serving skew rules)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Leakage_(machine_learning)">Wikipedia: Leakage (machine learning)</a> <span class="src">(short list of leakage types)</span></li>
+<li><a href="https://huyenchip.com/2022/02/07/data-distribution-shifts-and-monitoring.html">Chip Huyen: Data distribution shifts and monitoring</a> <span class="src">(why offline and production performance diverge)</span></li>
+</ul>
+
+<div class="pager"><a href="day-35.html">← Day 35: Project 4: Segmentation + SHAP + Python drills</a><a href="day-37.html">Day 37: Time-series forecasting →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 36 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

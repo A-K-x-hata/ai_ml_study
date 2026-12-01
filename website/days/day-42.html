@@ -1,0 +1,501 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 42 · Project 5: Capacity-allocation LP + Auto-Nesting defense</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-43.html">Day 43 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 6 · Real-world ML, time series, OR / LP · Week 6</p>
+<h1>Day 42: Project 5: Capacity-allocation LP + Auto-Nesting defense</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Project 5</span><span class="pill">Defense sheet</span><span class="pill">Links to: Auto-Nesting ($21M claim)</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="42"> Mark Day 42 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#brief">Project 5 brief (goal, data, deliverables)</a></li>
+<li><a href="#steps">Build steps 1–7 (starter code and solutions)</a></li>
+<li><a href="#eval">Evaluation required and deliverable checklist</a></li>
+<li><a href="#readme">README template</a></li>
+<li><a href="#defense">Auto-Nesting defense sheet (template and the 7 questions)</a></li>
+<li><a href="#talk">How to talk about this in an interview</a></li>
+<li><a href="#quiz">Self-check quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<div class="note">Project spec on the projects page: <a href="../pages/projects.html#p5">Project 5: Forecast-driven capacity allocation</a>. Today's page contains everything you need, so you don't have to open it.</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>80 min</td><td><strong>Project 5:</strong> data, forecast, LP, duals, scenarios, FCFS baseline (steps 1–7)</td></tr>
+<tr><td>25 min</td><td><strong>Auto-Nesting defense sheet:</strong> answer all 7 questions in writing</td></tr>
+<tr><td>15 min</td><td><strong>Mock:</strong> ask a friend, or record yourself, answering the 7 questions in 60 seconds each</td></tr>
+</table></div>
+<p>Time is tight. Do steps 1–6 in the notebook; step 7 (forecast-error regret) is a stretch goal. Don't polish plots until the end.</p>
+
+<div class="card"><strong>By the end of today you have:</strong>
+<ul>
+<li>A forecast-to-LP notebook that you can explain top to bottom.</li>
+<li>A scenario table (low / base / high demand) with the plan, profit, and duals for each.</li>
+<li>A shadow-price interpretation in business language.</li>
+<li>An uplift number versus a first-come-first-served (FCFS) baseline.</li>
+<li>A one-page defense sheet for the Auto-Nesting resume claim, with your own real details filled in.</li>
+</ul></div>
+
+<h2 id="brief">Project 5 brief</h2>
+<p><strong>Goal.</strong> Rebuild, with public synthetic data, the logic of your Auto-Nesting project: forecast demand, then decide how to allocate scarce capacity. It must be a public, whiteboard-safe version of the story, with no company data.</p>
+<p><strong>Setup.</strong> One vessel per week with a capacity of 5,000 TEU (in the reference instance below we use 4,000 so that capacity is clearly scarce; you can use either, but be consistent). Four products: contract-dry, spot-dry, contract-reefer, spot-reefer. A reefer plug limit (refrigerated containers need power points). Minimum contract commitments. A margin per TEU for each product.</p>
+<p><strong>Pipeline.</strong></p>
+<div class="formula">weekly bookings history  →  forecast demand per product (seasonal-naive vs LightGBM, backtested)
+   →  LP: maximize Σ margin·x   s.t.  Σ x ≤ capacity,  reefer x ≤ plugs,
+                                     contract minimums ≤ x ≤ forecast demand
+   →  solve in PuLP  →  duals ("value of one more TEU / plug")
+   →  scenarios (demand −20% / base / +20%)  →  compare with FCFS  →  uplift %</div>
+<p><strong>Dataset.</strong> There is no suitable public dataset for vessel bookings, so you generate synthetic weekly demand with trend, yearly seasonality, a peak season, and noise (step 1). If you want a public series to practice forecasting on, the <a href="https://www.kaggle.com/c/m5-forecasting-accuracy">M5 Forecasting (Walmart) competition</a> or <a href="https://www.kaggle.com/c/rossmann-store-sales">Rossmann Store Sales</a> on Kaggle give real weekly seasonality, but the synthetic generator below is enough for the project and keeps the story self-contained.</p>
+<p><strong>Make sure you have:</strong> <code>pip install pandas numpy lightgbm pulp matplotlib scikit-learn</code></p>
+
+<h2 id="steps">Build steps</h2>
+
+<div class="card"><h4>Step 1: Generate synthetic weekly bookings (10 min)</h4>
+<p>Three years (156 weeks) of demand in TEU for four products. Spot products are noisier and more seasonal than contract. Reefers have a strong peak in the summer-autumn weeks.</p>
+<pre><code>import numpy as np, pandas as pd
+
+PRODUCTS = ["contract_dry", "spot_dry", "contract_reefer", "spot_reefer"]
+
+def make_bookings(weeks=156, seed=7):
+    rng = np.random.default_rng(seed)
+    idx = pd.date_range("2022-01-03", periods=weeks, freq="W-MON")
+    t = np.arange(weeks)
+    spec = {   # base, yearly trend, seasonal amplitude, noise sd (all TEU)
+        "contract_dry":    (1800, 0.5, 0.05, 40),
+        "spot_dry":        (2200, 1.0, 0.15, 150),
+        "contract_reefer": ( 500, 0.2, 0.05, 20),
+        "spot_reefer":     ( 700, 0.5, 0.25, 70),
+    }
+    # TODO: for each product build base + trend*t + seasonal*base*sin(2*pi*(week-of-year)/52) + noise
+    # TODO: add a peak-season bump (weeks 30-40 of the year) of +10% for the two spot products
+    # TODO: clip at 0 and round to whole TEU; return a DataFrame indexed by week
+    ...
+
+df = make_bookings()
+print(df.tail()); print(df.describe().T[["mean", "std", "min", "max"]])</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def make_bookings(weeks=156, seed=7):
+    rng = np.random.default_rng(seed)
+    idx = pd.date_range("2022-01-03", periods=weeks, freq="W-MON")
+    t = np.arange(weeks)
+    woy = idx.isocalendar().week.to_numpy().astype(int)
+    spec = {
+        "contract_dry":    (1800, 0.5, 0.05, 40),
+        "spot_dry":        (2200, 1.0, 0.15, 150),
+        "contract_reefer": ( 500, 0.2, 0.05, 20),
+        "spot_reefer":     ( 700, 0.5, 0.25, 70),
+    }
+    out = {}
+    for p, (base, trend, amp, sd) in spec.items():
+        y = base + trend * t + amp * base * np.sin(2 * np.pi * woy / 52)
+        if p.startswith("spot"):
+            y = y * np.where((woy &gt;= 30) &amp; (woy &lt;= 40), 1.10, 1.0)
+        y = y + rng.normal(0, sd, weeks)
+        out[p] = np.round(np.clip(y, 0, None))
+    return pd.DataFrame(out, index=idx)</code></pre>
+<p>Observe: spot series swing by roughly ±15–25% across the year while contract series are almost flat. Plot all four with <code>df.plot()</code> and check you can see the seasonality.</p></div></details></div>
+
+<div class="card"><h4>Step 2: Forecast with a rolling-origin backtest (20 min)</h4>
+<p>Compare <strong>seasonal naive</strong> (same week last year, lag 52) with <strong>LightGBM on lag features</strong>. Evaluate on the last 26 weeks, one-step-ahead, refitting each step with an expanding window (no leakage: features use only past values). Report MAE and <strong>MASE</strong> (MAE divided by the in-sample MAE of a one-week-ago naive forecast; MASE &lt; 1 beats naive).</p>
+<pre><code>import lightgbm as lgb
+
+def make_features(s):
+    X = pd.DataFrame({"lag1": s.shift(1), "lag2": s.shift(2), "lag4": s.shift(4),
+                      "lag52": s.shift(52), "roll4": s.shift(1).rolling(4).mean()})
+    woy = s.index.isocalendar().week.to_numpy().astype(float)
+    X["sin"], X["cos"] = np.sin(2*np.pi*woy/52), np.cos(2*np.pi*woy/52)
+    return X
+
+def backtest(s, n_test=26):
+    X = make_features(s)
+    # TODO: for each test week i: train LightGBM on rows before i (drop NaN rows), predict row i
+    # TODO: seasonal naive forecast is s.shift(52) at week i
+    # return DataFrame(actual, snaive, lgbm) for the test weeks
+    ...
+
+def mase(actual, pred, train):
+    scale = np.mean(np.abs(np.diff(train)))          # in-sample one-step naive MAE
+    return np.mean(np.abs(actual - pred)) / scale
+
+# TODO: loop over PRODUCTS and print a table of MAE and MASE for both methods</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def backtest(s, n_test=26):
+    X = make_features(s)
+    rows = []
+    for i in range(len(s) - n_test, len(s)):
+        tr = X.iloc[:i].join(s.rename("y").iloc[:i]).dropna()
+        m = lgb.LGBMRegressor(n_estimators=150, learning_rate=0.05, num_leaves=8,
+                              min_child_samples=5, verbose=-1)
+        m.fit(tr.drop(columns="y"), tr["y"])
+        pred = m.predict(X.iloc[[i]])[0]
+        rows.append((s.index[i], s.iloc[i], s.shift(52).iloc[i], pred))
+    return pd.DataFrame(rows, columns=["week", "actual", "snaive", "lgbm"]).set_index("week")
+
+res = {}
+for p in PRODUCTS:
+    bt = backtest(df[p]); train = df[p].iloc[:-26].to_numpy()
+    res[p] = {"MAE_snaive": (bt.actual - bt.snaive).abs().mean(),
+              "MAE_lgbm":   (bt.actual - bt.lgbm).abs().mean(),
+              "MASE_snaive": mase(bt.actual, bt.snaive, train),
+              "MASE_lgbm":   mase(bt.actual, bt.lgbm, train)}
+    res[p]["bt"] = bt
+print(pd.DataFrame({p: {k: v for k, v in r.items() if k != "bt"} for p, r in res.items()}).T.round(2))</code></pre>
+<p>Observe: with only three years, lag-52 features give the model just about 100 usable rows, so LightGBM may or may not beat seasonal naive (it often wins on noisy spot series thanks to the lag1 and roll4 features). <strong>Report whichever is better, even if it's the naive one.</strong> "Seasonal naive was hard to beat, so I used it" is a strong, honest sentence in an interview.</p></div></details></div>
+
+<div class="card"><h4>Step 3: Build and solve the LP in PuLP (15 min)</h4>
+<p>Write <code>allocate(demand, cap, plugs, margin, commit)</code> that returns status, plan, profit and the two resource duals. Use <code>lo = min(commitment, demand)</code> as the lower bound (you can't be forced to carry more than the demand that exists), and <code>demand</code> as the upper bound.</p>
+<pre><code>import pulp
+
+MARGIN = {"contract_dry": 90, "spot_dry": 140, "contract_reefer": 180, "spot_reefer": 260}   # ₹/TEU, illustrative
+COMMIT = {"contract_dry": 1000, "spot_dry": 0, "contract_reefer": 300, "spot_reefer": 0}
+REEFER = ["contract_reefer", "spot_reefer"]
+
+def allocate(demand, cap=4000, plugs=500, margin=MARGIN, commit=COMMIT):
+    # TODO: LpProblem (maximize), variables with lowBound/upBound, objective,
+    #       named constraints "capacity" and "plugs"
+    # TODO: solve, then return a dict: status, plan, profit, duals, slack
+    ...</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def allocate(demand, cap=4000, plugs=500, margin=MARGIN, commit=COMMIT):
+    prob = pulp.LpProblem("capacity", pulp.LpMaximize)
+    x = {p: pulp.LpVariable(f"x_{p}", lowBound=min(commit[p], demand[p]), upBound=demand[p])
+         for p in PRODUCTS}
+    prob += pulp.lpSum(margin[p] * x[p] for p in PRODUCTS), "margin"
+    prob += pulp.lpSum(x.values()) &lt;= cap, "capacity"
+    prob += pulp.lpSum(x[p] for p in REEFER) &lt;= plugs, "plugs"
+    prob.solve(pulp.PULP_CBC_CMD(msg=False))
+    status = pulp.LpStatus[prob.status]
+    if status != "Optimal":
+        return {"status": status}
+    return {"status": status,
+            "plan": {p: x[p].value() for p in PRODUCTS},
+            "profit": pulp.value(prob.objective),
+            "duals": {n: c.pi for n, c in prob.constraints.items()},
+            "slack": {n: c.slack for n, c in prob.constraints.items()}}</code></pre></div></details></div>
+
+<div class="card"><h4>Step 4: Check your LP against the reference instance (5 min)</h4>
+<p>Before you trust the pipeline, check the LP on fixed numbers. Demand = contract-dry 1,800 · spot-dry 2,200 · contract-reefer 500 · spot-reefer 700 (TEU). Capacity 4,000, plugs 500, margins and commitments as above. You should get:</p>
+<div class="table-wrap"><table>
+<tr><th>Product</th><th>Demand</th><th>Allocated</th><th>Why</th></tr>
+<tr><td>contract-dry</td><td>1,800</td><td>1,300</td><td>The marginal product: gets what capacity is left (min 1,000)</td></tr>
+<tr><td>spot-dry</td><td>2,200</td><td>2,200</td><td>Fills its demand (₹140 beats ₹90)</td></tr>
+<tr><td>contract-reefer</td><td>500</td><td>300</td><td>Only the contract minimum; the plug is better used on spot-reefer</td></tr>
+<tr><td>spot-reefer</td><td>700</td><td>200</td><td>Gets the remaining plugs (500 − 300)</td></tr>
+</table></div>
+<p>Profit = 1,300·90 + 2,200·140 + 300·180 + 200·260 = 117,000 + 308,000 + 54,000 + 52,000 = <strong>₹531,000</strong>. Duals: <strong>capacity ₹90 per TEU</strong> (the marginal TEU would go to contract-dry), <strong>plugs ₹170 per plug</strong> (a plug lets one TEU of spot-reefer, ₹260, replace one of contract-dry, ₹90: 260 − 90 = 170).</p>
+<pre><code>demand = {"contract_dry": 1800, "spot_dry": 2200, "contract_reefer": 500, "spot_reefer": 700}
+r = allocate(demand)
+assert r["status"] == "Optimal" and abs(r["profit"] - 531000) &lt; 1e-6
+print(r["plan"], r["duals"])     # capacity 90, plugs 170</code></pre>
+<div class="warn"><strong>Verify the dual sign.</strong> If PuLP gives you −90 and −170, or something unexpected, don't flip the signs from memory. Re-solve with <code>cap=4001</code> and <code>plugs=501</code> and look at how the profit moved: +90 and +170. That experiment is the definition of a shadow price, and it is also a nice thing to mention in an interview.</div></div>
+
+<div class="card"><h4>Step 5: Forecast to LP, and demand scenarios (10 min)</h4>
+<p>Take next week's forecast per product from step 2 (best method per product, final-week refit). Then run three scenarios: demand × 0.8, × 1.0, × 1.2, and tabulate plan, profit, duals and slack. Remember to apply the same rule for commitments (<code>min(commit, demand)</code>).</p>
+<p>On the reference instance (step 4 demand), these are the numbers you should see:</p>
+<div class="table-wrap"><table>
+<tr><th>Scenario</th><th>Demand ×</th><th>CD / SD / CR / SR (TEU)</th><th>Profit (₹)</th><th>Capacity dual</th><th>Plug dual</th><th>Capacity used</th></tr>
+<tr><td>Low</td><td>0.8</td><td>1,440 / 1,760 / 300 / 200</td><td>482,000</td><td>0</td><td>260</td><td>3,700 of 4,000 (300 slack)</td></tr>
+<tr><td>Base</td><td>1.0</td><td>1,300 / 2,200 / 300 / 200</td><td>531,000</td><td>90</td><td>170</td><td>4,000 (binding)</td></tr>
+<tr><td>High</td><td>1.2</td><td>1,000 / 2,500 / 300 / 200</td><td>546,000</td><td>140</td><td>120</td><td>4,000 (binding)</td></tr>
+</table></div>
+<p><strong>Read the table like a planner.</strong> In the low scenario capacity isn't scarce (dual 0), and plugs are worth ₹260 because the only thing a plug adds is a spot-reefer TEU with no displacement. In the base case both bind. In the high case there is more spot-dry demand than room, so capacity is worth ₹140 (a spot-dry TEU) and the plug premium falls to 260 − 140 = ₹120. <strong>The duals change from scenario to scenario.</strong> A shadow price is not a constant of the business. Also notice that contract-dry is squeezed down to its 1,000 minimum in the high scenario: the contract commitments, not the market, are what stop us from shipping even more profitable spot cargo.</p>
+<pre><code>def scenario_table(demand_forecast, factors=(0.8, 1.0, 1.2), **kw):
+    rows = []
+    for f in factors:
+        d = {p: demand_forecast[p] * f for p in PRODUCTS}
+        r = allocate(d, **kw)
+        rows.append({"factor": f, "status": r["status"], **({} if r["status"] != "Optimal" else
+                     {**r["plan"], "profit": r["profit"], "cap_dual": r["duals"]["capacity"],
+                      "plug_dual": r["duals"]["plugs"]})})
+    return pd.DataFrame(rows)
+
+print(scenario_table(demand))</code></pre>
+<details><summary>Show solution (using the forecast from step 2)</summary><div class="answer">
+<pre><code># next-week forecast per product: refit the best model per product on the full history and predict
+def next_week_forecast(s, use_lgbm=True):
+    if not use_lgbm:
+        return s.iloc[-52]                          # seasonal naive: value one year before next week
+    X = make_features(pd.concat([s, pd.Series([np.nan], index=[s.index[-1] + pd.Timedelta(weeks=1)])]))
+    tr = X.iloc[:-1].join(s.rename("y")).dropna()
+    m = lgb.LGBMRegressor(n_estimators=150, learning_rate=0.05, num_leaves=8, min_child_samples=5, verbose=-1)
+    m.fit(tr.drop(columns="y"), tr["y"])
+    return max(0.0, m.predict(X.iloc[[-1]])[0])
+
+forecast = {p: next_week_forecast(df[p], use_lgbm=(res[p]["MASE_lgbm"] &lt; res[p]["MASE_snaive"]))
+            for p in PRODUCTS}
+print(forecast)
+print(scenario_table(forecast))</code></pre>
+<p>Note: with the synthetic generator the forecast totals will not equal the reference instance, but the structure of the table will: the duals shift as demand moves from "capacity is slack" to "capacity and plugs both bind". The generator's demand totals about 5,200 TEU per week, which matches the "capacity is scarce" story for a 4,000 to 5,000 TEU vessel.</p></div></details></div>
+
+<div class="card"><h4>Step 6: FCFS baseline and uplift (10 min)</h4>
+<p>You need a counterfactual to claim an uplift. <strong>FCFS (first come, first served)</strong> accepts bookings in arrival order, with no regard to margin, until the vessel is full. In expectation, when arrival order is random, this fills capacity in proportion to demand. Model it as: (1) honour the contract minimums, (2) share the remaining room proportionally to the remaining demand of each product, (3) cut reefers back if the plugs run out (proportionally). Compute profit under FCFS and under the LP for each scenario.</p>
+<pre><code>def fcfs(demand, cap=4000, plugs=500, commit=COMMIT):
+    # TODO: x = minimums; add remaining demand scaled so the total fits; then scale reefers to plugs
+    ...
+
+# TODO: for each scenario: lp profit, fcfs profit, uplift % = lp / fcfs - 1</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def fcfs(demand, cap=4000, plugs=500, commit=COMMIT):
+    lo = {p: min(commit[p], demand[p]) for p in PRODUCTS}
+    rem = {p: demand[p] - lo[p] for p in PRODUCTS}
+    room = cap - sum(lo.values())
+    s = min(1.0, room / max(sum(rem.values()), 1e-9))
+    add = {p: rem[p] * s for p in PRODUCTS}
+    plug_room = plugs - sum(lo[p] for p in REEFER)
+    plug_add = sum(add[p] for p in REEFER)
+    if plug_add &gt; plug_room:
+        k = plug_room / plug_add
+        for p in REEFER: add[p] *= k
+    return {p: lo[p] + add[p] for p in PRODUCTS}
+
+def profit(plan, margin=MARGIN):
+    return sum(margin[p] * plan[p] for p in PRODUCTS)
+
+for f in (0.8, 1.0, 1.2):
+    d = {p: demand[p] * f for p in PRODUCTS}
+    lp = allocate(d)["profit"]; fc = profit(fcfs(d))
+    print(f, round(lp), round(fc), f"uplift {100 * (lp / fc - 1):.1f}%")</code></pre>
+<p>On the reference instance this gives:</p>
+<div class="table-wrap"><table>
+<tr><th>Demand ×</th><th>LP profit</th><th>FCFS profit</th><th>Uplift</th></tr>
+<tr><td>0.8</td><td>482,000</td><td>463,576</td><td>+4.0%</td></tr>
+<tr><td>1.0</td><td>531,000</td><td>455,521</td><td>+16.6%</td></tr>
+<tr><td>1.2</td><td>546,000</td><td>450,858</td><td>+21.1%</td></tr>
+</table></div>
+<p>The uplift grows with scarcity: when demand is below capacity, almost any rule serves everyone, and the LP only helps by using plugs better. When demand exceeds capacity, choosing <em>which</em> demand to turn away is where the value is.</p>
+<div class="warn"><strong>Be honest about the baseline.</strong> This FCFS is a simplified stand-in. The uplift is only as credible as the baseline. Real operations may use rules of thumb (priority to contract, then spot by margin) which would shrink the uplift. In an interview, say so: "my baseline was X; versus a stronger heuristic the gain would be smaller". That is exactly the question "What was the counterfactual?" (Auto-Nesting Q6).</div></div></details></div>
+
+<div class="card"><h4>Step 7 (stretch): What does forecast error cost? (10 min)</h4>
+<p>Plan with the forecast, then reveal the actual demand and compute the profit you really made: you can't ship more than the actual demand, so <code>realised_x = min(plan, actual)</code>. Compare with the <strong>perfect-foresight LP</strong> (planning with the actual demand). The gap is the <strong>regret</strong> of forecast error, in rupees, and it is a better metric for the forecast than MAPE because it prices errors by margin.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>rng = np.random.default_rng(1)
+rows = []
+for _ in range(200):
+    actual = {p: max(0, demand[p] * rng.normal(1, 0.15)) for p in PRODUCTS}   # truth differs from forecast by ~15%
+    plan = allocate(demand)["plan"]                                           # decided with the forecast
+    realised = {p: min(plan[p], actual[p]) for p in PRODUCTS}
+    best = allocate(actual)["profit"]
+    rows.append((best, profit(realised)))
+r = pd.DataFrame(rows, columns=["perfect", "realised"])
+print("mean regret (Rs):", (r.perfect - r.realised).mean().round(), " as % of perfect:",
+      (100 * (r.perfect - r.realised).mean() / r.perfect.mean()).round(2))</code></pre>
+<p>Observe: regret is positive on average. Over-forecasting a high-margin product (spot-reefer) costs more than over-forecasting contract-dry. Try planning with the P20 quantile or a 5% buffer on spot demand and see if the realised profit improves. That experiment answers "how does uncertainty enter the LP?" with evidence.</p></div></details></div>
+
+<h2 id="eval">Evaluation required and deliverable checklist</h2>
+<div class="card"><strong>Evaluation your notebook must show</strong>
+<ul>
+<li>Forecast: rolling-origin backtest table (MAE and MASE) for seasonal naive vs LightGBM, per product, with a sentence on which you chose and why.</li>
+<li>LP: status check, plan table, profit, slacks, duals, with the reference-instance assertion (₹531,000) passing.</li>
+<li>Scenario table (low / base / high) with plan, profit and both duals.</li>
+<li>FCFS baseline and uplift % per scenario, with the baseline defined in words.</li>
+<li>Duals verified by the "+1 unit and re-solve" experiment.</li>
+</ul></div>
+<div class="card"><strong>Deliverable checklist</strong>
+<ul>
+<li>☐ Notebook <code>p5_capacity_lp.ipynb</code> that runs top to bottom (fixed seeds).</li>
+<li>☐ Scenario table saved as <code>scenarios.csv</code> and pasted into the README.</li>
+<li>☐ A shadow-price paragraph: what ₹90 per TEU and ₹170 per plug mean and what you would do with them.</li>
+<li>☐ Uplift % vs FCFS, with the baseline caveat.</li>
+<li>☐ One-page <code>defense_auto_nesting.md</code> (below).</li>
+<li>☐ Repo pushed with README (template below).</li>
+</ul></div>
+
+<h2 id="readme">README template</h2>
+<pre><code># Project 5: Forecast-driven capacity allocation
+
+**Problem.** A carrier has fixed weekly vessel capacity (TEU) and a reefer plug limit. Demand differs
+by product (contract/spot x dry/reefer) and so do margins. Decide how many TEU of each to accept.
+
+**Approach.** Forecast weekly demand per product (seasonal naive vs LightGBM, rolling-origin backtest)
+-&gt; allocate with an LP (PuLP/CBC) that maximizes margin subject to capacity, plugs, contract minimums
+and demand ceilings -&gt; read the duals -&gt; run demand scenarios -&gt; compare with an FCFS baseline.
+
+## Results
+| Product | MASE seasonal naive | MASE LightGBM | Chosen |
+|---|---|---|---|
+| ... | ... | ... | ... |
+
+| Scenario | Profit (LP) | Profit (FCFS) | Uplift | Capacity dual | Plug dual |
+|---|---|---|---|---|---|
+| Low (-20%) | ... | ... | ... | ... | ... |
+| Base | ... | ... | ... | ... | ... |
+| High (+20%) | ... | ... | ... | ... | ... |
+
+**Shadow prices.** One more TEU of capacity is worth Rs __ per week (valid up to +__ TEU).
+One more reefer plug is worth Rs __.
+
+## Assumptions and limitations
+- Synthetic data. Margins are illustrative. Linear margins (no volume discounts).
+- Point forecast per week; uncertainty handled only through scenarios (and the regret experiment).
+- Single vessel and single week: no multi-leg or network effects.
+- FCFS baseline is a simplified proportional rule.
+
+## Reproduce
+pip install pandas numpy lightgbm pulp matplotlib scikit-learn
+jupyter notebook p5_capacity_lp.ipynb
+</code></pre>
+
+<h2 id="defense">Auto-Nesting defense sheet</h2>
+<p>Your resume claims forecasting plus LP with a $21M impact. This is the project interviewers will probe hardest. A defense sheet is a one-page document <strong>you write in your own words with your real details</strong>, so that the 7 likely questions never surprise you. I can't fill in your facts. Below are the template and, for each of the 7 questions from <code>01_Resume_Gap_Analysis.md</code> §7, what a strong answer contains and the prompts to fill in. If you don't know something (for example, solver run time), find out from your code, your notes or a colleague before the interview. Don't invent numbers.</p>
+
+<h3>Defense-sheet template (copy into <code>defense_auto_nesting.md</code>)</h3>
+<pre><code># Auto-Nesting: defense sheet (1 page)
+
+## The 7-part story (about 3 minutes)
+1. Problem and why it mattered (one sentence + one number): ______
+2. Data (source, size, granularity, quality issues): ______
+3. Approach (4-6 boxes: data -&gt; forecast -&gt; LP -&gt; plan -&gt; feedback): ______
+4. Choices and alternatives rejected ("I chose X over Y because"): ______
+5. Evaluation (metric, baseline, result, validation): ______
+6. Limitations and what I'd do next: ______
+7. Impact (how $21M was measured; counterfactual): ______
+
+## The 7 likely questions: my answers (60 seconds each)
+Q1 LP on the whiteboard:    variables ___ | objective ___ | constraints ___
+Q2 Forecast:                what ___ | granularity ___ | horizon ___ | model ___ | backtest ___
+Q3 Uncertainty into LP:     ______
+Q4 LP or MILP, solver, time: ______
+Q5 Shadow prices:           ______
+Q6 $21M attribution:        baseline ___ | period ___ | who validated ___ | what I can claim ___
+Q7 Infeasible:              causes ___ | detection ___ | fallback ___
+
+## Numbers I must know cold
+Scale (TEU per week/ #products / #variables), forecast error (MAPE or MASE), solve time, uplift %, the
+single weakest point of the project and my honest answer to it.
+</code></pre>
+
+<h3>The 7 questions: what a strong answer contains</h3>
+
+<div class="q"><strong>Q1. Write the LP on the whiteboard: decision variables, objective, constraints.</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<p>Always in this order: <em>variables, objective, constraints</em>. Then say it in one breath, then write it. A skeleton to adapt to your real model:</p>
+<div class="formula">Variables:   x_p = TEU of product p accepted this voyage (p = contract/spot × dry/reefer), x_p ≥ 0
+Objective:   maximize Σ_p margin_p · x_p
+Constraints: Σ_p x_p ≤ vessel capacity
+             Σ_{p ∈ reefer} x_p ≤ reefer plugs
+             x_p ≤ forecast demand_p
+             x_p ≥ contract minimum_p</div>
+<p>Then add what makes yours real: weights/weight limits, multiple legs or ports, equipment types, customer priorities, whatever your model had. Point out which RHS came from the forecast ("demand ceilings came from the forecast, everything else is physical or contractual").</p>
+<p><strong>Fill in:</strong> your variables (units, granularity), your real objective (margin? revenue? utilisation?), your constraints list. <strong>Pitfall:</strong> mixing up what is decision vs data, or being unable to say which constraints bind in practice.</p></div></details></div>
+
+<div class="q"><strong>Q2. What did you forecast, at what granularity and horizon? Which model, and how did you backtest it?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>The target ("weekly booked TEU per product type per trade lane"), the horizon (how far ahead the plan needs it), and why that granularity matches the decision.</li>
+<li>Model choice with alternatives: seasonal naive baseline, ARIMA/ETS, GBM with lags and calendar features, and the reason you chose yours (data volume, interpretability, retrain cost).</li>
+<li>A rolling-origin backtest (never a random split), the metrics (MAE/MASE/WAPE; MAPE's issues), and performance at <em>peaks</em>, which are what drive capacity decisions.</li>
+<li>How forecast quality flowed into the decision, for instance, regret in profit terms as in step 7.</li>
+</ul>
+<p><strong>Fill in:</strong> target, granularity, horizon, model, backtest design, numbers. <strong>Pitfall:</strong> reporting a single average error and ignoring that peak weeks matter most.</p></div></details></div>
+
+<div class="q"><strong>Q3. How does forecast uncertainty enter the LP? (point forecast, buffers, scenarios, chance constraints)</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>A plain statement of what you did. If it was a point forecast, say so, then explain what you'd add.</li>
+<li>The menu: scenario runs (±20%), quantile forecasts / safety buffers, robust optimisation, chance constraints (P ≥ 95%), two-stage stochastic programming, and re-planning with fresh data.</li>
+<li>The asymmetry argument: over-forecasting a high-margin product (cargo left behind, an empty slot) costs differently from under-forecasting, so you pick quantiles by margin, not symmetric.</li>
+<li>Evidence: the regret experiment of step 7 and the scenario table.</li>
+</ul>
+<p><strong>Fill in:</strong> exactly how uncertainty was handled, and the improvement you'd make. <strong>Pitfall:</strong> "we used the forecast" with no thought about being wrong.</p></div></details></div>
+
+<div class="q"><strong>Q4. LP or MILP? Which solver? How long does one solve take?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>LP if quantities are large and divisible (TEU in thousands). MILP if you had yes/no decisions (assign a container to a vessel, open a service) or integrality. Explain how you handled integers (rounding with a bound on loss, or true binaries).</li>
+<li>The solver and why (CBC/HiGHS open source, Gurobi/CPLEX commercial); the model size (number of variables and constraints); the solve time and how it affects the workflow (interactive what-if vs overnight batch).</li>
+<li>If MILP: time limit, optimality gap and how you chose them.</li>
+</ul>
+<p><strong>Fill in:</strong> exact solver, model size, solve time. If you don't know, check your code or logs. <strong>Pitfall:</strong> not knowing the solver or the size of your own model.</p></div></details></div>
+
+<div class="q"><strong>Q5. What do shadow prices tell the business here?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>A definition in one sentence and a concrete example with rupees or dollars: "one more reefer plug is worth ₹170 per voyage, one more TEU of capacity ₹90".</li>
+<li>Use cases: where to invest (plugs vs capacity), pricing of spot premiums, valuing contract minimums (the lower-bound dual says what a commitment costs), identifying the bottleneck.</li>
+<li>Limits: valid only for small changes while the same constraints bind; they change across scenarios (your scenario table shows it); non-unique in degenerate problems.</li>
+</ul>
+<p><strong>Fill in:</strong> whether your production model reported shadow prices and whether anyone used them. If nobody did, say what you would have done with them. <strong>Pitfall:</strong> defining a dual without giving a number.</p></div></details></div>
+
+<div class="q"><strong>Q6. How was the $21M attributed? What was the counterfactual?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>The <em>baseline</em> that was replaced (manual planning, a rule of thumb, FCFS) and why it is fair.</li>
+<li>The <em>measure</em>: profit per voyage, utilisation or yield; the <em>period</em> and whether you compared like for like (same lanes, seasons, demand).</li>
+<li>How the number was computed (A/B or back-test or before/after), who validated it (finance, operations), and its uncertainty ("about $21M" with the method).</li>
+<li>What you can personally claim vs the team: say precisely which part was yours.</li>
+<li>Be ready for the sceptic: "How do you know it wasn't the market?" The answer is a controlled or simulated comparison, like your FCFS uplift table.</li>
+</ul>
+<p><strong>Fill in:</strong> baseline, window, method, validator, annualised or total, your share. <strong>This is the single most dangerous question on your resume.</strong> If you can't defend the figure, reword the resume bullet (Day 87) so that it says what you can support. <strong>Pitfall:</strong> an exact number with no method behind it.</p></div></details></div>
+
+<div class="q"><strong>Q7. What happens when the LP is infeasible?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>Typical causes: bad or missing inputs, commitments exceeding capacity, lower bound above upper bound, equipment limits conflicting with minimums.</li>
+<li>Detection: check solver status, never use a solution blindly. Alerting, logging inputs.</li>
+<li>Diagnosis: elastic constraints with penalties to find the minimum relaxation, or an IIS tool; sanity checks before solving (sum of minimums ≤ capacity).</li>
+<li>Fallback: last feasible plan or rule-based allocation and a human-in-the-loop alert.</li>
+<li>The reference instance: capacity below 1,300 TEU is infeasible because the contract minimums (1,000 + 300) alone need 1,300.</li>
+</ul>
+<p><strong>Fill in:</strong> what actually happened in your system and how it was handled. <strong>Pitfall:</strong> "it never happened" (they won't believe it) with no handling plan.</p></div></details></div>
+
+<div class="card"><h4>Mock interview (15 min)</h4>
+<p>Ask a friend to read the 7 questions in order, with no notes in front of you. Give 60 seconds each. If you're alone, record yourself and play it back. Score yourself: (1) did I answer in the order asked? (2) Did I include at least one number? (3) Did I say what <em>I</em> did, not what "we" did? (4) Did I name one limitation? Write down the two questions where you were weakest and fix those answers on the sheet first.</p></div>
+
+<h2 id="talk">How to talk about this in an interview</h2>
+<div class="q"><strong>"Tell me about a project where you used optimisation."</strong>
+<details><summary>Model answer (adapt, using the public version for detail)</summary><div class="answer">
+<p>"I worked on capacity allocation: given a forecast of weekly demand per product, decide how to fill a fixed-capacity vessel to maximise margin. I formulated it as a linear program: variables are the TEU accepted per product, the objective is total margin, constraints are vessel capacity, reefer plugs, contract minimums and demand ceilings from the forecast. The forecast came from [your model], backtested with a rolling origin. The LP gave us the plan and, importantly, shadow prices, which told planners where an extra unit of capacity or plugs would be worth the most. To show this publicly I rebuilt the logic on synthetic data: on a base case the LP beats first-come-first-served by about 17%, and the gap grows when demand exceeds capacity. The biggest lesson was that the forecast's error matters in money, not in MAPE: I measured regret by comparing plans made with the forecast against plans with perfect foresight."</p></div></details></div>
+
+<div class="q"><strong>"What would you do differently?"</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>"Three things. First, handle uncertainty explicitly: quantile forecasts or a stochastic two-stage model instead of a point forecast with scenario checks. Second, model non-linear pricing and no-show behaviour (overbooking), since the real marginal value of a slot isn't constant. Third, a stronger baseline than FCFS, such as a margin-priority rule, so the uplift claim is conservative."</p></div></details></div>
+
+<div class="q"><strong>"Can I trust the uplift number?"</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>"It is only as good as the baseline and the demand assumptions. In my public version the baseline is a proportional FCFS rule and demand is synthetic, so I report it as an illustration of the mechanism, not a forecast of real savings. For the production figure, the counterfactual was [your real one], and I can explain how it was validated. I'd rather give a smaller number I can defend than a larger one I can't."</p></div></details></div>
+
+<h2 id="quiz">Self-check quiz</h2>
+<div class="q"><span class="tag">Numerical</span> On the reference instance, compute the profit of the base-case plan 1,300 / 2,200 / 300 / 200 with margins 90 / 140 / 180 / 260. What is the uplift against an FCFS profit of ₹455,521?
+<details><summary>Answer</summary><div class="answer">Profit = 1,300·90 + 2,200·140 + 300·180 + 200·260 = 117,000 + 308,000 + 54,000 + 52,000 = ₹531,000. Uplift = 531,000 / 455,521 − 1 = 16.6%.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Explain why the plug dual is ₹170 in the base case but ₹260 in the low-demand case.
+<details><summary>Answer</summary><div class="answer">Base case: capacity binds, so an extra plug lets a spot-reefer TEU (₹260) displace a contract-dry TEU (₹90), net 260 − 90 = ₹170. Low case (demand × 0.8): capacity has 300 TEU of slack, so nothing is displaced and the extra plug is worth the full ₹260 margin of spot-reefer.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> With the reference instance, at what capacity does the LP become infeasible, and why?
+<details><summary>Answer</summary><div class="answer">Below 1,300 TEU. The contract minimums (contract-dry 1,000 + contract-reefer 300) already need 1,300 TEU, so capacity under that conflicts with the lower bounds. (Likewise a plug limit under 300 is infeasible.) Check: capacity 1,200 returns status "Infeasible".</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why compare against FCFS rather than just reporting the LP's profit?
+<details><summary>Answer</summary><div class="answer">A profit number alone has no meaning; value is the difference against what would have happened without the model (the counterfactual). FCFS is a simple, defensible stand-in for "no optimisation". The uplift should be reported with the baseline described and with the caveat that a smarter heuristic would lower it.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://coin-or.github.io/pulp/">PuLP documentation</a> <span class="src">(case studies: the blending and scheduling examples show larger model-building patterns)</span></li>
+<li><a href="https://otexts.com/fpp3/">Forecasting: Principles and Practice (3rd ed.)</a> <span class="src">(chapter on evaluating forecast accuracy: MASE, and time-series cross-validation)</span></li>
+<li><a href="https://lightgbm.readthedocs.io/en/stable/Python-API.html">LightGBM Python API</a> <span class="src">(LGBMRegressor parameters used above)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Revenue_management">Wikipedia: Revenue management</a> <span class="src">(capacity allocation and overbooking: the industry framing of this project)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Stochastic_programming">Wikipedia: Stochastic programming</a> <span class="src">(two-stage recourse: the next step beyond scenarios)</span></li>
+</ul>
+
+<div class="pager"><a href="day-41.html">← Day 41: Solving LPs in Python: duals &amp; MILP</a><a href="day-43.html">Day 43: Neural network fundamentals →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 42 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

@@ -1,0 +1,810 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 69 · Project 9: Hybrid semantic search</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-70.html">Day 70 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 10 · Fine-tuning, evaluation, retrieval · Week 10</p>
+<h1>Day 69: Project 9: Hybrid semantic search</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Project day</span><span class="pill">FAISS · BM25 · RRF · cross-encoder</span><span class="pill">Links to: SmartSOP RAG, Marketing agentic RAG</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="69"> Mark Day 69 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#recall">10-minute recall</a></li>
+<li><a href="#brief">Project brief</a></li>
+<li><a href="#read">Reading: the five pieces you'll wire together</a></li>
+<li><a href="#practice">Build it, step by step</a></li>
+<li><a href="#deliver">Deliverable checklist and README template</a></li>
+<li><a href="#interview">How to talk about this in an interview</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: 5 questions from Days 67–68 (below)</td></tr>
+<tr><td>10 min</td><td>Read the brief and the short reading. Do the two worked examples (RRF, nDCG) by hand.</td></tr>
+<tr><td>15 min</td><td>Steps 1–3: corpus, chunking, golden set. <strong>The golden set is frozen before you build any retriever.</strong></td></tr>
+<tr><td>35 min</td><td>Steps 4–7: BM25, dense + FAISS, RRF hybrid, cross-encoder reranker</td></tr>
+<tr><td>25 min</td><td>Steps 8–9: evaluation table (Recall@5, MRR, nDCG@10, p50/p95 latency), per-query-type breakdown, failure analysis</td></tr>
+<tr><td>10 min</td><td>README + interview answers out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Why BM25 and dense retrieval fail on <em>different</em> queries, and why fusing them helps.</li>
+<li>How Reciprocal Rank Fusion works, and why it fuses ranks instead of scores.</li>
+<li>Why a cross-encoder reranks only the top 20–50 candidates, and the latency cost of doing so.</li>
+<li>What Recall@5, MRR, and nDCG@10 each reward, computed by hand.</li>
+<li>How you built a golden set that was not biased toward your own system, and what your failure analysis found.</li>
+</ul></div>
+
+<h2 id="recall">10-minute recall (Days 67–68)</h2>
+<div class="q"><strong>1.</strong> Bi-encoder vs cross-encoder: which one can you pre-compute for the whole corpus, and why?
+<details><summary>Answer</summary><div class="answer">The bi-encoder. It encodes the query and each document <em>separately</em>, so document vectors are computed once and stored in an index. A cross-encoder reads the (query, document) pair together through one transformer, so it must run once per pair at query time. That's why it's more accurate (full token-level attention between query and document) and much slower.</div></details></div>
+<div class="q"><strong>2.</strong> After L2-normalizing embeddings, which FAISS index gives exact cosine similarity?
+<details><summary>Answer</summary><div class="answer"><code>IndexFlatIP</code> (exact inner product). On unit vectors the inner product equals the cosine.</div></details></div>
+<div class="q"><strong>3.</strong> HNSW in one sentence?
+<details><summary>Answer</summary><div class="answer">A multi-layer proximity graph: a greedy walk starts in a sparse top layer and descends to denser layers, moving to whichever neighbour is closer to the query. It's fast with high recall, at the cost of memory for the graph edges and slower inserts. <code>efSearch</code> trades recall for latency.</div></details></div>
+<div class="q"><strong>4.</strong> Why does dense retrieval often miss a query like "AC-99812"?
+<details><summary>Answer</summary><div class="answer">The embedding model has never learned a meaning for that ID. The tokenizer splits it into fragments, and the resulting vector lands near other "code-like" strings rather than near the one document that contains it. Exact-match lexical retrieval (BM25) or a metadata filter handles IDs reliably.</div></details></div>
+<div class="q"><strong>5.</strong> Pre-filtering vs post-filtering on metadata?
+<details><summary>Answer</summary><div class="answer">Pre-filtering restricts the search to documents matching the filter first. It's always correct, but it can be slow or hurt ANN recall if the filter is very selective. Post-filtering retrieves top-k and then drops non-matching results. It's fast, but it can return fewer than k results, or none, if most neighbours fail the filter.</div></details></div>
+
+<h2 id="brief">Project brief</h2>
+<div class="card">
+<p><strong>Goal.</strong> Build a search service over bank FAQ and policy passages, and prove with numbers which retrieval design is best: <strong>BM25 vs dense vs hybrid (RRF) vs hybrid + cross-encoder reranker</strong>. Full spec: <a href="../pages/projects.html#p9">Projects page, P9</a>.</p>
+<p><strong>Why this project.</strong> Your resume says SmartSOP is a RAG system and Marketing is agentic RAG. Retrieval is the half of RAG interviewers probe hardest ("which embedding model? how did you measure retrieval? what did it miss?"). After today you have a measured answer.</p>
+<p><strong>Required evaluation.</strong> A 50-query golden set, frozen before tuning. Report Recall@5, MRR, nDCG@10, p50 and p95 latency per system, a per-query-type breakdown, a paired bootstrap CI for the headline improvement, and a failure analysis of at least 10 misses.</p>
+<p><strong>Architecture.</strong></p>
+<pre><code>query
+  ├─► BM25 (rank_bm25, code-aware tokenizer) ──► top 50 ─┐
+  └─► bge-small embed ─► FAISS IndexFlatIP ────► top 50 ─┴─► RRF (k=60) ─► top 20 ─► cross-encoder ─► top 10
+                                                                                       (ms-marco-MiniLM-L-6-v2)</code></pre>
+</div>
+
+<div class="note"><strong>About the data.</strong> Real bank FAQ pages change layout often, and scraping them can break their terms of use. So the main path uses a <strong>synthetic corpus generator</strong> (Step 1) that produces 160 realistic passages with product codes, fee codes, and near-duplicate passages across products. Near-duplicates are what make enterprise search hard. If you prefer real text, Step 1 also shows how to save a few public FAQ pages by hand and load them in the same format.</div>
+
+<h2 id="read">Reading: the five pieces you'll wire together</h2>
+<p>You studied these on Days 67–68. This is the short version you need while building, with the two calculations that come up in interviews.</p>
+
+<h3>1. BM25: exact words, weighted sensibly</h3>
+<p>BM25 scores a document by summing, over query terms, how rare the term is (IDF) times a saturating function of how often it appears in the document, normalised by document length.</p>
+<div class="formula">BM25(q, d) = Σ_t IDF(t) · tf(t,d)·(k₁+1) / ( tf(t,d) + k₁·(1 − b + b·|d|/avgdl) )
+typical k₁ = 1.2–2.0 (saturation), b = 0.75 (length normalisation)</div>
+<p>It's strong exactly where embeddings are weak: product codes ("CC-450"), fee codes ("F-HL710-03"), names, and rare terms. It's weak on paraphrases: "secret number for my card" shares no words with "reset the PIN".</p>
+<div class="warn"><strong>The tokenizer is half of BM25.</strong> A default <code>text.split()</code> leaves "(CC-450)" with its brackets and won't match "CC-450". Today's tokenizer lowercases, keeps hyphenated codes whole, <em>and</em> also emits their parts, so "fixed-rate" matches both "fixed-rate" and "fixed rate".</div>
+
+<h3>2. Dense retrieval: meaning, not words</h3>
+<p>A bi-encoder (here <code>BAAI/bge-small-en-v1.5</code>, 384 dimensions) maps every passage to a vector once. At query time you embed the query and find the nearest passages by cosine. With L2-normalised vectors, cosine = inner product, so <code>faiss.IndexFlatIP</code> gives exact results. With 160 passages, a flat (brute-force) index takes well under a millisecond. You'd only need HNSW or IVF at hundreds of thousands of vectors and beyond.</p>
+<p>bge models were trained with an instruction prefix for short queries: <code>"Represent this sentence for searching relevant passages: "</code>. The model card says the prefix is optional for v1.5. Try it both ways; it's a one-line ablation.</p>
+
+<h3>3. Reciprocal Rank Fusion (RRF)</h3>
+<p>BM25 scores are unbounded (5, 12, 30…) and cosine scores sit in a narrow band (0.6–0.9). Averaging them is meaningless unless you normalise, and normalisation is fragile. RRF ignores the scores and uses only <strong>ranks</strong>:</p>
+<div class="formula">RRF(d) = Σ over retrievers r of  1 / (k + rank_r(d))        k = 60 (from the original paper); rank starts at 1
+A document missing from a list contributes 0 from that list.</div>
+<p><strong>Worked example.</strong> BM25 returns [A, B, C]. Dense returns [C, A, D].</p>
+<div class="formula">A = 1/61 + 1/62 = 0.016393 + 0.016129 = 0.032522
+C = 1/63 + 1/61 = 0.015873 + 0.016393 = 0.032266
+B = 1/62                              = 0.016129
+D = 1/63                              = 0.015873
+Fused order: A, C, B, D</div>
+<p>Documents that both retrievers like rise to the top. The large k flattens the curve, so being 1st vs 3rd matters much less than appearing in both lists at all. A doc found by only one retriever can still make the top 10, which is how BM25 rescues exact-code queries that dense missed.</p>
+
+<h3>4. Cross-encoder reranking</h3>
+<p>A cross-encoder (<code>cross-encoder/ms-marco-MiniLM-L-6-v2</code>) reads "[query] [SEP] [passage]" together and outputs one relevance score. Every query token can attend to every passage token, so it handles word order, negation, and "which product?" much better than comparing two independent vectors. The cost is one transformer forward pass <em>per candidate per query</em>. So you only rerank the top 20–50 fused candidates. Reranking 20 short passages on a laptop CPU usually costs tens of milliseconds, often several times the cost of the retrieval itself. That's the latency trade-off you'll measure.</p>
+
+<h3>5. Retrieval metrics</h3>
+<div class="table-wrap"><table>
+<tr><th>Metric</th><th>Formula (per query, then average)</th><th>Rewards</th></tr>
+<tr><td>Recall@k</td><td>|relevant ∩ top-k| / |relevant|</td><td>Getting the answer anywhere in the context window you'll pass to the LLM</td></tr>
+<tr><td>Precision@k</td><td>|relevant ∩ top-k| / k</td><td>Not filling the context with junk</td></tr>
+<tr><td>MRR</td><td>1 / rank of the <em>first</em> relevant result (0 if none)</td><td>Putting one right answer at the very top</td></tr>
+<tr><td>nDCG@k</td><td>DCG@k / ideal DCG@k, with DCG = Σᵢ (2^relᵢ − 1) / log₂(i + 1)</td><td>Putting <em>all</em> relevant results high, with graded relevance</td></tr>
+</table></div>
+<p><strong>Worked nDCG example (binary relevance).</strong> Relevant = {d1, d4}. Retrieved = [d3, d1, d7, d4, d9].</p>
+<div class="formula">DCG@5  = 1/log₂(3) + 1/log₂(5) = 0.6309 + 0.4307 = 1.0616     (hits at positions 2 and 4)
+IDCG@5 = 1/log₂(2) + 1/log₂(3) = 1 + 0.6309 = 1.6309          (best case: hits at positions 1 and 2)
+nDCG@5 = 1.0616 / 1.6309 = 0.651
+Recall@5 = 2/2 = 1.0    Precision@5 = 2/5 = 0.4    MRR = 1/2 = 0.5</div>
+<p><strong>Graded example.</strong> If grades are 2 = fully answers, 1 = partially relevant, retrieved grades [0, 2, 1, 0, 1] give DCG = 3/log₂3 + 1/log₂4 + 1/log₂6 = 2.780. The ideal order [2, 1, 1, 0, 0] gives IDCG = 3 + 1/log₂3 + 1/log₂4 = 4.131. So nDCG@5 = 0.673.</p>
+<div class="tip"><strong>Latency percentiles.</strong> Report p50 (the typical user) and p95 (the slow tail your SLO is written against), never only the mean. Warm up the models before timing. The first call includes model loading and would wreck your p95.</div>
+
+<h2 id="practice">Build it, step by step</h2>
+<p>Work in <code>p9_hybrid_search/</code> in your repo. CPU is fine for everything today. Both models are small (about 130 MB and 90 MB).</p>
+
+<div class="card"><h4>Step 0: Setup (3 min)</h4>
+<pre><code>mkdir -p p9_hybrid_search &amp;&amp; cd p9_hybrid_search
+pip install "sentence-transformers&gt;=3" faiss-cpu rank-bm25 pandas numpy scikit-learn
+python -c "import faiss, rank_bm25, sentence_transformers; print('ok', sentence_transformers.__version__)"</code></pre>
+</div>
+
+<div class="card"><h4>Step 1: Build the corpus (5 min)</h4>
+<p>Save this as <code>corpus.py</code> and run it. It writes <code>corpus.jsonl</code> with 160 passages: 19 products × their topics, plus 20 general passages (fraud, KYC, app login…). Each passage has an <code>id</code> like <code>CC-450:foreign_fee</code>, metadata (product, category, topic), a title, and text containing product codes and fee codes like <code>F-CC450-02</code>. The seed is fixed, so everyone gets the same corpus, and the golden set below refers to these ids.</p>
+<pre><code># p9/corpus.py: a synthetic but realistic bank FAQ corpus (~160 passages)
+import json, random
+
+rng = random.Random(42)
+
+PRODUCTS = [  # (code, name, category)
+    ("SAV-101", "Everyday Savings Account", "savings"),
+    ("SAV-110", "Student Savings Account", "savings"),
+    ("SAV-205", "High-Yield Savings Account", "savings"),
+    ("CHK-110", "Basic Current Account", "current"),
+    ("CHK-120", "Business Current Account", "current"),
+    ("CHK-310", "Premium Current Account", "current"),
+    ("CC-400", "Cashback Credit Card", "credit_card"),
+    ("CC-420", "Platinum Credit Card", "credit_card"),
+    ("CC-450", "Travel Rewards Credit Card", "credit_card"),
+    ("CC-480", "Secured Credit Card", "credit_card"),
+    ("DC-120", "Classic Debit Card", "debit_card"),
+    ("DC-130", "Platinum Debit Card", "debit_card"),
+    ("PL-600", "Personal Loan", "loan"),
+    ("PL-610", "Education Loan", "loan"),
+    ("HL-700", "Fixed-Rate Home Loan", "loan"),
+    ("HL-710", "Floating-Rate Home Loan", "loan"),
+    ("AL-650", "Auto Loan", "loan"),
+    ("FD-800", "Fixed Deposit", "deposit"),
+    ("RD-810", "Recurring Deposit", "deposit"),
+]
+
+# category -&gt; topic -&gt; (title, text). {fc} is a fee code unique to the passage.
+T = {
+ "savings": {
+  "interest_rate": ("Interest rate on the {name}", "The {name} ({code}) earns {rate}% a year, calculated on the daily closing balance and credited quarterly. Rates can change with 30 days' notice."),
+  "min_balance": ("Minimum balance for the {name}", "Keep an average monthly balance of {amt} in the {name} ({code}). If the average falls below this, a charge of {fee} applies (fee code {fc})."),
+  "withdrawal_limit": ("Withdrawal limits on the {name}", "You can make up to {n} free withdrawals a month from the {name} ({code}). Each extra withdrawal costs {fee} (fee code {fc})."),
+  "open_account": ("How to open a {name}", "Open the {name} ({code}) in the mobile app in about 10 minutes. You need a government photo ID, proof of address, and a selfie for video KYC."),
+  "close_account": ("Closing your {name}", "To close the {name} ({code}), submit a closure request in the app or at a branch. Accounts closed within {days} days of opening pay a closure fee of {fee} (fee code {fc})."),
+  "statement": ("Statements for the {name}", "e-Statements for the {name} ({code}) are emailed monthly. A printed statement from a branch costs {fee} (fee code {fc})."),
+  "joint_account": ("Joint holders on the {name}", "The {name} ({code}) can have up to {n} joint holders. Every holder must complete KYC before the account becomes active."),
+  "dormant": ("Dormant {name}", "If there is no customer-initiated transaction in the {name} ({code}) for 24 months, it becomes dormant. Reactivate it by visiting a branch with ID; no fee applies."),
+ },
+ "current": {
+  "monthly_fee": ("Monthly fee for the {name}", "The {name} ({code}) has a monthly maintenance fee of {fee} (fee code {fc}), waived if your monthly credits exceed {amt}."),
+  "overdraft": ("Overdraft on the {name}", "An arranged overdraft of up to {amt} is available on the {name} ({code}) subject to approval. Interest is {rate}% a year on the overdrawn amount only."),
+  "cheque_book": ("Cheque books for the {name}", "The first {n} cheque leaves each quarter are free on the {name} ({code}). Additional books cost {fee} (fee code {fc})."),
+  "min_balance": ("Minimum balance for the {name}", "The {name} ({code}) requires an average quarterly balance of {amt}. Shortfalls are charged {fee} (fee code {fc})."),
+  "close_account": ("Closing your {name}", "Close the {name} ({code}) by returning unused cheque leaves and signing the closure form. A closure fee of {fee} applies within {days} days of opening (fee code {fc})."),
+  "statement": ("Statements for the {name}", "Download statements for the {name} ({code}) in CSV or PDF for up to 7 years from online banking. Branch printouts cost {fee} (fee code {fc})."),
+  "wire_transfer": ("International wire transfers from the {name}", "Outgoing international wires from the {name} ({code}) cost {fee} per transfer (fee code {fc}) plus correspondent bank charges. Cut-off time is 3 pm."),
+ },
+ "credit_card": {
+  "annual_fee": ("Annual fee for the {name}", "The {name} ({code}) has an annual fee of {fee} (fee code {fc}). It is waived if you spend {amt} or more in the card year."),
+  "foreign_fee": ("Foreign transaction fee on the {name}", "Purchases in a foreign currency on the {name} ({code}) carry a {pct}% foreign transaction fee (fee code {fc}), shown separately on your statement."),
+  "late_fee": ("Late payment fee on the {name}", "If the minimum amount due on the {name} ({code}) is not paid by the due date, a late fee of {fee} is charged (fee code {fc})."),
+  "credit_limit": ("Credit limit increase on the {name}", "You can request a higher limit on the {name} ({code}) after {n} months of on-time payments. We run a soft credit check and reply within {days} days."),
+  "rewards": ("Rewards on the {name}", "The {name} ({code}) earns {pct}% back on eligible purchases. Rewards are not earned on cash withdrawals, fuel, or balance transfers."),
+  "apr": ("Interest rate (APR) on the {name}", "Purchases on the {name} ({code}) carry an APR of {rate}%. No interest is charged if you pay the full statement balance by the due date."),
+  "lost_card": ("Lost or stolen {name}", "Block a lost {name} ({code}) instantly in the app under Cards &gt; Block. A replacement is free once a year; after that it costs {fee} (fee code {fc})."),
+  "dispute": ("Disputing a transaction on the {name}", "To dispute a charge on the {name} ({code}), raise it within {days} days of the statement date. We issue a temporary credit while the chargeback is investigated."),
+  "min_payment": ("Minimum payment on the {name}", "The minimum amount due on the {name} ({code}) is {pct}% of the balance or {fee}, whichever is higher."),
+  "balance_transfer": ("Balance transfer to the {name}", "Transfer balances from other cards to the {name} ({code}) at {rate}% for 6 months. A one-time transfer fee of {pct}% applies (fee code {fc})."),
+ },
+ "debit_card": {
+  "atm_limit": ("ATM withdrawal limit on the {name}", "The daily ATM cash limit on the {name} ({code}) is {amt}. You can lower it any time in the app."),
+  "foreign_fee": ("Using the {name} abroad", "Foreign ATM withdrawals with the {name} ({code}) cost {fee} plus a {pct}% currency conversion fee (fee code {fc})."),
+  "lost_card": ("Lost {name}", "Freeze a lost {name} ({code}) in the app. A replacement card costs {fee} (fee code {fc}) and arrives in {days} working days."),
+  "pin_reset": ("Resetting the PIN on your {name}", "Reset the PIN of the {name} ({code}) in the app with an OTP sent to your registered mobile. The new PIN works immediately."),
+  "contactless": ("Contactless payments with the {name}", "Contactless payments on the {name} ({code}) are allowed up to {amt} per transaction without a PIN."),
+ },
+ "loan": {
+  "eligibility": ("Eligibility for the {name}", "To apply for the {name} ({code}) you must be 21 to 60 years old, have a credit score of at least {score}, and have a stable income for {n} months."),
+  "interest_rate": ("Interest rate on the {name}", "The {name} ({code}) is priced from {rate}% a year. Your final rate depends on your credit score and loan-to-value ratio."),
+  "prepayment": ("Part-prepayment of the {name}", "You can prepay part of the {name} ({code}) at any time. Prepayment charges are {pct}% of the amount prepaid (fee code {fc})."),
+  "documents": ("Documents needed for the {name}", "For the {name} ({code}) upload ID, address proof, the last {n} months of bank statements, and income proof (salary slips or tax returns)."),
+  "emi_missed": ("Missed EMI on the {name}", "If an EMI on the {name} ({code}) bounces, a penalty of {fee} is charged (fee code {fc}) and it may be reported to credit bureaus after {days} days."),
+  "tenure": ("Loan tenure for the {name}", "The {name} ({code}) can be repaid over 1 to {n} years. A longer tenure lowers the EMI but increases total interest."),
+  "foreclosure": ("Closing the {name} early", "Foreclose the {name} ({code}) by paying the outstanding principal plus a foreclosure charge of {pct}% (fee code {fc}). The no-dues certificate arrives within {days} days."),
+ },
+ "deposit": {
+  "interest_rate": ("Interest rates on the {name}", "The {name} ({code}) pays {rate}% a year for most tenures. Senior citizens get an extra 0.5%."),
+  "premature_withdrawal": ("Breaking the {name} early", "Withdrawing the {name} ({code}) before maturity reduces the rate by 1 percentage point (fee code {fc}). Deposits under 7 days earn no interest."),
+  "tenure": ("Tenure options for the {name}", "The {name} ({code}) can be opened for 7 days to {n} years. The minimum amount is {amt}."),
+  "tax": ("Tax on interest from the {name}", "Interest on the {name} ({code}) is taxable. Tax is withheld at source if interest exceeds the yearly threshold, unless you submit a declaration form."),
+  "renewal": ("Auto-renewal of the {name}", "At maturity the {name} ({code}) renews automatically for the same tenure at the prevailing rate unless you choose payout in the app."),
+ },
+}
+
+GENERAL = {  # topic -&gt; (title, text)
+ "fraud_report": ("Report an unauthorised transaction", "If you did not make or authorise a transaction, block your card in the app and call the 24x7 fraud line. Reporting within 3 days limits your liability to zero."),
+ "phishing": ("Phishing and fake calls", "We will never ask for your PIN, OTP, or password by phone, SMS, or email. Do not share OTPs with anyone, even if they claim to be bank staff."),
+ "kyc_update": ("Updating your KYC", "Update KYC every 2 years for most customers, or when your address changes. Upload documents in the app; verification takes up to 3 working days."),
+ "app_login": ("Cannot log in to the mobile app", "If the app says your device is not registered, re-register using your debit card details and an OTP. After 5 wrong passwords, login is locked for 24 hours."),
+ "transfer_limits": ("Daily transfer limits", "Online transfers to new payees are capped at a lower limit for the first 24 hours after the payee is added. After that, your standard daily limit applies."),
+ "branch_hours": ("Branch opening hours", "Most branches open 9:30 am to 4:30 pm Monday to Friday and 9:30 am to 1 pm on the first and third Saturday. Branches are closed on public holidays."),
+ "complaint": ("How to raise a complaint", "Raise a complaint in the app, by phone, or at a branch; you get a reference number. If it is not resolved in 30 days, escalate to the Principal Nodal Officer, then to the banking ombudsman."),
+ "chargeback_timeline": ("How long a dispute takes", "Card disputes are usually resolved within 45 days. If the merchant accepts the chargeback, the temporary credit becomes permanent."),
+ "account_freeze": ("Why is my account frozen", "An account can be frozen because of incomplete KYC, a court order, or suspected fraud. You cannot debit a frozen account until the reason is cleared."),
+ "nominee": ("Adding a nominee", "Add or change a nominee on any deposit account in the app. A nominee receives the funds if the account holder dies."),
+ "address_change": ("Changing your address", "Change your address in the app by uploading new address proof. Cards and cheque books are sent to the updated address only after verification."),
+ "sms_alerts": ("Transaction alerts", "SMS and push alerts are free for all debit and credit transactions. You cannot switch off alerts for transactions above the regulatory threshold."),
+ "two_factor": ("Two-factor authentication", "Every online card payment needs an OTP or in-app approval. Transactions without a second factor are declined."),
+ "password_reset": ("Reset your online banking password", "Use Forgot Password on the login page, verify with your customer ID and an OTP, then set a new password of at least 8 characters."),
+ "card_not_received": ("Card not received", "New cards are dispatched within 3 working days. If yours has not arrived after 10 working days, request a re-issue in the app; the first re-issue is free."),
+ "international_usage": ("Enable international card usage", "Cards are issued with international usage switched off. Turn it on in the app under Cards &gt; Manage usage before you travel."),
+ "cheque_bounce": ("Cheque returned unpaid", "A cheque you issued that bounces for insufficient funds is charged a return fee, and repeated bounces can lead to the cheque book facility being withdrawn."),
+ "standing_instruction": ("Standing instructions", "Set up a standing instruction to pay a fixed amount to a payee on a fixed date. If the balance is insufficient on that date, the instruction fails and a charge applies."),
+ "interest_certificate": ("Interest certificate for tax", "Download your yearly interest certificate for loans and deposits from the app under Statements &gt; Tax documents."),
+ "joint_kyc": ("KYC for joint accounts", "Each joint holder must complete KYC separately. The account stays restricted until every holder is verified."),
+}
+
+def _params(code):
+    return dict(
+        fee=f"${rng.choice([2, 5, 10, 15, 25, 35, 40])}",
+        amt=f"${rng.choice([500, 1000, 2500, 5000, 10000])}",
+        rate=round(rng.uniform(3, 24), 2), pct=rng.choice([1, 1.5, 2, 2.5, 3, 3.5, 5]),
+        n=rng.choice([3, 4, 5, 6, 12, 20, 30]), days=rng.choice([7, 14, 30, 60, 90]),
+        score=rng.choice([650, 680, 700, 720, 750]))
+
+def build_corpus():
+    docs = []
+    for code, name, cat in PRODUCTS:
+        for k, (topic, (title, text)) in enumerate(T[cat].items(), start=1):
+            p = _params(code)
+            p.update(name=name, code=code, fc=f"F-{code.replace('-', '')}-{k:02d}")
+            docs.append(dict(id=f"{code}:{topic}", product=code, category=cat, topic=topic,
+                             title=title.format(**p), text=text.format(**p)))
+    for topic, (title, text) in GENERAL.items():
+        docs.append(dict(id=f"GEN:{topic}", product="GEN", category="general", topic=topic,
+                         title=title, text=text))
+    return docs
+
+if __name__ == "__main__":
+    docs = build_corpus()
+    with open("corpus.jsonl", "w") as f:
+        for d in docs:
+            f.write(json.dumps(d) + "\n")
+    print(len(docs), "passages")
+    print(docs[0])</code></pre>
+<p><strong>Expected output:</strong> <code>160 passages</code>, then the first passage, which is the Everyday Savings Account interest rate.</p>
+<p><strong>Observe:</strong> the "Annual fee for the Cashback Credit Card" and "Annual fee for the Platinum Credit Card" passages are nearly identical apart from the product name, code, and numbers. A retriever must pick the right <em>product</em>, not just the right <em>topic</em>. That's the hardest part of real bank FAQs.</p>
+<details><summary>Optional: use real public FAQ pages instead</summary><div class="answer">
+<p>Open 3–5 public FAQ pages from a bank's website in your browser (credit cards, savings, loans). Save each as text (copy and paste into <code>raw/bankname_cards.txt</code>), keeping the question headings. Then convert to the same format:</p>
+<pre><code>import json, re, pathlib
+docs = []
+for path in pathlib.Path("raw").glob("*.txt"):
+    # assumes each FAQ question is on its own line ending with "?", followed by its answer
+    blocks = re.split(r"\n(?=[^\n]{10,200}\?\s*\n)", path.read_text())
+    for i, b in enumerate(blocks):
+        lines = b.strip().split("\n", 1)
+        if len(lines) == 2 and lines[0].strip().endswith("?"):
+            docs.append(dict(id=f"{path.stem}:{i}", product=path.stem, category=path.stem,
+                             topic=str(i), title=lines[0].strip(), text=" ".join(lines[1].split())))
+with open("corpus.jsonl", "w") as f:
+    for d in docs: f.write(json.dumps(d) + "\n")
+print(len(docs))</code></pre>
+<p>Check the site's terms of use before saving content. Keep it local, don't republish it, and write your own golden set for it (Step 3).</p></div></details>
+</div>
+
+<div class="card"><h4>Step 2: Chunking with metadata (7 min)</h4>
+<p>These passages are short, so each becomes one chunk. Real policy documents aren't, so write the general function now: split on sentence boundaries, pack sentences up to <code>max_words</code>, carry <code>overlap_sents</code> sentences into the next chunk, <strong>prefix every chunk with its title</strong> (a "contextual header", so a chunk saying "it costs $25" still mentions the product), and copy the metadata onto each chunk.</p>
+<pre><code>import json, re
+docs = [json.loads(l) for l in open("corpus.jsonl")]
+
+def chunk_passage(doc, max_words=80, overlap_sents=1):
+    sents = re.split(r"(?&lt;=[.!?])\s+", doc["text"].strip())
+    # TODO: pack sentences into groups of at most max_words, with overlap
+    # TODO: return a list of dicts: metadata + chunk_id "docid#i" + text "Title. sentences..."
+    ...
+
+chunks = [c for d in docs for c in chunk_passage(d)]
+chunk_by_id = {c["chunk_id"]: c for c in chunks}
+print(len(chunks), chunks[0])
+
+# test on a long synthetic doc
+long = dict(id="X", product="X", category="x", topic="t", title="T",
+            text=" ".join(f"Sentence number {i} has five words." for i in range(40)))
+lc = chunk_passage(long, max_words=30)
+print(len(lc), lc[1]["text"][:50])</code></pre>
+<p><strong>Expected:</strong> 160 chunks. The long doc gives 10 chunks, and the second chunk starts with "T. Sentence number 4", the overlap sentence carried over from chunk 1.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def chunk_passage(doc, max_words=80, overlap_sents=1):
+    sents = re.split(r"(?&lt;=[.!?])\s+", doc["text"].strip())
+    groups, cur = [], []
+    for s in sents:
+        if cur and sum(len(x.split()) for x in cur) + len(s.split()) &gt; max_words:
+            groups.append(cur)
+            cur = cur[-overlap_sents:] if overlap_sents else []
+        cur.append(s)
+    if cur:
+        groups.append(cur)
+    meta = {k: doc[k] for k in ("id", "product", "category", "topic", "title")}
+    return [{**meta, "chunk_id": f"{doc['id']}#{i}",
+             "text": f"{doc['title']}. " + " ".join(g)} for i, g in enumerate(groups)]</code></pre>
+<p>Evaluation happens at the <em>passage</em> level: a hit on chunk <code>CC-450:foreign_fee#0</code> counts as passage <code>CC-450:foreign_fee</code>. The helper <code>to_docs</code> in Step 8 does that mapping and removes duplicates.</p></div></details>
+</div>
+
+<div class="card"><h4>Step 3: The golden set, frozen before any tuning (10 min)</h4>
+<p><strong>Method.</strong> A good golden set is built from how users actually ask, not from the passage text, and covers the query types where retrievers differ. For a real system you'd sample from search logs or support tickets. Here, write queries in six buckets:</p>
+<div class="table-wrap"><table>
+<tr><th>Type</th><th>#</th><th>What it tests</th><th>Example</th></tr>
+<tr><td>keyword</td><td>10</td><td>Shares words with the passage (BM25-friendly)</td><td>"prepayment charges personal loan"</td></tr>
+<tr><td>paraphrase</td><td>15</td><td>Same meaning, different words (dense-friendly)</td><td>"forgot the secret number for my platinum debit card"</td></tr>
+<tr><td>exact_code</td><td>8</td><td>Only a product or fee code identifies the answer</td><td>"F-HL710-03"</td></tr>
+<tr><td>negation</td><td>7</td><td>"not", "never", "can't" change the meaning</td><td>"payment I never authorised"</td></tr>
+<tr><td>multi</td><td>5</td><td>Needs two passages (comparisons)</td><td>"fixed vs floating home loan interest rate"</td></tr>
+<tr><td>general</td><td>5</td><td>Vague, cross-product questions</td><td>"complaint not resolved after a month"</td></tr>
+</table></div>
+<p>Rules: write the query <em>before</em> looking at what any retriever returns. Don't copy phrases from the passage for paraphrase queries. Label <em>all</em> relevant passages (both cards for a comparison). Record the type so you can break results down by type. Save as <code>golden.py</code>:</p>
+<pre><code># p9/golden.py: 50 queries -&gt; relevant passage ids, tagged by type.
+# Write these BEFORE you tune anything. Relevance: the ids that fully answer the query.
+GOLDEN = [
+ # --- keyword: the query shares words with the passage (BM25 should do well) ---
+ ("annual fee platinum credit card", ["CC-420:annual_fee"], "keyword"),
+ ("foreign transaction fee travel rewards credit card", ["CC-450:foreign_fee"], "keyword"),
+ ("minimum balance everyday savings account", ["SAV-101:min_balance"], "keyword"),
+ ("overdraft business current account", ["CHK-120:overdraft"], "keyword"),
+ ("prepayment charges personal loan", ["PL-600:prepayment"], "keyword"),
+ ("recurring deposit tenure options", ["RD-810:tenure"], "keyword"),
+ ("ATM withdrawal limit classic debit card", ["DC-120:atm_limit"], "keyword"),
+ ("branch opening hours saturday", ["GEN:branch_hours"], "keyword"),
+ ("education loan documents needed", ["PL-610:documents"], "keyword"),
+ ("auto loan eligibility credit score", ["AL-650:eligibility"], "keyword"),
+ # --- paraphrase: different words, same meaning (dense should do well) ---
+ ("how much do I pay each year just to hold the cashback card", ["CC-400:annual_fee"], "paraphrase"),
+ ("I paid my travel card bill late, what will it cost me", ["CC-450:late_fee"], "paraphrase"),
+ ("can I pay off my fixed-rate mortgage before the end", ["HL-700:foreclosure"], "paraphrase"),
+ ("my phone app says this device isn't recognised", ["GEN:app_login"], "paraphrase"),
+ ("someone keeps calling pretending to be the bank and asking for a code", ["GEN:phishing"], "paraphrase"),
+ ("what happens if my home loan instalment on the floating rate bounces", ["HL-710:emi_missed"], "paraphrase"),
+ ("taking money out of my fixed deposit before it matures", ["FD-800:premature_withdrawal"], "paraphrase"),
+ ("my new card never showed up in the post", ["GEN:card_not_received"], "paraphrase"),
+ ("how long until a disputed charge is sorted out", ["GEN:chargeback_timeline"], "paraphrase"),
+ ("forgot the secret number for my platinum debit card", ["DC-130:pin_reset"], "paraphrase"),
+ ("tap to pay limit without entering PIN on classic debit card", ["DC-120:contactless"], "paraphrase"),
+ ("who gets my deposit money if I die", ["GEN:nominee"], "paraphrase"),
+ ("my bank account has been blocked and I can't withdraw", ["GEN:account_freeze"], "paraphrase"),
+ ("do I owe tax on what my FD earns", ["FD-800:tax"], "paraphrase"),
+ ("lowest amount I must pay on my secured card statement", ["CC-480:min_payment"], "paraphrase"),
+ # --- exact code / ID: only the code identifies the passage (dense usually fails) ---
+ ("what is fee code F-CC450-02", ["CC-450:foreign_fee"], "exact_code"),
+ ("F-HL710-03", ["HL-710:prepayment"], "exact_code"),
+ ("charge F-PL600-05 on my statement", ["PL-600:emi_missed"], "exact_code"),
+ ("CC-480 annual fee", ["CC-480:annual_fee"], "exact_code"),
+ ("SAV-205 interest rate", ["SAV-205:interest_rate"], "exact_code"),
+ ("CHK-120 international wire cost", ["CHK-120:wire_transfer"], "exact_code"),
+ ("fee code F-DC130-02", ["DC-130:foreign_fee"], "exact_code"),
+ ("what does F-CHK310-01 mean", ["CHK-310:monthly_fee"], "exact_code"),
+ # --- negation / polarity: meaning flips on a small word ---
+ ("I did not make this transaction on my card", ["GEN:fraud_report"], "negation"),
+ ("payment I never authorised", ["GEN:fraud_report"], "negation"),
+ ("why can't I use my card abroad", ["GEN:international_usage"], "negation"),
+ ("cheque returned because there was not enough money", ["GEN:cheque_bounce"], "negation"),
+ ("standing instruction failed because balance was insufficient", ["GEN:standing_instruction"], "negation"),
+ ("no transactions on my everyday savings account for two years", ["SAV-101:dormant"], "negation"),
+ ("which credit card purchases do not earn cashback rewards", ["CC-400:rewards"], "negation"),
+ # --- multi-passage: needs two or more passages ---
+ ("compare foreign transaction fees on the cashback and travel rewards credit cards",
+  ["CC-400:foreign_fee", "CC-450:foreign_fee"], "multi"),
+ ("interest rates on fixed deposit vs recurring deposit",
+  ["FD-800:interest_rate", "RD-810:interest_rate"], "multi"),
+ ("fixed vs floating home loan interest rate", ["HL-700:interest_rate", "HL-710:interest_rate"], "multi"),
+ ("a charge I didn't authorise: how do I report it and how long will the dispute take",
+  ["GEN:fraud_report", "GEN:chargeback_timeline"], "multi"),
+ ("KYC for a joint account and how many joint holders on student savings",
+  ["GEN:joint_kyc", "SAV-110:joint_account"], "multi"),
+ # --- general / vague ---
+ ("complaint not resolved after a month", ["GEN:complaint"], "general"),
+ ("new payee transfer limit first day", ["GEN:transfer_limits"], "general"),
+ ("reset online banking password", ["GEN:password_reset"], "general"),
+ ("download interest certificate for taxes", ["GEN:interest_certificate"], "general"),
+ ("do I get SMS alerts for card payments", ["GEN:sms_alerts"], "general"),
+]
+assert len(GOLDEN) == 50</code></pre>
+<p><strong>Sanity check</strong> (catches typos in ids):</p>
+<pre><code>from golden import GOLDEN
+ids = {d["id"] for d in docs}
+missing = [r for _, rel, _ in GOLDEN for r in rel if r not in ids]
+print("missing ids:", missing)          # expect []</code></pre>
+<div class="warn"><strong>Why freeze it now?</strong> If you write or edit queries after seeing results, you'll unconsciously write queries your system handles. Then the numbers measure your bias, not the retriever. Treat the golden set like a test set: changes go in a new version, and you report on both.</div>
+</div>
+
+<div class="card"><h4>Step 4: BM25 with a code-aware tokenizer (7 min)</h4>
+<pre><code>import numpy as np
+from rank_bm25 import BM25Okapi
+
+STOP = {"the","a","an","of","to","on","in","for","and","or","is","my","i","what","how","do",
+        "does","can","it","your","you","be","are","with","at","by","this","if"}
+
+def tokenize(text):
+    # TODO: lowercase; keep hyphenated codes like "f-cc450-02" whole AND emit their parts;
+    # drop stopwords
+    ...
+
+bm25 = BM25Okapi([tokenize(c["text"]) for c in chunks])
+
+def bm25_search(q, k=50):
+    # TODO: return [(chunk_id, score), ...] best first, only scores &gt; 0
+    ...
+
+print(tokenize("What is fee code F-CC450-02 on the fixed-rate CC-450?"))
+print(bm25_search("F-HL710-03")[:3])</code></pre>
+<p><strong>Expected:</strong> <code>['fee', 'code', 'f-cc450-02', 'f', 'cc450', '02', 'fixed-rate', 'fixed', 'rate', 'cc-450', 'cc', '450']</code>, and the top hit for "F-HL710-03" is <code>HL-710:prepayment#0</code>.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def tokenize(text):
+    out = []
+    for t in re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", text.lower()):
+        if t in STOP:
+            continue
+        out.append(t)
+        if "-" in t:
+            out.extend(p for p in t.split("-") if p not in STOP)
+    return out
+
+def bm25_search(q, k=50):
+    s = bm25.get_scores(tokenize(q))
+    top = np.argsort(-s)[:k]
+    return [(chunks[i]["chunk_id"], float(s[i])) for i in top if s[i] &gt; 0]</code></pre>
+<p><code>BM25Okapi</code> defaults to k₁ = 1.5 and b = 0.75. On short, uniform-length passages, <code>b</code> barely matters. On real documents of varying length, tune it on a <em>separate</em> dev split of queries, not on the golden set.</p></div></details>
+</div>
+
+<div class="card"><h4>Step 5: Dense retrieval with bge-small + FAISS (8 min)</h4>
+<pre><code>import faiss
+from sentence_transformers import SentenceTransformer
+
+emb_model = SentenceTransformer("BAAI/bge-small-en-v1.5")
+QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
+
+# TODO: encode all chunk texts (normalized, float32), build faiss.IndexFlatIP, add vectors
+# TODO: dense_search(q, k=50) -&gt; [(chunk_id, cosine), ...]
+
+print(dense_search("forgot the secret number for my platinum debit card")[:3])</code></pre>
+<p><strong>Observe:</strong> the paraphrase query should find a PIN-reset passage near the top, even though it shares almost no words with it. Check whether it picks the <em>Platinum</em> (DC-130) or the <em>Classic</em> (DC-120) card. Product confusion is the typical dense-retrieval error on this corpus.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>X = emb_model.encode([c["text"] for c in chunks], batch_size=64,
+                     normalize_embeddings=True, convert_to_numpy=True).astype("float32")
+index = faiss.IndexFlatIP(X.shape[1])     # 384 dims for bge-small
+index.add(X)
+
+def dense_search(q, k=50, prefix=QUERY_PREFIX):
+    qv = emb_model.encode([prefix + q], normalize_embeddings=True,
+                          convert_to_numpy=True).astype("float32")
+    scores, idx = index.search(qv, k)
+    return [(chunks[i]["chunk_id"], float(s)) for i, s in zip(idx[0], scores[0]) if i != -1]
+
+np.save("emb.npy", X)                     # cache: re-encoding is the slow part
+faiss.write_index(index, "flat.index")</code></pre>
+<p>Ablation: run the evaluation once with <code>prefix=""</code>. Record the difference in the README. It's a nice "I checked the model card's advice" detail.</p></div></details>
+</div>
+
+<div class="card"><h4>Step 6: Hybrid with RRF (5 min)</h4>
+<pre><code>from collections import defaultdict
+
+def rrf(ranked_lists, k=60, top_n=50):
+    # TODO: score[d] = sum over lists of 1/(k + rank), rank starting at 1
+    ...
+
+def hybrid_search(q, k=50):
+    return rrf([bm25_search(q, k), dense_search(q, k)], top_n=k)
+
+# unit test with the worked example from the reading
+print(rrf([[("A",0),("B",0),("C",0)], [("C",0),("A",0),("D",0)]]))</code></pre>
+<p><strong>Expected:</strong> order A (0.032522), C (0.032266), B (0.016129), D (0.015873).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def rrf(ranked_lists, k=60, top_n=50):
+    scores = defaultdict(float)
+    for lst in ranked_lists:
+        for rank, (cid, _) in enumerate(lst, start=1):
+            scores[cid] += 1.0 / (k + rank)
+    return sorted(scores.items(), key=lambda x: -x[1])[:top_n]</code></pre>
+<p>Variant worth one line in the README: <strong>weighted RRF</strong>, <code>w_r / (k + rank)</code>, with a weight per retriever. If you tune the weights, tune them on a dev split, not on the golden set.</p></div></details>
+</div>
+
+<div class="card"><h4>Step 7: Cross-encoder reranker (5 min)</h4>
+<pre><code>from sentence_transformers import CrossEncoder
+reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+
+def rerank(q, candidates, top_n=20):
+    # TODO: score (q, chunk_text) pairs for the first top_n candidates with reranker.predict,
+    # sort them by score, then append the rest of the candidates unchanged
+    ...
+
+def hybrid_rerank_search(q, k=50):
+    return rerank(q, hybrid_search(q, k))
+
+print(hybrid_rerank_search("payment I never authorised")[:3])</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def rerank(q, candidates, top_n=20):
+    head, tail = candidates[:top_n], candidates[top_n:]
+    pairs = [(q, chunk_by_id[cid]["text"]) for cid, _ in head]
+    scores = reranker.predict(pairs, batch_size=32)
+    order = np.argsort(-scores)
+    return [(head[i][0], float(scores[i])) for i in order] + tail</code></pre>
+<p><code>top_n</code> is the main latency knob: cost grows linearly with it. Try 10, 20, and 50, and record Recall@5 and p95 for each. That gives you a small trade-off curve to show in an interview.</p></div></details>
+</div>
+
+<div class="card"><h4>Step 8: Evaluation harness (15 min)</h4>
+<pre><code>import time, pandas as pd
+
+def to_docs(ranked):                      # chunk ids -&gt; unique passage ids, order kept
+    seen, out = set(), []
+    for cid, _ in ranked:
+        d = cid.split("#")[0]
+        if d not in seen:
+            seen.add(d); out.append(d)
+    return out
+
+def recall_at_k(ret, rel, k=5): ...       # TODO
+def mrr(ret, rel): ...                    # TODO
+def ndcg_at_k(ret, rel, k=10): ...        # TODO (binary relevance)
+
+assert recall_at_k(["d3","d1","d7","d4","d9"], {"d1","d4"}, 5) == 1.0
+assert mrr(["d3","d1","d7","d4","d9"], {"d1","d4"}) == 0.5
+assert abs(ndcg_at_k(["d3","d1","d7","d4","d9"], {"d1","d4"}, 5) - 0.651) &lt; 1e-3
+
+SYSTEMS = {"bm25": bm25_search, "dense": dense_search,
+           "hybrid": hybrid_search, "hybrid+rerank": hybrid_rerank_search}
+
+def evaluate(name, fn):
+    # TODO: warm up fn once; for each golden query time fn(q) in ms with time.perf_counter(),
+    # convert with to_docs, compute the 3 metrics, keep query/type/top3 for failure analysis
+    ...
+
+df = pd.DataFrame([r for n, f in SYSTEMS.items() for r in evaluate(n, f)])
+# TODO: summary table per system: mean recall5, mrr, ndcg10; median and 95th-percentile ms
+# TODO: pivot: Recall@5 by query type x system
+# TODO: paired bootstrap 95% CI for MRR(hybrid+rerank) - MRR(hybrid)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def recall_at_k(ret, rel, k=5):
+    return len(set(ret[:k]) &amp; set(rel)) / len(rel)
+
+def mrr(ret, rel):
+    for i, d in enumerate(ret, start=1):
+        if d in rel:
+            return 1.0 / i
+    return 0.0
+
+def ndcg_at_k(ret, rel, k=10):
+    dcg = sum(1 / np.log2(i + 1) for i, d in enumerate(ret[:k], start=1) if d in rel)
+    idcg = sum(1 / np.log2(i + 1) for i in range(1, min(len(rel), k) + 1))
+    return dcg / idcg
+
+def evaluate(name, fn):
+    fn("warm up")
+    rows = []
+    for q, rel, qtype in GOLDEN:
+        t0 = time.perf_counter()
+        ranked = fn(q)
+        ms = (time.perf_counter() - t0) * 1000
+        ret = to_docs(ranked)
+        rows.append(dict(system=name, query=q, type=qtype, recall5=recall_at_k(ret, rel, 5),
+                         mrr=mrr(ret, rel), ndcg10=ndcg_at_k(ret, rel, 10), ms=ms, top3=ret[:3]))
+    return rows
+
+df = pd.DataFrame([r for n, f in SYSTEMS.items() for r in evaluate(n, f)])
+summary = df.groupby("system").agg(
+    recall5=("recall5", "mean"), mrr=("mrr", "mean"), ndcg10=("ndcg10", "mean"),
+    p50_ms=("ms", "median"), p95_ms=("ms", lambda x: x.quantile(0.95))).round(3)
+print(summary.sort_values("mrr"))
+print(df.pivot_table(index="type", columns="system", values="recall5", aggfunc="mean").round(2))
+
+def paired_bootstrap(df, a, b, metric="mrr", n=2000, seed=0):
+    pa = df[df.system == a].set_index("query")[metric]
+    pb = df[df.system == b].set_index("query")[metric].loc[pa.index]
+    diff = (pb - pa).to_numpy()                       # same queries, paired
+    rng = np.random.default_rng(seed)
+    boots = diff[rng.integers(0, len(diff), (n, len(diff)))].mean(axis=1)
+    return round(diff.mean(), 3), np.percentile(boots, [2.5, 97.5]).round(3)
+
+print("rerank vs hybrid MRR:", paired_bootstrap(df, "hybrid", "hybrid+rerank"))
+print("hybrid vs dense  MRR:", paired_bootstrap(df, "dense", "hybrid"))
+summary.to_markdown("results.md")                     # needs: pip install tabulate</code></pre>
+<p><strong>Why paired?</strong> Both systems answer the same 50 queries, so you resample <em>queries</em> and look at the per-query difference. That removes the variation between easy and hard queries, and gives a much tighter interval than comparing two independent CIs. If the 95% CI of the difference includes 0, say "no significant difference on 50 queries", not "reranking helps".</p></div></details>
+<p><strong>What to observe</strong> (your exact numbers will differ by library version and hardware):</p>
+<ul>
+<li><strong>exact_code</strong>: BM25 near-perfect, dense noticeably worse. This is the case for hybrid.</li>
+<li><strong>paraphrase</strong>: dense beats BM25.</li>
+<li><strong>hybrid</strong> should match or beat the better single retriever on most query types. Its overall average should be at least as good as either alone.</li>
+<li><strong>reranker</strong>: biggest gains on MRR (it reorders the top), smaller gains on Recall@5. Latency jumps from a few ms to tens of ms on CPU.</li>
+<li>Look for <strong>wrong-product</strong> errors (DC-120 vs DC-130) in every system. They show up as Recall@5 = 1 with MRR = 0.5.</li>
+</ul>
+<p>Fill in this table in your README:</p>
+<div class="table-wrap"><table>
+<tr><th>System</th><th>Recall@5</th><th>MRR</th><th>nDCG@10</th><th>p50 ms</th><th>p95 ms</th></tr>
+<tr><td>BM25</td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>Dense (bge-small, flat)</td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>Hybrid (RRF k=60)</td><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>Hybrid + rerank (top 20)</td><td></td><td></td><td></td><td></td><td></td></tr>
+</table></div>
+</div>
+
+<div class="card"><h4>Step 9: Failure analysis (10 min)</h4>
+<p>Numbers say <em>how much</em>. Failure analysis says <em>why</em>, and that's what interviewers ask about. Take the best system's misses and label each one with a cause.</p>
+<pre><code>best = "hybrid+rerank"
+fails = df[(df.system == best) &amp; (df.mrr &lt; 1)].sort_values("mrr")
+for _, r in fails.iterrows():
+    print(f"[{r.type}] {r.query}\n   gold={dict((q, rel) for q, rel, _ in GOLDEN)[r.query]}"
+          f"  mrr={r.mrr:.2f}  top3={r.top3}")
+# TODO: add a 'cause' column by hand, e.g.
+#  wrong_product | negation | multi_passage_partial | vocabulary_gap | golden_label_error</code></pre>
+<details><summary>Show solution (what a good analysis looks like)</summary><div class="answer">
+<pre><code>causes = {}   # query -&gt; cause, filled in by reading each miss
+fails["cause"] = fails["query"].map(causes).fillna("unlabelled")
+print(fails.groupby("cause").size().sort_values(ascending=False))</code></pre>
+<p>Then write 4–6 lines in the README such as:</p>
+<ul>
+<li><strong>Wrong product (most common):</strong> the right topic for a sibling product ranks first. Fix: extract the product from the query (a regex for codes, a small product-name dictionary) and apply a metadata <em>pre-filter</em> or boost.</li>
+<li><strong>Negation:</strong> "why can't I use my card abroad" retrieves foreign-fee passages, not "enable international usage". The reranker helps partly. Fix: add query rewriting, or add the "can't / not working" phrasing to the passage as a synthetic question (doc expansion).</li>
+<li><strong>Multi-passage:</strong> one of the two passages is in the top 5, the other at rank 8. Fix: query decomposition (split comparisons into two sub-queries) or a larger k for comparison intents.</li>
+<li><strong>Golden-label error:</strong> sometimes the retriever is right and the label is wrong. Fix the label in a <em>new version</em> of the golden set (v1.1) and report both.</li>
+</ul></div></details>
+</div>
+
+<div class="card"><h4>Stretch (only if time is left): a search function with a metadata filter</h4>
+<pre><code>CODE_RE = re.compile(r"\b(?:SAV|CHK|CC|DC|PL|HL|AL|FD|RD)-\d{3}\b", re.I)
+
+def search(q, k=10, product=None):
+    product = product or (CODE_RE.search(q).group(0).upper() if CODE_RE.search(q) else None)
+    ranked = hybrid_rerank_search(q, k=50)
+    if product:   # post-filter is fine here: the corpus is tiny, so top 50 always has matches
+        ranked = [r for r in ranked if chunk_by_id[r[0]]["product"] in (product, "GEN")]
+    return [dict(id=cid, title=chunk_by_id[cid]["title"], score=round(s, 3)) for cid, s in ranked[:k]]
+
+print(search("annual fee", product="CC-420")[:3])</code></pre>
+<p>Wrapping <code>search</code> in a FastAPI endpoint is a Day 83 task. Note it as a next step.</p></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "RRF formula, and why ranks not scores?" (2) "MRR vs nDCG: what does nDCG reward that MRR ignores?" (3) "Why rerank only the top 20–50 candidates?"</div>
+
+<h2 id="deliver">Deliverable checklist and README template</h2>
+<div class="card">
+<ul>
+<li>☐ <code>corpus.py</code>, <code>golden.py</code> (v1, committed <em>before</em> the results), <code>search.py</code>, <code>eval.py</code></li>
+<li>☐ Results table: 4 systems × Recall@5, MRR, nDCG@10, p50, p95</li>
+<li>☐ Recall@5 by query type × system</li>
+<li>☐ Paired bootstrap 95% CI for the two headline comparisons (hybrid vs dense, rerank vs hybrid)</li>
+<li>☐ Reranker <code>top_n</code> sweep (10/20/50): quality vs p95</li>
+<li>☐ Failure analysis: at least 10 misses labelled by cause, with a fix proposed for each cause</li>
+<li>☐ README following the template below</li>
+</ul></div>
+<pre><code># P9: Hybrid semantic search over bank FAQs
+
+## Problem
+Customers and support agents ask questions in their own words, or paste product/fee codes.
+Goal: return the right FAQ passage in the top 5, fast enough for interactive use (p95 &lt; 200 ms).
+
+## Data
+160 synthetic bank FAQ passages (19 products x topics + 20 general), with product/fee codes
+and near-duplicate passages across sibling products. Golden set: 50 queries in 6 types
+(keyword 10, paraphrase 15, exact code 8, negation 7, multi-passage 5, general 5),
+written and frozen before building any retriever.
+
+## Approach
+BM25 (code-aware tokenizer) | dense (bge-small-en-v1.5, FAISS flat IP) |
+hybrid (RRF, k=60, top 50 from each) | hybrid + cross-encoder rerank (ms-marco-MiniLM-L-6-v2, top 20)
+
+## Results (50 queries; CPU: &lt;your machine&gt;)
+| System | Recall@5 | MRR | nDCG@10 | p50 ms | p95 ms |
+|---|---|---|---|---|---|
+| BM25 | | | | | |
+| Dense | | | | | |
+| Hybrid | | | | | |
+| Hybrid + rerank | | | | | |
+Hybrid vs dense, MRR diff: x.xx (95% paired bootstrap CI [a, b])
+Rerank vs hybrid, MRR diff: x.xx (95% CI [a, b])
+Recall@5 by query type: &lt;table&gt;
+
+## Error analysis
+&lt;cause counts + 1 example each + proposed fix&gt;
+
+## Limitations
+Synthetic corpus; 50 queries gives wide CIs; single annotator (me); short passages,
+so chunking was not stressed.
+
+## How I'd productionize it
+Golden set from real search logs (+ a second annotator, measure agreement); product
+pre-filter from detected codes; HNSW once the corpus passes ~100k chunks; cache query
+embeddings; rerank top_n chosen from the latency SLO; nightly regression run on the golden set;
+online metrics: click-through at rank 1, "no result" rate, reformulation rate.</code></pre>
+
+<h2 id="interview">How to talk about this in an interview</h2>
+<p>Answer each out loud in 60–90 seconds before opening the model answer. Use your real numbers.</p>
+
+<div class="q"><strong>1. Walk me through Project 9.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>"I built a search service over 160 bank FAQ passages and compared four designs on a 50-query golden set I wrote before building anything. The set had six query types: keyword, paraphrase, exact product and fee codes, negation, multi-passage, and vague questions. BM25 used a tokenizer that keeps codes like CC-450 intact. Dense used bge-small with a flat FAISS inner-product index. Hybrid fused the two with Reciprocal Rank Fusion, and the last variant reranked the top 20 with a MiniLM cross-encoder. BM25 won on codes and dense won on paraphrases, which is why hybrid beat both overall: [your numbers]. The reranker raised MRR from [x] to [y] at a cost of [z] ms p95. The paired bootstrap CI [did / did not] exclude zero. The main remaining error was choosing the right topic for the wrong sibling product, which I'd fix with a product filter driven by code detection."</p></div></details></div>
+
+<div class="q"><strong>2. Why hybrid search? Isn't a good embedding model enough?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Dense and lexical retrieval fail on different queries. Embeddings capture meaning, so they handle paraphrases, but they're weak on things with no learned semantics: product codes, account or fee IDs, rare names, and exact numbers. BM25 is the opposite. Enterprise and banking queries mix both kinds constantly ("CC-450 foreign fee", "why was I charged twice"). Fusing them is cheap (BM25 adds about a millisecond) and robust. My per-type breakdown showed it: BM25 was strongest on exact-code queries, dense on paraphrases, and hybrid was at or near the best on every type. A better embedding model narrows the gap on paraphrases, but it doesn't fix IDs.</p></div></details></div>
+
+<div class="q"><strong>3. Why RRF instead of a weighted sum of the two scores?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The scores aren't on comparable scales. BM25 is unbounded and depends on query length and corpus statistics, while cosine sits in a narrow band. A weighted sum needs per-query normalisation (min-max or z-score), and that's sensitive to outliers and to how many results you normalise over. RRF uses only ranks, has one parameter (k = 60 works well across many benchmarks), and rewards documents both retrievers agree on. The downside is that it throws away score information, e.g. how confident BM25 was on an exact code match. If I had a large labelled dev set, I'd try a learned fusion or weighted RRF, tuned on the dev set, not the test set.</p></div></details></div>
+
+<div class="q"><strong>4. The reranker improves MRR but triples latency. Do you ship it?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>It depends on the latency budget and on where the quality gain shows up. First, check the gain is real: a paired bootstrap CI on the 50 queries that excludes zero. Second, check it against the SLO. Going from 10 to 30 ms is irrelevant if the search feeds an LLM that takes 2 seconds to answer, while it matters for type-ahead search. Third, reduce the cost before deciding: rerank the top 10 instead of 50, use a smaller or distilled or quantised cross-encoder, batch requests, run it on GPU, or rerank only when the top fused results are close in score. For RAG, I'd usually ship it, because the top 3–5 passages decide the answer quality, and that's exactly what MRR and nDCG measure.</p></div></details></div>
+
+<div class="q"><strong>5. How did you build the golden set, and how do you know it isn't biased toward your system?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I wrote all 50 queries before building any retriever, stratified across six query types, and froze them in git. For paraphrase queries I deliberately avoided the passage's wording. I labelled every relevant passage, including both sides of comparison queries. Remaining biases: a single annotator (me), synthetic phrasing, and only 50 queries, so CIs are wide. In production I'd sample queries from search logs or support tickets, have a second annotator label a subset and measure agreement, add new failure cases as a versioned v1.1, and tune parameters on a separate dev split so the golden set stays a clean test set.</p></div></details></div>
+
+<div class="warn"><strong>SmartSOP / Marketing connection: interview trap.</strong> Once you show this project, the interviewer will turn to your resume: "SmartSOP is RAG. Did you measure retrieval like this?" Be honest about what was measured at the time. A strong answer covers:
+<ul>
+<li>Which embedding model and vector store SmartSOP used, and <em>why</em> (if it was a default, say so, and explain how you'd choose now: a domain golden set compared across 2–3 models, as on Day 67).</li>
+<li>Whether SOPs contain codes, form numbers, or system names that dense-only retrieval would miss, and how hybrid search would help.</li>
+<li>How you'd retrofit evaluation: 50 real user questions with labelled source sections, then Recall@5 and MRR, and then answer-level faithfulness (Day 74–75).</li>
+<li>For Marketing agentic RAG: retrieval over public web data adds recency and reliability filters on top of relevance.</li>
+</ul>
+Don't claim metrics you didn't compute. "We validated with users. Here's how I'd measure it now, and I did exactly that in a side project" is a strong answer.</div>
+
+<div class="q"><strong>6. (SmartSOP) If you rebuilt SmartSOP's retrieval today, what would you change first?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>Start with the golden set (real user questions mapped to SOP sections), because nothing else can be judged without it.</li>
+<li>Structure-aware chunking with section titles as contextual headers and metadata (SOP id, version, department) for filtering.</li>
+<li>Hybrid retrieval (BM25 + dense with RRF) because SOPs are full of system names and form codes, plus a cross-encoder on the top 20.</li>
+<li>Report Recall@5, MRR, and latency before and after each change, so every change is justified by a number.</li>
+<li>Monitoring after launch: "no good answer" feedback, the share of queries where the top score is low, and new documents not yet indexed.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first, then open them.</p>
+
+<div class="q"><span class="tag">Concept</span> Why build the golden set <em>before</em> tuning the retriever?
+<details><summary>Answer</summary><div class="answer">If you write or adjust queries after seeing outputs, you'll unconsciously pick queries your system already handles, and you'll tune parameters (k₁, RRF k, top_n, chunk size) to those exact queries. Both inflate the score. It's the same as tuning on the test set. A golden set fixed in advance is an unbiased yardstick for comparing every variant. Tune on a separate dev split, and version the golden set when you add cases.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Adding the reranker improves MRR but triples latency. Decide.
+<details><summary>Answer</summary><div class="answer">(1) Is the gain real? Use a paired bootstrap CI over queries. (2) Does the new p95 fit the SLO, and how does it compare to the rest of the pipeline? Inside a RAG flow where the LLM takes seconds, +20 ms is negligible. In autocomplete it isn't. (3) Cut the cost: rerank fewer candidates (top 10–20), use a smaller or quantised cross-encoder, GPU or batching, cache popular queries, or skip reranking when the fused top-1 is far ahead. (4) Decide on the measured trade-off curve (top_n vs quality vs p95). For RAG, usually ship with a reduced top_n.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does nDCG measure that MRR doesn't?
+<details><summary>Answer</summary><div class="answer">MRR looks only at the <em>first</em> relevant result. nDCG credits <em>every</em> relevant result, discounted by position (1/log₂(i+1)), supports <em>graded</em> relevance (fully vs partially relevant), and is normalised by the ideal ranking. Example: relevant = {a, b, c}. System 1 returns a at rank 1 and nothing else relevant in the top 10. System 2 returns a, b, c at ranks 1–3. Both have MRR = 1. nDCG@10 is 0.469 for System 1 and 1.0 for System 2. For RAG, where several passages feed the answer, nDCG (or Recall@k) is more informative.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write an MRR function over a list of (retrieved_list, relevant_set) pairs.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>def mean_reciprocal_rank(results):
+    total = 0.0
+    for retrieved, relevant in results:
+        for rank, doc in enumerate(retrieved, start=1):
+            if doc in relevant:
+                total += 1.0 / rank
+                break                 # only the FIRST relevant hit counts
+    return total / len(results)       # queries with no hit contribute 0
+
+print(mean_reciprocal_rank([(["a","b"], {"a"}), (["x","y","b"], {"b"}), (["x"], {"z"})]))  # 0.444...</code></pre>
+<p>(1 + 1/3 + 0) / 3 = 0.444. Common bugs: forgetting the <code>break</code> (which sums all hits), using 0-based ranks (division by zero), and dropping queries with no hit from the denominator (which inflates MRR).</p></div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A document is ranked 1st by BM25 and 3rd by dense retrieval. What's its RRF score with k = 60? Another doc is 2nd in both lists. Which ranks higher?
+<details><summary>Answer</summary><div class="answer">Doc 1: 1/61 + 1/63 = 0.016393 + 0.015873 = <strong>0.032266</strong>. Doc 2: 2 × 1/62 = <strong>0.032258</strong>. Doc 1 is ahead by less than 0.00001, which is essentially a tie. With k = 60, consistent "pretty good in both" is worth almost the same as "best in one, good in the other". That's the smoothing effect of a large k.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Relevant = {d1, d4}. Retrieved = [d3, d1, d7, d4, d9]. Compute Recall@5, Precision@5, reciprocal rank, and nDCG@5 (binary relevance).
+<details><summary>Answer</summary><div class="answer">Recall@5 = 2/2 = 1.0. Precision@5 = 2/5 = 0.4. RR = 1/2 = 0.5 (first hit at rank 2). DCG = 1/log₂3 + 1/log₂5 = 0.6309 + 0.4307 = 1.0616. IDCG = 1 + 1/log₂3 = 1.6309. nDCG@5 = <strong>0.651</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your hybrid system scores Recall@5 = 0.96, but agents complain the top result is often "the right answer for the wrong card". Which metric shows this, and what do you change?
+<details><summary>Answer</summary><div class="answer">Recall@5 hides it because the right passage is somewhere in the top 5. MRR (and nDCG) show it: the right passage sits at rank 2–3 behind a sibling product's passage, so the reciprocal rank is 0.5 or 0.33. Fixes: detect the product (code regex or product-name dictionary) and pre-filter or boost on the <code>product</code> metadata; add a cross-encoder reranker, which reads the product name in both query and passage; include the product name in every chunk's contextual header. Add a "wrong product" slice to the golden set so the fix is measured.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Why does this BM25 tokenizer fail on the query "F-HL710-03", and how do you fix it? <code>tokenize = lambda t: t.lower().split()</code>
+<details><summary>Answer</summary><div class="answer">In the passage the code appears as "(fee code F-HL710-03)." The split token is "f-hl710-03)." with a bracket and a full stop attached, so it never equals the query token "f-hl710-03". Use a regex tokenizer that strips punctuation but keeps hyphenated codes whole: <code>re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", t.lower())</code>. Optionally also emit the hyphen-separated parts, so "HL710" or "fixed rate" still match.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://www.sbert.net/examples/sentence_transformer/applications/retrieve_rerank/README.html">Sentence-Transformers: Retrieve &amp; Re-Rank</a> <span class="src">(the bi-encoder + cross-encoder pattern used today, with timing notes)</span></li>
+<li><a href="https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf">Cormack et al. 2009: Reciprocal Rank Fusion</a> <span class="src">(2 pages; read the formula and the result tables showing k = 60 is robust)</span></li>
+<li><a href="https://arxiv.org/abs/2104.08663">BEIR benchmark paper</a> <span class="src">(Section 5: BM25 is a strong zero-shot baseline, and rerankers help most)</span></li>
+<li><a href="https://huggingface.co/BAAI/bge-small-en-v1.5">bge-small-en-v1.5 model card</a> <span class="src">(the "Usage" section on the query instruction prefix)</span></li>
+<li><a href="https://github.com/facebookresearch/faiss/wiki/Getting-started">FAISS wiki: Getting started</a> <span class="src">(IndexFlat basics; then "Faster search" for IVF if you want to scale)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Discounted_cumulative_gain">Wikipedia: Discounted cumulative gain</a> <span class="src">(the worked example, and the two gain conventions: rel vs 2^rel − 1)</span></li>
+</ul>
+
+<div class="pager"><a href="day-68.html">← Day 68: Vector search, hybrid search &amp; reranking</a><a href="day-70.html">Day 70: Review + mock #2 + coding drills →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 69 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

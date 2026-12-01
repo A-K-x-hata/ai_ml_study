@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 37 · Time-series forecasting</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-38.html">Day 38 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 6 · Real-world ML, time series, OR / LP · Week 6</p>
+<h1>Day 37: Time-series forecasting</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Forecasting</span><span class="pill">Links to: Auto-Nesting forecasts, hackathon</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="37"> Mark Day 37 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: components, stationarity, ACF, baselines, smoothing, ARIMA, GBM forecasting, backtesting, metrics, intervals, hierarchies</a></li>
+<li><a href="#practice">Hands-on practice: seasonal naive vs SARIMA vs GBM with a rolling-origin backtest</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's leakage types (temporal leakage matters a lot today)</td></tr>
+<tr><td>40 min</td><td>Read the 10 sections. Work the metric example by hand.</td></tr>
+<tr><td>45 min</td><td>Practice: build the backtest (the SARIMA fits take about a minute)</td></tr>
+<tr><td>10 min</td><td>Interview questions</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>How you'd forecast weekly bookings per product type, starting from a seasonal-naive baseline.</li>
+<li>How to backtest a forecast without leakage (rolling-origin evaluation).</li>
+<li>MAE, RMSE, MAPE, sMAPE and MASE, and why MAPE is risky.</li>
+<li>The difference between ARIMA-style models and GBMs on lag features.</li>
+<li>How a forecast (and its uncertainty) feeds an optimizer, which is the bridge to Days 38–42.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+<p>Forecasting is supervised learning with one twist: <strong>time order matters</strong>. You can't shuffle rows, you can't use the future to predict the past, and the "test set" is always the next period. Everything below follows from that.</p>
+
+<h3>1. Components: trend, seasonality, noise</h3>
+<p><strong>Intuition.</strong> Picture weekly container bookings on a shipping lane. There's a slow upward drift as the business grows (<strong>trend</strong>), a yearly wave with peaks before holiday season (<strong>seasonality</strong>: a pattern that repeats with a fixed period), and week-to-week wiggles nobody can predict (<strong>noise</strong>, or the remainder).</p>
+<div class="formula">Additive:        yₜ = Tₜ + Sₜ + Rₜ        (seasonal swing has a constant size)
+Multiplicative:  yₜ = Tₜ × Sₜ × Rₜ        (seasonal swing grows with the level)
+Trick: log(yₜ) = log Tₜ + log Sₜ + log Rₜ turns multiplicative into additive</div>
+<p><strong>Worked example.</strong> Bookings are 1,000 TEU/week in year 1 with a peak of +200 in week 45. In year 2 the level is 1,500. If the peak is still +200, the pattern is additive. If it's +300 (still 20% of level), it's multiplicative, and you should model the log or use a multiplicative seasonal model.</p>
+<p>Also note <strong>cycles</strong>: rises and falls without a fixed period (e.g. a freight-rate cycle over several years). They're not seasonality, and most models handle them poorly.</p>
+<p>In code, <code>statsmodels.tsa.seasonal.STL(series, period=52).fit()</code> splits a series into these three parts so you can look at them.</p>
+
+<h3>2. Stationarity and differencing</h3>
+<p><strong>Intuition.</strong> A series is <strong>(weakly) stationary</strong> if its statistical behaviour doesn't depend on when you look: constant mean, constant variance, and an autocorrelation that depends only on the lag, not on the date. A series with a trend isn't stationary (the mean moves). Neither is one with seasonality (the mean depends on the week of the year).</p>
+<p>Why care? Classical models like ARMA assume stationarity: they learn "how today relates to yesterday", which only makes sense if that relation is stable.</p>
+<p><strong>Differencing</strong> removes trend: model the change instead of the level.</p>
+<div class="formula">First difference:     y′ₜ = yₜ − yₜ₋₁
+Seasonal difference:  y′ₜ = yₜ − yₜ₋ₘ          (m = 52 for weekly data with a yearly cycle)</div>
+<p><strong>Worked example.</strong> The series [100, 104, 109, 113, 118, 122] trends upward. Its first difference is [4, 5, 4, 5, 4]: flat around 4.5, so the differenced series looks stationary. Forecasting the difference (≈4.5) and adding it back gives next week ≈ 126.5.</p>
+<p><strong>Testing:</strong> the Augmented Dickey–Fuller test (<code>statsmodels.tsa.stattools.adfuller</code>) has the null hypothesis "the series has a unit root (is non-stationary)". A small p-value (e.g. &lt; 0.05) is evidence <em>for</em> stationarity. People often get this direction backwards.</p>
+<div class="warn"><strong>Pitfall.</strong> Over-differencing adds noise and artificial negative autocorrelation. Difference once, check the plot and the ACF, and stop when it looks stationary. Rarely more than one regular and one seasonal difference.</div>
+
+<h3>3. ACF and PACF</h3>
+<p><strong>Autocorrelation at lag k</strong> is the correlation between the series and itself shifted by k steps. It answers "does knowing the value k weeks ago help?"</p>
+<div class="formula">ACF(k) = Σₜ (yₜ − ȳ)(yₜ₋ₖ − ȳ) / Σₜ (yₜ − ȳ)²</div>
+<p><strong>Worked example.</strong> y = [2, 4, 6, 5, 3, 1, 2, 4], mean ȳ = 3.375. The deviations are [−1.375, 0.625, 2.625, 1.625, −0.375, −2.375, −1.375, 0.625]. Multiplying neighbouring deviations and summing gives 7.734; the sum of squared deviations is 19.875. ACF(1) = 7.734 / 19.875 ≈ 0.389: a moderately positive week-to-week memory.</p>
+<p>The <strong>PACF</strong> at lag k is the correlation with lag k <em>after removing the effect of lags 1…k−1</em>. If y depends only on yesterday, the ACF decays slowly (yesterday depended on the day before, and so on), but the PACF cuts off after lag 1.</p>
+<div class="table-wrap"><table>
+<tr><th>Pattern</th><th>Suggests</th></tr>
+<tr><td>PACF cuts off after lag p, ACF decays</td><td>AR(p)</td></tr>
+<tr><td>ACF cuts off after lag q, PACF decays</td><td>MA(q)</td></tr>
+<tr><td>Spikes at lag 52, 104 in weekly data</td><td>Yearly seasonality</td></tr>
+<tr><td>ACF decays very slowly from near 1</td><td>Trend / non-stationary; difference first</td></tr>
+</table></div>
+<p>In practice: <code>from statsmodels.graphics.tsaplots import plot_acf, plot_pacf</code>. For ML forecasting, the ACF also tells you which lags are worth adding as features.</p>
+
+<h3>4. Baselines: naive, seasonal naive, moving average</h3>
+<p>Before any model, compute these. They're surprisingly hard to beat, and MASE (section 9) is defined relative to one of them.</p>
+<div class="formula">Naive:            ŷₜ₊ₕ = yₜ                 (last value)
+Seasonal naive:   ŷₜ₊ₕ = yₜ₊ₕ₋ₘ             (same week last year)
+Moving average:   ŷₜ₊₁ = (yₜ + yₜ₋₁ + … + yₜ₋ₖ₊₁) / k</div>
+<p><strong>Worked example.</strong> Weekly bookings for the last 4 weeks: [480, 510, 495, 515]. Naive forecast for next week: 515. MA(4): (480+510+495+515)/4 = 500. If the same week last year was 470, seasonal naive says 470. Which is best depends on the series: seasonal naive wins on strongly seasonal, stable data; naive wins on random-walk-like data (e.g. prices).</p>
+<div class="tip">If your fancy model can't beat seasonal naive in a backtest, you don't have a model yet. Say this in interviews; it signals experience.</div>
+
+<h3>5. Exponential smoothing</h3>
+<p><strong>Intuition.</strong> A moving average weights the last k weeks equally and ignores everything older. Exponential smoothing weights all past values, with weights that shrink geometrically: recent weeks count most.</p>
+<div class="formula">Simple exponential smoothing (SES):
+  levelₜ = α·yₜ + (1 − α)·levelₜ₋₁          0 &lt; α ≤ 1
+  ŷₜ₊ₕ  = levelₜ                              (flat forecast)
+Weights on past values: α, α(1−α), α(1−α)², …</div>
+<p><strong>Worked example.</strong> y = [100, 120, 90, 110], α = 0.5, start level = 100.</p>
+<div class="formula">after 120: level = 0.5·120 + 0.5·100 = 110
+after  90: level = 0.5·90  + 0.5·110 = 100
+after 110: level = 0.5·110 + 0.5·100 = 105   → forecast for next week = 105</div>
+<p>Large α reacts fast but is noisy; small α is smooth but slow. <strong>Holt's method</strong> adds a trend term, and <strong>Holt–Winters</strong> adds a seasonal term (additive or multiplicative). In statsmodels: <code>ExponentialSmoothing(y, trend="add", seasonal="add", seasonal_periods=52).fit()</code>. These ETS models are strong, cheap baselines for many business series.</p>
+
+<h3>6. ARIMA and SARIMA (intuition)</h3>
+<p>ARIMA(p, d, q) combines three ideas:</p>
+<ul>
+<li><strong>AR(p)</strong>, autoregression: today is a weighted sum of the last p values. <code>yₜ = c + φ₁yₜ₋₁ + … + φₚyₜ₋ₚ + εₜ</code></li>
+<li><strong>I(d)</strong>, integrated: difference the series d times first to make it stationary.</li>
+<li><strong>MA(q)</strong>, moving average of <em>errors</em> (not the same as a moving-average forecast): today is affected by the last q shocks. <code>… + θ₁εₜ₋₁ + … + θ_qεₜ₋_q</code></li>
+</ul>
+<p><strong>SARIMA(p,d,q)(P,D,Q)ₘ</strong> adds the same three parts at the seasonal lag m. For weekly data with yearly seasonality, m = 52. Example: SARIMA(1,0,0)(0,1,1)₅₂ means "seasonally difference once (this week minus the same week last year), then model with one AR lag and one seasonal MA term".</p>
+<p><strong>Worked example of AR(1).</strong> With c = 50, φ = 0.8 and last week y = 300, the one-step forecast is 50 + 0.8×300 = 290. Two steps ahead: 50 + 0.8×290 = 282. The forecast decays toward the long-run mean c/(1−φ) = 250.</p>
+<p>Strengths: well-understood, gives prediction intervals, good for a single series with stable structure. Weaknesses: one model per series (slow for 10,000 SKUs), awkward with many external features, and weekly m = 52 makes fitting slow.</p>
+
+<h3>7. ML forecasting: GBMs on lag and rolling features</h3>
+<p><strong>Intuition.</strong> Turn forecasting into a regression table. Each row is one (series, week). The target is that week's value; the features are things known <em>before</em> that week: lags, rolling statistics, calendar features, and known-in-advance drivers (price, promotions, holidays, vessel schedule).</p>
+<pre><code>df = pd.DataFrame({"y": series})
+df["lag1"]  = df["y"].shift(1)                     # last week
+df["lag52"] = df["y"].shift(52)                    # same week last year
+df["roll4"] = df["y"].shift(1).rolling(4).mean()   # mean of the 4 weeks BEFORE this one
+df["woy"]   = df.index.isocalendar().week.astype(int).values</code></pre>
+<p>The <code>.shift(1)</code> before <code>.rolling()</code> is the whole game. Without it, <code>rolling(4).mean()</code> at week t includes yₜ itself, which is the target: a leak.</p>
+<p><strong>Why GBMs are popular here:</strong> one global model can be trained across thousands of series (add a <code>product_id</code> feature), they handle external drivers and non-linear interactions easily, and they dominated the M5 retail forecasting competition.</p>
+<p><strong>Weaknesses:</strong></p>
+<ul>
+<li><strong>Trees can't extrapolate.</strong> If bookings grow beyond anything seen in training, a tree predicts at most the largest leaf value it learned. Fix: model the difference or the ratio to a lag (target = yₜ − yₜ₋₅₂), or detrend first.</li>
+<li><strong>Multi-step horizons.</strong> To forecast 4 weeks ahead you either feed predictions back in as lags (recursive; errors compound) or train a separate model per horizon using only lags ≥ h (direct).</li>
+</ul>
+<div class="table-wrap"><table>
+<tr><th></th><th>ARIMA / ETS</th><th>GBM on lag features</th></tr>
+<tr><td>Unit</td><td>One model per series</td><td>One global model across many series</td></tr>
+<tr><td>External features</td><td>Possible (ARIMAX), clunky</td><td>Natural</td></tr>
+<tr><td>Trend extrapolation</td><td>Yes</td><td>No, unless you difference/detrend</td></tr>
+<tr><td>Prediction intervals</td><td>Built in</td><td>Need quantile loss or conformal methods</td></tr>
+<tr><td>Data needed</td><td>Works on short single series</td><td>Wants many series / long history</td></tr>
+</table></div>
+<p><strong>Prophet</strong> (from Meta) fits trend + yearly/weekly seasonality + holiday effects as an additive regression. It's easy to use and handles missing data and holidays well, but it's often beaten by a tuned ETS or GBM on accuracy. Treat it as one more candidate to backtest, not a default.</p>
+
+<h3>8. Backtesting: rolling-origin evaluation</h3>
+<p><strong>Intuition.</strong> Simulate exactly what would have happened if you'd run the model every week in the past. Pick a forecast origin, train on everything before it, forecast the next h weeks, record the errors, move the origin forward, repeat.</p>
+<div class="formula">Fold 1:  train [weeks 1 … 150]  → forecast weeks 151–154
+Fold 2:  train [weeks 1 … 154]  → forecast weeks 155–158
+Fold 3:  train [weeks 1 … 158]  → forecast weeks 159–162
+…        (expanding window; a sliding window keeps only the last N weeks)</div>
+<p>Rules:</p>
+<ul>
+<li><strong>Never shuffle.</strong> Random K-fold on time series is temporal leakage.</li>
+<li><strong>Match the production horizon and frequency.</strong> If planning needs 4 weeks ahead, evaluate 4-weeks-ahead errors, not 1-step.</li>
+<li><strong>Recompute every feature inside each fold</strong> using only data before the origin (scalers, target encodings, even the MASE scale).</li>
+<li><strong>Use enough folds</strong> to cover a full seasonal cycle (e.g. 13 folds × 4 weeks = 1 year), so you see peak and off-peak performance.</li>
+<li>Respect <strong>data availability lag</strong>: if last week's bookings are only final 3 days later, your lag-1 feature isn't really available.</li>
+</ul>
+<p>scikit-learn's <code>TimeSeriesSplit(n_splits=5, test_size=4)</code> produces these expanding-window folds for a single series.</p>
+
+<h3>9. Metrics: MAE, RMSE, MAPE, sMAPE, MASE</h3>
+<div class="formula">eₜ = yₜ − ŷₜ
+MAE   = mean |eₜ|
+RMSE  = √ mean(eₜ²)
+MAPE  = mean |eₜ / yₜ| × 100%
+sMAPE = mean 2|eₜ| / (|yₜ| + |ŷₜ|) × 100%
+MASE  = MAE / (in-sample MAE of the naive or seasonal-naive forecast)</div>
+<p><strong>Worked example.</strong> Actual [100, 120, 90, 110], forecast [110, 115, 100, 100]. Errors: [−10, 5, −10, 10].</p>
+<div class="formula">MAE   = (10 + 5 + 10 + 10)/4 = 8.75
+RMSE  = √((100 + 25 + 100 + 100)/4) = √81.25 = 9.01
+MAPE  = (10/100 + 5/120 + 10/90 + 10/110)/4 = (10.0 + 4.17 + 11.11 + 9.09)/4 = 8.59%
+sMAPE = (20/210 + 10/235 + 20/190 + 20/210)/4 = (9.52 + 4.26 + 10.53 + 9.52)/4 = 8.46%
+MASE: training series [80, 95, 85, 100, 90, 105] → naive errors |15|,|−10|,|15|,|−10|,|15| → mean 13
+      MASE = 8.75 / 13 = 0.67   (&lt; 1 means better than the naive forecast)</div>
+<p><strong>Choosing:</strong></p>
+<ul>
+<li><strong>MAE</strong> is in business units ("off by 9 TEU per week") and robust. The optimal point forecast under MAE is the median.</li>
+<li><strong>RMSE</strong> punishes big misses more. Use it when big errors are disproportionately costly. Optimal forecast: the mean.</li>
+<li><strong>MAPE</strong> is scale-free and loved by business users, but: it's undefined when y = 0, it explodes for small y (actual 2, forecast 5 → 150%), and it's asymmetric (actual 100, forecast 150 → 50%; actual 150, forecast 100 → 33%), which rewards under-forecasting.</li>
+<li><strong>sMAPE</strong> fixes some asymmetry but is still unstable near zero.</li>
+<li><strong>MASE</strong> is scale-free, works with zeros, and is directly interpretable against a baseline. It's the best default for comparing models across many series. For seasonal data, scale by the seasonal-naive error (lag m).</li>
+</ul>
+<div class="warn"><strong>Auto-Nesting connection, interview trap.</strong> "What metric did you use for the forecast?" If you say MAPE, expect "what about low-volume products or weeks with zero bookings?" A strong answer names the metric, the baseline it was compared against (seasonal naive), the horizon it was evaluated at, and whether accuracy mattered more on peak weeks (when capacity binds) than on average.</div>
+
+<h3>10. Prediction intervals and hierarchical forecasts</h3>
+<p><strong>Prediction intervals.</strong> A point forecast of 120 TEU is incomplete; the planner needs to know whether it's 120 ± 5 or 120 ± 60. If one-step errors are roughly normal with standard deviation σ:</p>
+<div class="formula">95% interval ≈ ŷ ± 1.96 σ
+Example: ŷ = 120, σ = 10  →  [100.4, 139.6]
+For a random walk the h-step σ grows like σ√h: at h = 4, σ₄ = 10·√4 = 20 → ŷ ± 39.2</div>
+<p>Intervals widen with the horizon. In practice, estimate them from backtest residuals at each horizon (empirical quantiles), or train GBMs with quantile loss (<code>loss="quantile", quantile=0.9</code>), or use conformal prediction. Check <strong>coverage</strong> in the backtest: a "90% interval" should contain the actual value about 90% of the time.</p>
+<p><strong>Hierarchical forecasts.</strong> Bookings roll up: port → region → network. Forecasts at different levels must add up ("coherence"), or planners get conflicting numbers.</p>
+<ul>
+<li><strong>Bottom-up:</strong> forecast each port, sum to region. Keeps detail, but low-level series are noisy.</li>
+<li><strong>Top-down:</strong> forecast the region, split by historical shares. Smooth, but loses local patterns.</li>
+<li><strong>Reconciliation (e.g. MinT):</strong> forecast every level, then adjust all of them to be coherent with minimum error. Usually the most accurate.</li>
+</ul>
+<p><strong>Worked example.</strong> Port A forecast 120, port B 80, so bottom-up region = 200. The region-level model says 210. Top-down with historical shares 60/40 gives A = 126, B = 84. Reconciliation would land somewhere in between, weighted by how reliable each forecast has been.</p>
+<div class="note"><strong>How forecasts feed an optimizer (preview of Days 38–42).</strong> The forecast becomes a <em>parameter</em> in the LP, typically "allocate at most the forecast demand to each product". If you plug in the mean, you'll over-allocate half the time. Common fixes: use a quantile (P50 vs P80) depending on the cost of over- vs under-allocation, solve for low/base/high scenarios, or add buffers. That's why intervals matter more than a slightly better MAE.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Work in <code>week06/day37_forecasting.ipynb</code>. Install: <code>pip install statsmodels scikit-learn pandas matplotlib</code>. The GBM uses scikit-learn's <code>HistGradientBoostingRegressor</code> (LightGBM-style histogram boosting) so no extra install is needed. <code>lightgbm.LGBMRegressor</code> is a drop-in alternative (on macOS it needs <code>brew install libomp</code>).</p>
+
+<div class="card"><h4>Task 1: Generate and look at the data (5 min)</h4>
+<pre><code>import numpy as np, pandas as pd, matplotlib.pyplot as plt, warnings
+from statsmodels.tsa.seasonal import STL
+from statsmodels.graphics.tsaplots import plot_acf
+warnings.filterwarnings("ignore")
+
+rng = np.random.default_rng(42)
+n = 208                                     # 4 years of weekly data
+t = np.arange(n)
+y = 500 + 1.5*t + 80*np.sin(2*np.pi*t/52) + 40*np.cos(4*np.pi*t/52) + rng.normal(0, 25, n)
+s = pd.Series(y, index=pd.date_range("2022-01-02", periods=n, freq="W-SUN"), name="teu")
+
+s.plot(title="Weekly bookings (TEU)"); plt.show()
+STL(s, period=52).fit().plot(); plt.show()
+plot_acf(s, lags=60); plt.show()</code></pre>
+<p><strong>Observe:</strong> an upward trend (+1.5 TEU/week, about +78/year), a yearly wave, and an ACF that decays slowly (trend) with a bump near lag 52 (seasonality).</p></div>
+
+<div class="card"><h4>Task 2: Lag features without leakage (10 min)</h4>
+<p>Write <code>make_features(series)</code> returning a DataFrame with <code>y</code>, <code>lag1</code>, <code>lag2</code>, <code>lag52</code>, <code>roll4</code> (mean of the 4 weeks <em>before</em> each row), <code>woy</code> (week of year) and <code>t</code> (a time index). Check: for the row at week 60, <code>roll4</code> must equal the mean of weeks 56–59.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def make_features(series):
+    df = pd.DataFrame({"y": series})
+    df["lag1"] = df["y"].shift(1)
+    df["lag2"] = df["y"].shift(2)
+    df["lag52"] = df["y"].shift(52)
+    df["roll4"] = df["y"].shift(1).rolling(4).mean()
+    df["woy"] = df.index.isocalendar().week.astype(int).values
+    df["t"] = np.arange(len(df))
+    return df
+
+f = make_features(s)
+assert np.isclose(f["roll4"].iloc[60], s.iloc[56:60].mean())</code></pre></div></details></div>
+
+<div class="card"><h4>Task 3: Rolling-origin backtest of three models (25 min)</h4>
+<p>Forecast horizon H = 4 weeks. Use 13 origins covering the last year. For each origin: (1) seasonal naive, (2) SARIMA(1,0,0)(0,1,1)₅₂ with a constant, (3) a GBM on the lag features, forecasting recursively (feed each prediction back as a lag). Report mean MAE and MASE (scaled by the in-sample seasonal-naive MAE of that fold's training data).</p>
+<pre><code>from statsmodels.tsa.statespace.sarimax import SARIMAX
+from sklearn.ensemble import HistGradientBoostingRegressor
+
+def mase_scale(train, m=52):
+    return np.mean(np.abs(train[m:] - train[:-m]))
+
+H = 4
+origins = range(n - 13*H, n - H + 1, H)
+rows = []
+for o in origins:
+    train, test = s.iloc[:o], s.iloc[o:o+H]
+    scale = mase_scale(train.values)
+    # TODO 1: seasonal naive = the values 52 weeks before the test weeks
+    # TODO 2: SARIMAX(train, order=(1,0,0), seasonal_order=(0,1,1,52), trend="c")
+    # TODO 3: GBM trained on make_features(train).dropna(); recursive 4-step forecast
+    # append {"origin": o, "model": name, "MAE": mae, "MASE": mae/scale} for each model
+res = pd.DataFrame(rows)
+print(res.groupby("model")[["MAE", "MASE"]].mean().round(3).sort_values("MASE"))</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>for o in origins:
+    train, test = s.iloc[:o], s.iloc[o:o+H]
+    scale = mase_scale(train.values)
+    sn = s.iloc[o-52:o-52+H].values                                    # 1) seasonal naive
+    sar = SARIMAX(train, order=(1,0,0), seasonal_order=(0,1,1,52), trend="c").fit(disp=False)
+    sp = sar.forecast(H).values                                        # 2) SARIMA
+    df = make_features(train).dropna()                                 # 3) GBM, recursive
+    gbm = HistGradientBoostingRegressor(max_iter=300, learning_rate=0.05, random_state=0)
+    gbm.fit(df.drop(columns="y"), df["y"])
+    hist, preds = train.copy(), []
+    for h in range(H):
+        nxt = hist.index[-1] + pd.Timedelta(weeks=1)
+        tmp = pd.concat([hist, pd.Series([np.nan], index=[nxt])])
+        p = gbm.predict(make_features(tmp).iloc[[-1]].drop(columns="y"))[0]
+        preds.append(p)
+        hist = pd.concat([hist, pd.Series([p], index=[nxt])])
+    for name, p in [("seasonal_naive", sn), ("sarima", sp), ("gbm_lags", np.array(preds))]:
+        mae = np.mean(np.abs(test.values - p))
+        rows.append({"origin": o, "model": name, "MAE": mae, "MASE": mae / scale})
+
+res = pd.DataFrame(rows)
+print(res.groupby("model")[["MAE", "MASE"]].mean().round(3).sort_values("MASE"))</code></pre>
+<p><strong>Expected (about 1 minute to run):</strong></p>
+<pre><code>                   MAE   MASE
+sarima          22.716  0.296
+gbm_lags        27.198  0.355
+seasonal_naive  81.348  1.062</code></pre>
+<p>Interpretation: seasonal naive scores MASE ≈ 1 by construction, and it misses the trend (it's always about 78 TEU low, one year of growth). SARIMA fits this textbook-shaped series best, because the data was generated as trend + smooth seasonality, which is exactly SARIMA's structure. The GBM is close behind; its lag52 and t features carry the trend, but trees can't extrapolate beyond the training range. On real, messier data with external drivers (prices, promotions, vessel calls), the ranking often flips. That's why you backtest instead of assuming.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Peak-week error and intervals (5 min)</h4>
+<p>Using <code>res</code> plus the per-week errors, compute MAE separately for the 13 weeks with the highest actual values vs the rest. Then compute an empirical 90% interval for the GBM from the backtest residuals (5th and 95th percentile of <code>actual − forecast</code>) and check coverage.</p>
+<details><summary>Show solution</summary><div class="answer">
+<p>Store per-week rows inside the loop (<code>{"week": test.index[i], "model": name, "actual": test.values[i], "pred": p[i]}</code>), then:</p>
+<pre><code>wk = pd.DataFrame(week_rows)
+wk["err"] = wk.actual - wk.pred
+peak = wk.actual &gt;= wk.loc[wk.model == "sarima", "actual"].nlargest(13).min()
+print(wk.assign(peak=peak).groupby(["model", "peak"]).err.apply(lambda e: e.abs().mean()).unstack())
+g = wk[wk.model == "gbm_lags"]
+lo, hi = np.percentile(g.err, [5, 95])
+print("interval offsets", lo, hi, "coverage", ((g.err &gt;= lo) &amp; (g.err &lt;= hi)).mean())</code></pre>
+<p>Coverage computed on the same residuals is ~90% by construction; in a real project, estimate the interval on earlier folds and check coverage on later ones.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "Why must you shift before rolling?" (2) "Three problems with MAPE?" (3) "What does MASE &lt; 1 mean?"</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. How do you validate a forecasting model?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>With a rolling-origin backtest that mimics production. I pick a series of forecast origins covering at least a full seasonal cycle; at each origin I train only on data before it, forecast the production horizon (say 1–4 weeks), and record the errors per horizon. All feature engineering is recomputed inside each fold. I compare against seasonal naive and report MASE (scale-free, baseline-relative) plus MAE in business units, broken down by horizon, by product, and by peak vs off-peak weeks. If the forecast feeds a decision, I also check interval coverage and, ideally, the downstream decision cost. Finally I keep the most recent period as an untouched holdout.</p></div></details></div>
+
+<div class="q"><strong>2. ARIMA vs GBM with lag features?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>ARIMA/ETS model one series at a time with an explicit statistical structure. They work on short histories, extrapolate trends, and give prediction intervals for free, but they're awkward with many external regressors and don't share information across series. A GBM on lag, rolling, calendar and driver features is one global model across many series, handles non-linear effects of prices, promotions and holidays, and scales to thousands of series. But it can't extrapolate trends unless you model differences, needs care with multi-step horizons, and needs quantile loss or conformal methods for intervals. With a few long, clean series, I'd start with ETS/SARIMA; with many related series and rich drivers, I'd use a GBM. Either way, the backtest decides, and an ensemble of the two is often best.</p></div></details></div>
+
+<div class="q"><strong>3. Why is MAPE problematic?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Four reasons. It's undefined when the actual is zero, common for low-volume products. It explodes for small actuals: actual 2, forecast 5 is a 150% error that dominates the average. It's asymmetric: over-forecasting by 50 on an actual of 100 is 50%, under-forecasting by 50 on an actual of 150 is 33%, so optimising MAPE biases forecasts low. And averaging across series gives small series the same weight as big ones, while the business cares about volume. Alternatives: MASE for model comparison, weighted MAPE (Σ|e| / Σ|y|) for business reporting, and MAE in units for the planner.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) How do you forecast for a new product with no history?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Borrow information: use a global GBM trained across products, with product attributes (type, lane, customer segment) as features, so the new product gets predictions from similar products. Alternatively, use the parent level in the hierarchy (region or category) and split by an expected share, or use analogous launches. Start with wide intervals and update quickly as actuals arrive. Planners should know the forecast is low-confidence.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) In Auto-Nesting, what did you forecast, at what granularity and horizon, and how did you backtest it?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>The target (bookings? volume per product type? per lane/vessel/week?), the granularity, and the horizon the optimizer needed.</li>
+<li>The baseline (seasonal naive or what planners used before) and the model you chose, with the reason.</li>
+<li>The backtest: rolling origins, number of folds, the metric (and why not plain MAPE), results vs baseline.</li>
+<li>How uncertainty was represented and passed to the LP (point forecast, quantile, scenarios).</li>
+</ul>
+<p>Fill in your real details. If you didn't backtest formally, say how you validated and what you'd do now.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> Actual [100, 200], forecast [110, 180]. What is the MAPE?
+<details><summary>Answer</summary><div class="answer">|100−110|/100 = 0.10; |200−180|/200 = 0.10. MAPE = (10% + 10%)/2 = <strong>10%</strong>. (MAE = 15, and sMAPE ≈ 10.03%.)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What makes a series stationary?
+<details><summary>Answer</summary><div class="answer">(Weak) stationarity: constant mean, constant variance, and autocovariance that depends only on the lag, not on time. Trend and seasonality both break it. Differencing (regular and/or seasonal) and log transforms are the usual fixes. ADF test: a small p-value rejects the unit-root null, which is evidence for stationarity.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Create lag-1, lag-7, and rolling-mean-4 features for a daily series <code>y</code> without leakage.
+<details><summary>Answer</summary><div class="answer"><pre><code>df = pd.DataFrame({"y": y})
+df["lag1"] = df["y"].shift(1)
+df["lag7"] = df["y"].shift(7)
+df["roll4"] = df["y"].shift(1).rolling(4).mean()   # shift FIRST, so today's y isn't included
+df = df.dropna()</code></pre>
+For many series in one frame, use <code>df.groupby("series_id")["y"].shift(1)</code> so lags don't cross series boundaries.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your forecast is good on average but terrible on peak weeks, and peaks matter most for capacity. What do you change?
+<details><summary>Answer</summary><div class="answer">(1) Evaluate on what matters: report error on peak weeks separately, or weight the loss by volume or by "capacity is binding". (2) Add features that explain peaks: holidays, week-of-year, lead indicators such as early bookings or the order pipeline. (3) Use a loss that doesn't shrink extremes: RMSE or a high quantile (P80/P90) instead of MAE. (4) Model the multiplicative structure (log target). (5) Pass upper-quantile or scenario forecasts to the optimizer, so peak capacity is planned for, not the average.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> SES with α = 0.5, starting level 100, observations 120, 90, 110. What is the forecast for the next period?
+<details><summary>Answer</summary><div class="answer">110 → 100 → 105. Forecast = <strong>105</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Test MAE = 8.75. The in-sample naive one-step errors on training data [80, 95, 85, 100, 90, 105] are 15, 10, 15, 10, 15. What's the MASE, and is the model better than naive?
+<details><summary>Answer</summary><div class="answer">Scale = (15+10+15+10+15)/5 = 13. MASE = 8.75/13 = <strong>0.67</strong>. Below 1, so yes: about 33% lower error than the naive method's in-sample error.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why is random K-fold CV wrong for forecasting, and what do you use instead?
+<details><summary>Answer</summary><div class="answer">Random folds put future weeks in training and past weeks in validation, so lag and rolling features (and the model) learn from the future: temporal leakage, which makes scores optimistic. Use rolling-origin (expanding or sliding window) evaluation, e.g. <code>TimeSeriesSplit</code>, at the production horizon.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://otexts.com/fpp3/">Hyndman &amp; Athanasopoulos: Forecasting: Principles and Practice (3rd ed., free)</a> <span class="src">(the standard textbook; read Ch. 5.8 accuracy and 5.10 cross-validation)</span></li>
+<li><a href="https://otexts.com/fpp3/accuracy.html">FPP3: Evaluating point forecast accuracy</a> <span class="src">(MAE, RMSE, MAPE, MASE with examples)</span></li>
+<li><a href="https://otexts.com/fpp3/stationarity.html">FPP3: Stationarity and differencing</a> <span class="src">(with the ACF pictures)</span></li>
+<li><a href="https://otexts.com/fpp3/hierarchical.html">FPP3: Hierarchical and grouped time series</a> <span class="src">(bottom-up, top-down, reconciliation)</span></li>
+<li><a href="https://www.statsmodels.org/stable/generated/statsmodels.tsa.statespace.sarimax.SARIMAX.html">statsmodels SARIMAX docs</a> <span class="src">(parameters <code>order</code>, <code>seasonal_order</code>, <code>trend</code>)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.model_selection.TimeSeriesSplit.html">scikit-learn TimeSeriesSplit</a> <span class="src">(the <code>test_size</code> and <code>gap</code> arguments)</span></li>
+</ul>
+
+<div class="pager"><a href="day-36.html">← Day 36: Real-world ML: leakage, model choice, error analysis</a><a href="day-38.html">Day 38: Intro to operations research →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 37 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

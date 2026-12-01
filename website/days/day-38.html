@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 38 · Intro to operations research</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-39.html">Day 39 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 6 · Real-world ML, time series, OR / LP · Week 6</p>
+<h1>Day 38: Intro to operations research</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Optimization basics</span><span class="pill">Links to: Auto-Nesting LP ($21M claim)</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="38"> Mark Day 38 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: what OR is, the anatomy of an optimization problem, feasibility, problem types, OR vs ML, 3 worked word problems</a></li>
+<li><a href="#practice">Hands-on practice: formulate on paper</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<div class="warn"><strong>Why these five days matter so much for you.</strong> Your resume claims a $21M impact from Auto-Nesting, which used forecasting plus linear programming. Interviewers who see "LP" and "$21M" together will ask you to write the model on a whiteboard. Days 38–42 take you from zero to being able to formulate, solve, and explain an LP, including the shadow prices and what happens when it's infeasible. Today starts from the very beginning. Don't skip the basics even if they feel easy: the vocabulary is what interviewers listen for.</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's forecasting flashcards</td></tr>
+<tr><td>50 min</td><td>Read the 7 sections, including the 3 worked word problems. Write each formulation yourself before reading it.</td></tr>
+<tr><td>30 min</td><td>Practice: formulate the 3 problems in the practice section on paper, then check with PuLP</td></tr>
+<tr><td>15 min</td><td>Interview questions</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>What operations research is, in one sentence, with a banking and a logistics example.</li>
+<li>The three parts of any optimization problem: decision variables, objective, constraints.</li>
+<li>What makes a solution feasible or infeasible, and what the feasible region is.</li>
+<li>The difference between LP, integer programming (IP/MILP) and nonlinear programming (NLP).</li>
+<li>Predict vs decide: how ML and OR fit together in a forecast → optimize pipeline.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. What operations research is</h3>
+<p><strong>Operations research (OR)</strong> is the discipline of making the best decision, using mathematics, when resources are limited. "Best" means you've written down what you want to maximize or minimize. "Limited" means there are rules you can't break: budget, capacity, staff hours, regulation.</p>
+<p>Everyday OR problems you already know:</p>
+<ul>
+<li><strong>Logistics:</strong> which containers go on which vessel, which trucks take which routes, how much stock each warehouse holds.</li>
+<li><strong>Banking and fintech:</strong> how to split a lending budget across products under a risk limit; how much cash to hold at each ATM; how to allocate a treasury portfolio under liquidity rules; how to staff a call centre shift by shift.</li>
+<li><strong>Marketing:</strong> how to split an ad budget across channels.</li>
+</ul>
+<p>The core tool is <strong>mathematical optimization</strong>: you describe the decision as an equation-based model, and a <strong>solver</strong> (a piece of software like CBC, HiGHS, Gurobi) finds the best answer. You don't search by hand; your job is to write the model correctly.</p>
+<div class="note">Analogy: ML is like a weather forecaster ("70% chance of rain"). OR is like the person planning the event ("given the forecast, budget and venue sizes, book the indoor hall for Saturday"). One predicts, the other decides.</div>
+
+<h3>2. Anatomy of an optimization problem</h3>
+<p>Every optimization problem has exactly three parts. Learn to say them in this order.</p>
+<div class="table-wrap"><table>
+<tr><th>Part</th><th>Meaning</th><th>Question to ask</th><th>Example (bakery)</th></tr>
+<tr><td><strong>Decision variables</strong></td><td>The numbers you control and the solver chooses</td><td>"What am I deciding?"</td><td>b = batches of bread, c = batches of cake</td></tr>
+<tr><td><strong>Objective function</strong></td><td>One formula to maximize or minimize</td><td>"What does 'best' mean?"</td><td>Maximize profit 30b + 50c</td></tr>
+<tr><td><strong>Constraints</strong></td><td>Rules the variables must satisfy</td><td>"What limits me?"</td><td>Flour: 2b + c ≤ 40; oven: b + 2c ≤ 60; cake demand: c ≤ 20; b, c ≥ 0</td></tr>
+</table></div>
+<p>Then there are <strong>parameters</strong> (also called data or coefficients): the fixed numbers in the model, like profit per batch (30, 50), flour per batch (2, 1), flour available (40). Parameters come from accounting, operations, or <em>a forecast</em>. Variables are what the solver changes.</p>
+<div class="formula">General form:
+   maximize (or minimize)   f(x₁, x₂, …, xₙ)          ← objective
+   subject to               gᵢ(x₁, …, xₙ) ≤ bᵢ        ← constraints (also ≥ or =)
+                            xⱼ ≥ 0                     ← non-negativity (usually)</div>
+<p><strong>Mistakes beginners make:</strong></p>
+<ul>
+<li>Choosing a parameter as a variable. "Demand" isn't a decision; it's data. "How much of the demand to accept" is the decision.</li>
+<li>Forgetting non-negativity. Without b ≥ 0, a solver may happily make "−10 batches of bread" to free up flour.</li>
+<li>Mixing units. If flour is in kg in one constraint and in grams in another, the model is silently wrong. Write the unit next to every constraint.</li>
+<li>Writing two objectives. A single LP optimizes one number (section 6).</li>
+</ul>
+
+<h3>3. Maximize vs minimize</h3>
+<p>Maximization (profit, revenue, conversions, margin) and minimization (cost, time, risk, distance) are the same thing mathematically:</p>
+<div class="formula">maximize f(x)   ≡   minimize −f(x)        (same optimal x; objective values have opposite sign)</div>
+<p>This matters in practice. <code>scipy.optimize.linprog</code> only minimizes, so to maximize 30b + 50c you pass the coefficients <code>[-30, -50]</code> and flip the sign of the answer (Day 41).</p>
+
+<h3>4. Feasible, infeasible, and the feasible region</h3>
+<p>A <strong>solution</strong> is any assignment of values to the variables, good or bad. A solution is <strong>feasible</strong> if it satisfies every constraint, and <strong>infeasible</strong> if it breaks even one. The <strong>feasible region</strong> is the set of all feasible solutions. The <strong>optimal solution</strong> is the feasible solution with the best objective value.</p>
+<p><strong>Worked example (bakery).</strong> Check three candidate plans against 2b + c ≤ 40, b + 2c ≤ 60, c ≤ 20, b, c ≥ 0:</p>
+<div class="table-wrap"><table>
+<tr><th>Plan (b, c)</th><th>Flour 2b+c ≤ 40</th><th>Oven b+2c ≤ 60</th><th>Cake c ≤ 20</th><th>Feasible?</th><th>Profit 30b+50c</th></tr>
+<tr><td>(10, 10)</td><td>30 ✓</td><td>30 ✓</td><td>10 ✓</td><td>Yes</td><td>800</td></tr>
+<tr><td>(15, 15)</td><td>45 ✗</td><td>45 ✓</td><td>15 ✓</td><td>No (flour)</td><td>–</td></tr>
+<tr><td>(10, 20)</td><td>40 ✓</td><td>50 ✓</td><td>20 ✓</td><td>Yes</td><td><strong>1,300</strong></td></tr>
+</table></div>
+<p>(10, 20) uses all the flour and hits the cake limit exactly. Those two constraints are <strong>binding</strong> (they hold with equality). The oven still has 60 − 50 = 10 hours of <strong>slack</strong> (unused capacity). You'll use these two words constantly from Day 41 on.</p>
+<p><strong>Picture it.</strong> With two variables, each constraint "≤" is a straight line plus the side of it you're allowed to be on. The feasible region is where all the allowed sides overlap: a polygon.</p>
+<svg viewBox="0 0 360 380" width="360" style="max-width:100%;height:auto" role="img" aria-label="Bakery feasible region">
+  <polygon points="40,360 200,360 120,200 40,200" fill="currentColor" fill-opacity="0.15" stroke="none"/>
+  <line x1="40" y1="10" x2="40" y2="360" stroke="currentColor"/><line x1="40" y1="360" x2="350" y2="360" stroke="currentColor"/>
+  <line x1="40" y1="40" x2="200" y2="360" stroke="currentColor" stroke-width="2"/>
+  <line x1="40" y1="120" x2="320" y2="260" stroke="currentColor" stroke-dasharray="6 4"/>
+  <line x1="40" y1="200" x2="340" y2="200" stroke="currentColor" stroke-dasharray="2 3"/>
+  <line x1="40" y1="152" x2="320" y2="320" stroke="currentColor" stroke-opacity="0.5" stroke-dasharray="1 4"/>
+  <circle cx="120" cy="200" r="5" fill="currentColor"/>
+  <text x="128" y="194" font-size="12" fill="currentColor">optimum (10, 20), profit 1,300</text>
+  <text x="178" y="300" font-size="11" fill="currentColor">flour 2b+c=40</text>
+  <text x="230" y="230" font-size="11" fill="currentColor">oven b+2c=60</text>
+  <text x="270" y="194" font-size="11" fill="currentColor">c = 20</text>
+  <text x="60" y="300" font-size="12" fill="currentColor">feasible</text>
+  <text x="330" y="375" font-size="12" fill="currentColor">b</text><text x="25" y="20" font-size="12" fill="currentColor">c</text>
+</svg>
+<p>The faint dotted line is the iso-profit line 30b + 50c = 1,300. Sliding it outward increases profit; the last point of the polygon it touches is the optimum. Day 40 turns this picture into a method.</p>
+
+<h3>5. Equations vs inequalities, and what "linear" means</h3>
+<p>An <strong>equation</strong> (=) forces an exact value: "all 1,000 kg of feed must be produced", x + y = 1000. An <strong>inequality</strong> (≤, ≥) sets a limit: "use at most 40 kg of flour", 2b + c ≤ 40. Most business constraints are inequalities, which is good: equalities shrink the feasible region to a line and make infeasibility more likely.</p>
+<p>A function is <strong>linear</strong> if each variable appears only multiplied by a constant and the terms are added: 30b + 50c is linear. These are <em>not</em> linear:</p>
+<ul>
+<li>b × c (variables multiplied together)</li>
+<li>b², √b, log b, e^b</li>
+<li>b / c (a ratio of variables; but see Day 39 for the trick that linearises ratio constraints)</li>
+<li>"price is ₹100 per unit for the first 100 units and ₹80 after" (a kink; it's piecewise linear and needs extra modelling)</li>
+<li>"if we open the warehouse, pay ₹5L fixed cost" (an on/off decision; needs integer variables)</li>
+</ul>
+
+<h3>6. Types of optimization problems</h3>
+<div class="table-wrap"><table>
+<tr><th>Type</th><th>Objective &amp; constraints</th><th>Variables</th><th>Difficulty</th><th>Example</th></tr>
+<tr><td><strong>LP</strong> (linear program)</td><td>All linear</td><td>Continuous</td><td>Easy: millions of variables solve in seconds to minutes</td><td>Capacity allocation, product mix, transportation</td></tr>
+<tr><td><strong>IP / MILP</strong> (mixed-integer LP)</td><td>All linear</td><td>Some or all integer / binary</td><td>Hard in general (NP-hard); fine for many practical sizes</td><td>Which branches to open (yes/no), number of trucks, scheduling</td></tr>
+<tr><td><strong>NLP</strong> (nonlinear program)</td><td>Some nonlinear</td><td>Continuous</td><td>Convex: tractable. Non-convex: may find only local optima</td><td>Mean–variance portfolio (quadratic risk), pricing with demand curves</td></tr>
+</table></div>
+<p>Rule of thumb: <strong>try to write the problem as an LP first</strong>. LPs are fast, always give the true global optimum (when one exists), and give you shadow prices for free. Add integers only when fractional answers are meaningless (you can't open 0.4 of a branch).</p>
+<p><strong>Multiple objectives.</strong> "Maximize revenue and minimize cost" isn't one LP: the two goals pull in different directions, and an LP needs one number to optimize. Fixes:</p>
+<ul>
+<li><strong>Combine into one natural objective:</strong> maximize profit = revenue − cost. Usually the right answer.</li>
+<li><strong>Weighted sum:</strong> maximize w₁·revenue − w₂·cost, when the units differ (e.g. revenue vs CO₂).</li>
+<li><strong>ε-constraint:</strong> optimize one, constrain the other: minimize cost subject to revenue ≥ ₹50L. Solve for several thresholds to trace the trade-off curve (the Pareto frontier).</li>
+</ul>
+
+<h3>7. OR vs ML: predictive vs prescriptive</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>Machine learning</th><th>Operations research</th></tr>
+<tr><td>Question</td><td>"What will happen?"</td><td>"What should we do?"</td></tr>
+<tr><td>Analytics type</td><td>Predictive</td><td>Prescriptive</td></tr>
+<tr><td>Learns from</td><td>Historical data</td><td>A model of the rules and goals (written by you)</td></tr>
+<tr><td>Output</td><td>A prediction (demand = 2,450 TEU)</td><td>A decision (accept 2,300 TEU of spot cargo)</td></tr>
+<tr><td>Correctness</td><td>Measured on held-out data</td><td>Guaranteed optimal for the model as written, so the model must be right</td></tr>
+</table></div>
+<p>The two combine naturally in a <strong>predict-then-optimize</strong> pipeline:</p>
+<div class="formula">history ──► ML forecast (demand per product, per week) ──► LP parameters
+                                                             │
+business rules (capacity, plugs, contract minimums) ─────────┤
+margins per product ────────────────────────────────────────►│
+                                                             ▼
+                                         solver ──► allocation plan + shadow prices</div>
+<p><strong>Descriptive</strong> analytics ("what happened?", dashboards) comes before both.</p>
+<div class="warn"><strong>Auto-Nesting connection, interview trap.</strong> Expect: "What were the decision variables? What was the objective? What were the constraints? Where did the forecast enter?" Practise answering in exactly that order, in 60 seconds, using your real project. A strong answer sounds like: "The decision variables were [how much of what, where, when]. The objective was to maximize [margin/revenue/utilisation]. The constraints were [capacity], [equipment limits], [commitments], and [demand from the forecast as an upper bound]." If you can't fill a slot, find out before the interview. Day 42 builds a public version you can whiteboard safely.</div>
+
+<h3>Worked word problem A: bakery product mix</h3>
+<p><em>A bakery makes bread and cake in batches. A bread batch uses 2 kg flour and 1 oven-hour and earns ₹30. A cake batch uses 1 kg flour and 2 oven-hours and earns ₹50. Each day there are 40 kg of flour and 60 oven-hours, and at most 20 cake batches can be sold. How many of each should it bake?</em></p>
+<div class="formula">Variables:   b = bread batches/day, c = cake batches/day
+Objective:   maximize 30b + 50c                   (₹/day)
+Constraints: 2b +  c ≤ 40                         (flour, kg)
+              b + 2c ≤ 60                         (oven, hours)
+                   c ≤ 20                         (cake demand, batches)
+              b, c ≥ 0
+Solution:    b = 10, c = 20, profit = ₹1,300; flour and cake demand binding; 10 oven-hours slack</div>
+<p>Notice the intuition: cake earns more per batch and uses less flour, so make as much cake as can be sold (20), then use the remaining flour (40 − 20 = 20 kg) on bread (10 batches).</p>
+
+<h3>Worked word problem B: marketing budget split</h3>
+<p><em>A fintech has ₹10 lakh for a card-acquisition campaign across search, social and email. Expected conversions per ₹1 lakh: search 40, social 30, email 60. The email list is small, so email can use at most ₹1 lakh. Search inventory caps spend at ₹5 lakh. Brand policy says at least 20% of the spend goes to social.</em></p>
+<div class="formula">Variables:   s, m, e = ₹ lakh on search, social, email
+Objective:   maximize 40s + 30m + 60e            (conversions)
+Constraints: s + m + e ≤ 10                       (budget)
+                     e ≤ 1                        (email list)
+                     s ≤ 5                        (search inventory)
+             m ≥ 0.2(s + m + e)                   (brand rule; linear! rewrite: 0.2s − 0.8m + 0.2e ≤ 0)
+             s, m, e ≥ 0
+Solution:    e = 1, s = 5, m = 4  → 60 + 200 + 120 = 380 conversions</div>
+<p>Greedy logic agrees: fill the best channel (email) to its cap, then search to its cap, then put the rest in social. Social gets 4 lakh, which is 40% of the spend, so the brand rule isn't binding. The LP's value appears when there are many channels and interacting constraints, so greedy reasoning breaks down.</p>
+<div class="warn"><strong>Pitfall: linear returns.</strong> The model assumes the 5th lakh on search converts as well as the 1st. Real channels have diminishing returns. Fixes: a piecewise-linear response curve (split each channel into tiers with falling rates), or a nonlinear model. Day 39 calls this the <em>proportionality</em> assumption.</div>
+
+<h3>Worked word problem C: a simple diet problem</h3>
+<p><em>Choose servings of oats (100 g: ₹8, 13 g protein, 380 kcal), milk (250 ml: ₹15, 8 g protein, 150 kcal) and eggs (1 egg: ₹7, 6 g protein, 75 kcal) to get at least 60 g protein and 2,000 kcal at minimum cost. At least 1 serving of milk; at most 6 eggs.</em></p>
+<div class="formula">Variables:   o, m, e = servings of oats, milk, eggs
+Objective:   minimize 8o + 15m + 7e               (₹)
+Constraints: 13o + 8m + 6e ≥ 60                   (protein, g)
+             380o + 150m + 75e ≥ 2000             (energy, kcal)
+             m ≥ 1,  e ≤ 6,  o, m, e ≥ 0
+Solution:    o ≈ 4.87, m = 1, e = 0 → cost ≈ ₹53.95; protein ≈ 71.3 g (not binding), kcal = 2,000 (binding)</div>
+<p>The answer is mathematically optimal and practically silly: 487 g of oats a day. This is the classic lesson of the diet problem (first studied by George Stigler in the 1940s): <strong>the solver optimizes exactly what you wrote, not what you meant.</strong> If you add "at most 2 servings of oats", the optimum becomes 2 oats, about 5.27 milk and 6 eggs, costing ₹137. Every missing real-world rule shows up as a weird solution. Reading the solution and asking "would a planner accept this?" is part of the job.</p>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Today is mainly paper. Write each formulation in <code>week06/day38_formulations.md</code> in the same four-line layout (variables, objective, constraints, units), <em>then</em> check with the PuLP snippet.</p>
+<p>Install: <code>pip install "pulp&gt;=2.7,&lt;3"</code>. PuLP 2.x bundles the free CBC solver. (PuLP 3+ changed its API; this plan uses the 2.x API that most tutorials and interviewers know.)</p>
+
+<div class="card"><h4>Task 1: Check the bakery model in PuLP (10 min)</h4>
+<pre><code>import pulp
+
+m = pulp.LpProblem("bakery", pulp.LpMaximize)
+b = pulp.LpVariable("bread", lowBound=0)
+c = pulp.LpVariable("cake", lowBound=0)
+m += 30*b + 50*c                       # objective (the first expression added)
+m += 2*b + c &lt;= 40, "flour"
+m += b + 2*c &lt;= 60, "oven"
+m += c &lt;= 20, "cake_demand"
+m.solve(pulp.PULP_CBC_CMD(msg=0))
+print(pulp.LpStatus[m.status], b.value(), c.value(), pulp.value(m.objective))
+for name, con in m.constraints.items():
+    print(name, "slack =", con.slack)</code></pre>
+<p><strong>Expected:</strong> <code>Optimal 10.0 20.0 1300.0</code>, then flour slack 0, oven slack 10, cake_demand slack 0.</p>
+<p>Then check feasibility of (3, 4)-style points by hand: write a function <code>is_feasible(b, c)</code> and test (10, 10), (15, 15), (10, 20).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def is_feasible(b, c):
+    return b &gt;= 0 and c &gt;= 0 and 2*b + c &lt;= 40 and b + 2*c &lt;= 60 and c &lt;= 20
+print([is_feasible(*p) for p in [(10, 10), (15, 15), (10, 20)]])   # [True, False, True]</code></pre></div></details></div>
+
+<div class="card"><h4>Task 2: Formulate a loan-officer staffing problem (10 min)</h4>
+<p><em>A bank's loan centre processes home loans (3 officer-hours each, ₹4,000 fee income) and personal loans (1 officer-hour each, ₹1,500). This week there are 240 officer-hours. Compliance can review at most 100 files. At least 30 home-loan applications are already promised a decision this week. Maximize fee income.</em> Write variables, objective and constraints with units, then solve.</p>
+<details><summary>Show solution</summary><div class="answer">
+<div class="formula">h, p = home and personal loans processed this week
+maximize 4000h + 1500p                (₹)
+3h + p ≤ 240                          (officer-hours)
+h + p ≤ 100                           (compliance reviews, files)
+h ≥ 30                                (promised decisions)
+h, p ≥ 0</div>
+<pre><code>m = pulp.LpProblem("loans", pulp.LpMaximize)
+h = pulp.LpVariable("home", lowBound=0); p = pulp.LpVariable("personal", lowBound=0)
+m += 4000*h + 1500*p
+m += 3*h + p &lt;= 240, "hours"; m += h + p &lt;= 100, "reviews"; m += h &gt;= 30, "promised"
+m.solve(pulp.PULP_CBC_CMD(msg=0)); print(h.value(), p.value(), pulp.value(m.objective))
+# 70.0 30.0 325000.0</code></pre>
+<p>Both hours and reviews bind: 3·70 + 30 = 240 and 70 + 30 = 100. Profit per officer-hour is ₹1,333 for home vs ₹1,500 for personal, but personal loans burn compliance reviews faster per rupee, so the optimum mixes both. That's exactly the kind of trade-off LP resolves.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Formulate (don't solve yet) three problems (10 min)</h4>
+<p>For each, write variables, objective and constraints, and say whether it's LP, MILP or NLP.</p>
+<ol>
+<li>A bank chooses how many ATMs (0–3) to place in each of 5 neighbourhoods, with a budget, to maximize covered population.</li>
+<li>A treasury allocates ₹100 Cr across 4 bonds to maximize yield, with duration and rating limits.</li>
+<li>An investor chooses portfolio weights to minimize variance wᵀΣw subject to expected return ≥ 8%.</li>
+</ol>
+<details><summary>Show solution</summary><div class="answer">
+<ol>
+<li><strong>MILP.</strong> aᵢ ∈ {0,1,2,3} ATMs in neighbourhood i (integer). Maximize Σ coverageᵢ·aᵢ (or a concave tiered coverage). Constraint Σ costᵢ·aᵢ ≤ budget. Integer because 0.4 of an ATM isn't meaningful.</li>
+<li><strong>LP.</strong> xⱼ = ₹ Cr in bond j ≥ 0. Maximize Σ yieldⱼ·xⱼ. Σxⱼ = 100; Σ durationⱼ·xⱼ ≤ D·100 (weighted-average duration limit, linear form); Σ over low-rated bonds xⱼ ≤ 20; per-issuer caps.</li>
+<li><strong>NLP (convex quadratic program).</strong> Variance wᵀΣw is quadratic. Constraints Σwᵢ = 1, μᵀw ≥ 0.08, w ≥ 0 are linear. Convex, so solvable to global optimality, but not an LP.</li>
+</ol></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "Three parts of an optimization problem?" (2) "Feasible vs optimal?" (3) "Why is 'maximize revenue and minimize cost' ill-posed, and the three fixes?"</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. What's operations research? How is it different from ML?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Operations research is about making the best decision under constraints using mathematical models: you define decision variables, an objective, and constraints, and a solver finds the optimal decision. ML is predictive: it learns patterns from data to estimate what will happen. OR is prescriptive: it decides what to do given those estimates and the business rules. They're complementary. In a typical pipeline, an ML model forecasts demand, and those forecasts become parameters in an optimization model that allocates capacity or budget. ML quality is measured on held-out data; an optimizer is exactly optimal for the model you wrote, so the risk shifts to whether the model captures the real rules and whether the inputs (like forecasts) are good.</p></div></details></div>
+
+<div class="q"><strong>2. Define decision variable, objective, and constraint with an example.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Take a bank splitting a ₹10 Cr lending budget across home, personal and SME loans. The <strong>decision variables</strong> are the amounts lent in each product, x_H, x_P, x_S, which the solver chooses. The <strong>objective</strong> is the single quantity to optimize: maximize expected interest income, 0.085x_H + 0.14x_P + 0.11x_S. The <strong>constraints</strong> are the rules: total lending ≤ 10, risk-weighted assets ≤ a cap, maybe personal loans ≤ 30% of the book, and all amounts ≥ 0. The returns, risk weights and budget are <strong>parameters</strong>: fixed inputs, not decisions.</p></div></details></div>
+
+<div class="q"><strong>3. What makes a solution infeasible?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A solution is infeasible if it violates at least one constraint. A whole <em>problem</em> is infeasible when no solution satisfies all constraints at once, i.e. the feasible region is empty. That usually means contradictory requirements, for example contract minimums that add up to more than vessel capacity, or a demand upper bound below a commitment lower bound. In practice it's almost always a data or modelling issue, not "the business is impossible": a forecast came in unusually low, a capacity value is in the wrong unit, or a constraint has the wrong sign. You debug it by relaxing constraints one at a time, or adding penalised slack variables to find which constraints conflict.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) When would you use an optimizer rather than a simple rule like "fill the highest-margin product first"?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A greedy rule is optimal only when there's one binding resource. Once there are several interacting constraints (total capacity, reefer plugs, weight, contract minimums, port limits) the highest-margin product may consume a scarce secondary resource that's worth more elsewhere. The LP weighs all of these at once and also produces shadow prices, which tell you what each resource is worth. I'd still compare against the greedy rule as a baseline; if the LP's uplift is tiny, the simpler rule might be the better operational choice.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> Is (x = 3, y = 4) feasible for x + y ≤ 6, x ≥ 0, y ≥ 0?
+<details><summary>Answer</summary><div class="answer">No. 3 + 4 = 7 &gt; 6, so it violates x + y ≤ 6, even though it satisfies both non-negativity constraints. One violated constraint is enough to make a point infeasible.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Give an example of a constraint that makes a problem nonlinear.
+<details><summary>Answer</summary><div class="answer">Any product, power or non-linear function of variables: x·y ≤ 100 (e.g. price × quantity when both are decisions), x² + y² ≤ 25, or log(x) ≥ 2. Note that a ratio constraint like x/(x+y) ≤ 0.3 looks nonlinear but can be linearised: x ≤ 0.3(x+y), i.e. 0.7x − 0.3y ≤ 0 (valid since x + y &gt; 0). Fixed costs and "either/or" rules make a problem <em>integer</em> (MILP), which is different from nonlinear.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> "We want to maximize revenue and minimize cost." Why is this ill-posed as a single LP, and how do you fix it?
+<details><summary>Answer</summary><div class="answer">An LP optimizes one objective. The two goals conflict (more revenue usually needs more cost), so "best" isn't defined until you say how to trade them off. Fixes: (1) maximize profit = revenue − cost, if both are in rupees; (2) a weighted sum if units differ; (3) the ε-constraint method: minimize cost subject to revenue ≥ target, solved for several targets to show the trade-off curve to the business.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Predictive vs prescriptive analytics?
+<details><summary>Answer</summary><div class="answer">Predictive answers "what will happen?" (ML forecasts, risk scores). Prescriptive answers "what should we do?" (optimization, decision rules), usually taking predictions as inputs. Descriptive ("what happened?") comes first. Example: forecast next week's bookings (predictive), then decide how much capacity to give each product (prescriptive).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Bakery model (2b + c ≤ 40, b + 2c ≤ 60, c ≤ 20, profit 30b + 50c). What's the profit and the slack in each constraint at (b, c) = (5, 20)?
+<details><summary>Answer</summary><div class="answer">Profit = 150 + 1,000 = ₹1,150. Flour: 10 + 20 = 30, slack 10. Oven: 5 + 40 = 45, slack 15. Cake: 20, slack 0. Feasible but not optimal: the spare 10 kg of flour could make 5 more bread batches (+₹150, reaching ₹1,300).</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A colleague's LP for branch staffing recommends 37.6 tellers at one branch. What happened, and what do you do?
+<details><summary>Answer</summary><div class="answer">The variable was continuous, so the LP returned a fractional value. If fractions are meaningless (people), make the variable integer (MILP). Simply rounding can break constraints or lose optimality (Day 41). For large numbers (e.g. 3,742.6 TEU), rounding is usually fine and the LP is preferred for speed.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://en.wikipedia.org/wiki/Operations_research">Wikipedia: Operations research</a> <span class="src">(the "Problems addressed" list shows the range of applications)</span></li>
+<li><a href="https://developers.google.com/optimization/introduction">Google OR-Tools: About optimization</a> <span class="src">(short, clear intro to variables, objectives and constraints)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Linear_programming">Wikipedia: Linear programming</a> <span class="src">(read "History" and "Uses"; the diet problem story is there)</span></li>
+<li><a href="https://coin-or.github.io/pulp/">PuLP documentation</a> <span class="src">(the "Optimisation Concepts" page and the first case study)</span></li>
+<li><a href="https://ocw.mit.edu/courses/15-053-optimization-methods-in-management-science-spring-2013/">MIT OCW 15.053: Optimization Methods in Management Science</a> <span class="src">(lecture notes 1–2 on formulation)</span></li>
+</ul>
+
+<div class="pager"><a href="day-37.html">← Day 37: Time-series forecasting</a><a href="day-39.html">Day 39: Formulating linear programs →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 38 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

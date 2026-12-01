@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 11 · MLE &amp; MAP: where loss functions come from</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-12.html">Day 12 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 2 · Probability &amp; statistics · Week 2</p>
+<h1>Day 11: MLE &amp; MAP: where loss functions come from</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Estimation theory</span><span class="pill">Links to: MSE, log loss, L1/L2 regularization, XGBoost objectives</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="11"> Mark Day 11 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: likelihood, MLE, log-likelihood, MSE and cross-entropy as MLE, MAP, priors as regularization</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: CLT, standard error, Var rules (Day 10 flashcards)</td></tr>
+<tr><td>50 min</td><td>Read and <em>re-derive on paper</em>: the coin MLE, MSE from Gaussian noise, log loss from Bernoulli, ridge from a Gaussian prior</td></tr>
+<tr><td>30 min</td><td>Practice tasks 1–4</td></tr>
+<tr><td>15 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>The difference between probability and likelihood.</li>
+<li>Maximum likelihood estimation, and why we minimize the <em>negative log</em>-likelihood.</li>
+<li>That MSE is MLE under Gaussian noise and log loss (cross-entropy) is MLE under a Bernoulli model.</li>
+<li>MAP = MLE + a prior, and that L2 regularization is a Gaussian prior while L1 is a Laplace prior.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+<p>Today answers a question most practitioners never ask: <em>why</em> those loss functions? Why squared error for regression and log loss for classification, and why add λ‖w‖²? The answer is one idea, maximum likelihood, plus one extension, priors. Once you see it, you can derive the right loss for any new problem (counts, durations, quantiles) instead of memorizing.</p>
+
+<h3>1. Probability vs likelihood</h3>
+<p>Same formula, different question.</p>
+<ul>
+<li><strong>Probability:</strong> the parameters are fixed and known, the data is unknown. "If the coin has p = 0.5, how probable is 7 heads in 10 flips?"</li>
+<li><strong>Likelihood:</strong> the data is fixed (you observed it), the parameters are unknown. "Given 7 heads in 10 flips, how plausible is p = 0.5 compared with p = 0.7?"</li>
+</ul>
+<div class="formula">Likelihood:  L(θ) = P(data | θ)         viewed as a function of θ, with the data held fixed</div>
+<p>For the coin with k = 7 heads in n = 10 independent flips:</p>
+<div class="formula">L(p) = p⁷ (1 − p)³         (the binomial coefficient C(10,7) doesn't depend on p, so we drop it)
+
+L(0.5) = 0.5¹⁰           ≈ 0.000977
+L(0.7) = 0.7⁷ · 0.3³      ≈ 0.002224
+L(0.9) = 0.9⁷ · 0.1³      ≈ 0.000478</div>
+<p>p = 0.7 makes the observed data about 2.3 times as probable as p = 0.5 does. That's a comparison of plausibility.</p>
+<div class="warn"><strong>A likelihood is not a probability distribution over θ.</strong> L(p) doesn't integrate to 1 over p, and "L(0.7) = 0.0022" does not mean "there's a 0.22% chance p = 0.7". To get a probability <em>for the parameter</em>, you need a prior and Bayes' theorem, which is exactly what MAP and Bayesian inference do (section 6).</div>
+
+<h3>2. Maximum likelihood estimation (MLE)</h3>
+<p><strong>MLE:</strong> choose the parameter value that makes the observed data most probable.</p>
+<div class="formula">θ̂_MLE = argmax_θ  L(θ) = argmax_θ  Π P(xᵢ | θ)       (for independent observations)</div>
+<p><strong>Intuition:</strong> you're a detective choosing the explanation under which what you saw is least surprising.</p>
+<p><strong>The coin, solved.</strong> Maximize p⁷(1 − p)³. Take logs (section 3 explains why), differentiate, and set to zero:</p>
+<div class="formula">ℓ(p) = 7 log p + 3 log(1 − p)
+dℓ/dp = 7/p − 3/(1 − p) = 0   ⇒   7(1 − p) = 3p   ⇒   p̂ = 7/10 = 0.7
+
+In general: p̂_MLE = k/n         (the sample proportion)</div>
+<p>MLE often gives the "obvious" estimator, which is reassuring. Two more standard results:</p>
+<ul>
+<li><strong>Poisson rate:</strong> the MLE of λ is the sample mean. Daily chargebacks of 2, 4, 3, 0, 1 give λ̂ = 2.0.</li>
+<li><strong>Normal mean and variance:</strong> μ̂ = x̄ and σ̂² = (1/n)Σ(xᵢ − x̄)². The MLE variance divides by n, not n − 1, so it's slightly biased low. For x = [4, 6, 5, 7, 3]: σ̂²_MLE = 2.0, while the unbiased sample variance is 2.5. NumPy's <code>np.var</code> defaults to ddof=0 (the MLE); pandas' <code>.var()</code> defaults to ddof=1.</li>
+</ul>
+<p><strong>Properties</strong> worth naming in an interview: under standard conditions, MLE is <em>consistent</em> (converges to the true value as n grows), <em>asymptotically normal</em> (so you get standard errors and CIs for free, which is what statsmodels reports for logistic regression coefficients), and <em>asymptotically efficient</em> (lowest variance among well-behaved estimators for large n). With small samples it can be badly off: 0 defaults in 20 loans gives PD̂ = 0, which no risk team would accept. That's the motivation for MAP.</p>
+
+<h3>3. Why the log, and why negative</h3>
+<p>We almost always maximize the <strong>log-likelihood</strong> ℓ(θ) = log L(θ), or equivalently minimize the <strong>negative log-likelihood</strong> (NLL):</p>
+<div class="formula">ℓ(θ) = Σ log P(xᵢ | θ)          NLL(θ) = −Σ log P(xᵢ | θ)</div>
+<ol>
+<li><strong>Same answer.</strong> log is strictly increasing, so the θ that maximizes L also maximizes log L.</li>
+<li><strong>Products become sums.</strong> The likelihood of 1 million independent observations is a product of 1 million numbers below 1. In floating point that underflows to exactly 0.0 (0.5¹⁰⁷⁵ is already below the smallest double). Sums of logs are numerically stable.</li>
+<li><strong>Sums are easy to differentiate and to average.</strong> The gradient of a sum is a sum of per-example gradients, which is what makes mini-batch SGD possible.</li>
+<li><strong>Nice shapes.</strong> For exponential-family models (normal, Bernoulli, Poisson), the log-likelihood is concave in the natural parameters, so the NLL is convex: one global minimum.</li>
+<li><strong>Negative</strong> because optimization libraries and deep-learning frameworks <em>minimize</em> by convention. Maximizing ℓ = minimizing −ℓ. Dividing by n (the mean NLL) doesn't change the minimizer and keeps the scale independent of dataset size.</li>
+</ol>
+<p>For the coin: NLL(0.5) = 6.93, NLL(0.7) = 6.11, NLL(0.9) = 7.65. The minimum is at 0.7.</p>
+
+<h3>4. MSE is MLE under Gaussian noise</h3>
+<p>Assume a regression model where the target is a prediction plus Gaussian noise:</p>
+<div class="formula">yᵢ = f(xᵢ; w) + εᵢ,      εᵢ ~ Normal(0, σ²)  independent
+⇒  P(yᵢ | xᵢ, w) = (1/(σ√(2π))) · exp(−(yᵢ − f(xᵢ; w))² / (2σ²))</div>
+<p>Take the negative log and sum over the data:</p>
+<div class="formula">NLL(w) = Σ [ (yᵢ − f(xᵢ; w))² / (2σ²) + log(σ√(2π)) ]
+       = (1/(2σ²)) · Σ (yᵢ − f(xᵢ; w))²  +  constant (doesn't depend on w)</div>
+<p>With σ fixed, minimizing the NLL over w is <em>exactly</em> minimizing the sum of squared errors. So <strong>least squares = maximum likelihood with Gaussian noise</strong>. That's the deep reason linear regression uses squared error.</p>
+<p>What follows from this:</p>
+<ul>
+<li>MSE implicitly assumes errors are symmetric, have constant variance, and have light tails. Squared error punishes a residual of 10 a hundred times more than a residual of 1, so outliers dominate the fit.</li>
+<li>Assume <strong>Laplace</strong> noise (heavier tails) and the same derivation gives <strong>absolute error (MAE)</strong>, whose minimizer is the median. That's why MAE is robust to outliers.</li>
+<li>Assume Poisson-distributed counts and you get the Poisson deviance (XGBoost <code>count:poisson</code>, sklearn <code>PoissonRegressor</code>), better for "number of transactions next month" than MSE.</li>
+</ul>
+
+<h3>5. Cross-entropy (log loss) is MLE under a Bernoulli model</h3>
+<p>For binary classification, model the label as a Bernoulli draw whose probability is the model's output: yᵢ ~ Bernoulli(pᵢ) with pᵢ = σ(w·xᵢ) for logistic regression (σ is the sigmoid). A Bernoulli PMF can be written compactly as:</p>
+<div class="formula">P(yᵢ | pᵢ) = pᵢ^yᵢ · (1 − pᵢ)^(1 − yᵢ)         (gives pᵢ if y = 1, and 1 − pᵢ if y = 0)
+
+NLL = −Σ [ yᵢ log pᵢ + (1 − yᵢ) log(1 − pᵢ) ]      ← binary cross-entropy / log loss</div>
+<p>That's exactly the loss logistic regression, XGBoost's <code>binary:logistic</code>, and PyTorch's <code>BCEWithLogitsLoss</code> minimize. For K classes, the categorical distribution gives <strong>categorical cross-entropy</strong>, −Σ log p(correct class), used in softmax classifiers like Banking77 intent models and in LLM next-token training.</p>
+<p><strong>Worked numbers.</strong> True label y = 1. If the model says p = 0.9, the loss is −log 0.9 ≈ 0.105. If it says p = 0.1, the loss is −log 0.1 ≈ 2.303. Confident wrong answers are punished very hard. Predicting 0.5 always costs log 2 ≈ 0.693 per example, which is a handy baseline for balanced data.</p>
+<div class="tip"><strong>Why not MSE for classification?</strong> (1) It's not the likelihood of a Bernoulli, so the predicted probabilities aren't fitted as probabilities. (2) With a sigmoid output, MSE is non-convex in w and its gradient vanishes when the model is confidently wrong, so learning stalls exactly when it should be fastest. Log loss's gradient with respect to the logit is simply (p − y), which stays large when the error is large.</div>
+<p><strong>Why log loss gives calibrated probabilities:</strong> it's a <em>proper scoring rule</em>, minimized in expectation by predicting the true probability. That's why logistic regression outputs tend to be well calibrated, and why calibration matters for PD models (Day 19).</p>
+
+<h3>6. MAP: MLE plus a prior</h3>
+<p><strong>Maximum a posteriori (MAP)</strong> estimation uses Bayes' theorem from Day 8 on the parameters themselves:</p>
+<div class="formula">P(θ | data) = P(data | θ) · P(θ) / P(data)
+posterior   ∝  likelihood × prior
+
+θ̂_MAP = argmax_θ [ log P(data | θ) + log P(θ) ]
+      = argmin_θ [ NLL(θ) − log P(θ) ]</div>
+<p>P(data) doesn't depend on θ, so it drops out. The prior encodes what you believe before seeing data. MAP picks the single most probable θ under the posterior (the mode).</p>
+<p><strong>The coin with a Beta prior.</strong> A Beta(α, β) prior on p has density ∝ p^(α−1)(1 − p)^(β−1). Multiply by the likelihood p^k(1 − p)^(n−k):</p>
+<div class="formula">posterior ∝ p^(k + α − 1) (1 − p)^(n − k + β − 1)     ← another Beta: Beta(k + α, n − k + β)
+
+p̂_MAP = (k + α − 1) / (n + α + β − 2)
+posterior mean = (k + α) / (n + α + β)</div>
+<p>The prior acts like <strong>pseudo-observations</strong>: Beta(α, β) is roughly "α − 1 extra heads and β − 1 extra tails" for the mode. Worked examples:</p>
+<div class="table-wrap"><table>
+<tr><th>Data</th><th>Prior</th><th>MLE</th><th>MAP</th></tr>
+<tr><td>7 heads / 10</td><td>Beta(2, 2) (mild belief p ≈ 0.5)</td><td>0.700</td><td>(7+1)/(10+2) = 0.667</td></tr>
+<tr><td>70 heads / 100</td><td>Beta(2, 2)</td><td>0.700</td><td>71/102 ≈ 0.696</td></tr>
+<tr><td>7 / 10</td><td>Beta(20, 20) (strong belief p ≈ 0.5)</td><td>0.700</td><td>26/48 ≈ 0.542</td></tr>
+<tr><td>700 / 1000</td><td>Beta(20, 20)</td><td>0.700</td><td>719/1038 ≈ 0.693</td></tr>
+<tr><td>0 defaults / 20 loans</td><td>Beta(2, 50) (portfolio PD around 2%)</td><td>0.000</td><td>1/70 ≈ 0.014</td></tr>
+</table></div>
+<p>The pattern: <strong>with little data the prior matters; with lots of data the likelihood dominates and MAP → MLE.</strong> The last row is a real banking use: estimating default rates for a small new segment by borrowing strength from the portfolio average. This is "shrinkage", also used in credibility weighting, target encoding with smoothing (Day 26's CatBoost does a version of this), and empirical Bayes.</p>
+
+<h3>7. Regularization is a prior</h3>
+<p>Put a prior on the weights of a linear model, and the MAP objective becomes a regularized loss.</p>
+<p><strong>Gaussian prior → L2 (ridge).</strong> Assume each wⱼ ~ Normal(0, τ²) independently: "weights are probably small and centred on zero".</p>
+<div class="formula">−log P(w) = Σⱼ wⱼ² / (2τ²) + const
+
+MAP objective = (1/(2σ²)) Σ (yᵢ − w·xᵢ)² + (1/(2τ²)) ‖w‖₂²
+multiply by 2σ²:  Σ (yᵢ − w·xᵢ)² + λ ‖w‖₂²        with λ = σ²/τ²</div>
+<p>That's ridge regression. A <strong>tighter prior</strong> (smaller τ, stronger belief that weights are near 0) means <strong>larger λ</strong>, more shrinkage. Noisier data (larger σ) also means larger λ: when data is less trustworthy, lean more on the prior.</p>
+<p><strong>Laplace prior → L1 (lasso).</strong> Assume wⱼ ~ Laplace(0, b), density ∝ exp(−|wⱼ|/b). Then −log P(w) = Σ|wⱼ|/b + const, giving the L1 penalty λ‖w‖₁. The Laplace density has a sharp peak at exactly 0, which puts a lot of prior belief on "this weight is exactly zero". That's why L1 produces sparse models (feature selection). Day 17 shows the geometric picture: the diamond-shaped constraint region has corners on the axes.</p>
+<div class="table-wrap"><table>
+<tr><th>Modelling assumption</th><th>Loss / penalty you get</th><th>Where you see it</th></tr>
+<tr><td>Gaussian noise</td><td>MSE</td><td>Linear regression, <code>reg:squarederror</code></td></tr>
+<tr><td>Laplace noise</td><td>MAE</td><td><code>reg:absoluteerror</code>, robust forecasting</td></tr>
+<tr><td>Bernoulli label</td><td>Binary cross-entropy</td><td>Logistic regression, <code>binary:logistic</code></td></tr>
+<tr><td>Categorical label</td><td>Categorical cross-entropy</td><td>Softmax classifiers, LLM pretraining</td></tr>
+<tr><td>Poisson count</td><td>Poisson deviance</td><td><code>count:poisson</code>, claims/transactions per period</td></tr>
+<tr><td>Gaussian prior on w</td><td>L2 penalty λ‖w‖₂²</td><td>Ridge, weight decay, XGBoost <code>reg_lambda</code></td></tr>
+<tr><td>Laplace prior on w</td><td>L1 penalty λ‖w‖₁</td><td>Lasso, XGBoost <code>reg_alpha</code></td></tr>
+</table></div>
+<div class="note"><strong>sklearn's knobs map to λ differently.</strong> <code>Ridge(alpha=λ)</code> and <code>Lasso(alpha=λ)</code> use λ directly (Lasso divides the squared error by 2n). <code>LogisticRegression(C=...)</code> uses C = 1/λ, so a <em>smaller</em> C means <em>stronger</em> regularization. Its default is L2 with C = 1.0, so sklearn's logistic regression is MAP with a Gaussian prior unless you set <code>C=np.inf</code>. In scikit-learn ≥1.8, choose L1 with <code>l1_ratio=1</code> (and a solver like <code>"saga"</code> or <code>"liblinear"</code>) instead of the older <code>penalty="l1"</code>, which is deprecated.</div>
+
+<h3>8. MLE vs MAP vs full Bayesian, and when to use which</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>MLE</th><th>MAP</th><th>Full Bayesian</th></tr>
+<tr><td>Output</td><td>One point estimate</td><td>One point estimate (posterior mode)</td><td>A whole posterior distribution</td></tr>
+<tr><td>Uses a prior?</td><td>No</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Small data</td><td>Overfits, extreme estimates (0%, 100%)</td><td>Shrinks toward the prior; stable</td><td>Stable, and gives honest uncertainty</td></tr>
+<tr><td>Large data</td><td>Great</td><td>≈ MLE</td><td>≈ MLE, with tight posterior</td></tr>
+<tr><td>Cost</td><td>Optimization</td><td>Optimization</td><td>Sampling (MCMC) or variational inference</td></tr>
+<tr><td>ML equivalent</td><td>Unregularized loss</td><td>Regularized loss</td><td>Bayesian models, ensembles as approximations</td></tr>
+</table></div>
+<div class="warn"><strong>Interview trap / project connection: Artemis XGBoost.</strong> An interviewer may ask "what loss did your XGBoost minimize, and why?" For multi-class email routing the objective is <code>multi:softprob</code>, which is categorical cross-entropy: the MLE of a categorical model over the label classes. Its <code>reg_lambda</code> (L2, default 1) and <code>reg_alpha</code> (L1, default 0) on leaf weights are Gaussian and Laplace priors in this language. A strong answer also mentions that because cross-entropy is a proper scoring rule, the output probabilities can be used for confidence thresholds (route low-confidence emails to a human), but you should check calibration first, since boosting with many rounds can push probabilities toward the extremes.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week02/day11_mle_map.ipynb</code>.</p>
+
+<div class="card"><h4>Task 1: Coin MLE by grid search (10 min)</h4>
+<p>Data: 7 heads in 10 flips. Evaluate the log-likelihood on a grid of p from 0.001 to 0.999, plot it, and find the argmax. Also show that the raw likelihood of 2,000 flips underflows while the log-likelihood doesn't.</p>
+<pre><code>import numpy as np, matplotlib.pyplot as plt
+k, n = 7, 10
+p = np.linspace(0.001, 0.999, 999)
+loglik = ...            # k log p + (n-k) log(1-p)
+print("MLE ≈", ...)
+
+# underflow demo
+flips = np.random.default_rng(0).random(2000) &lt; 0.7
+print(np.prod(np.where(flips, 0.7, 0.3)))          # ?
+print(np.sum(np.log(np.where(flips, 0.7, 0.3))))   # ?</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>loglik = k*np.log(p) + (n-k)*np.log(1-p)
+print("MLE ≈", p[np.argmax(loglik)])      # 0.7
+plt.plot(p, loglik); plt.axvline(0.7, ls="--"); plt.ylim(-20, 0); plt.show()</code></pre>
+<p>The product prints <code>0.0</code> (underflow); the sum of logs prints a finite number around −1,227. That's reason #2 for logs.</p></div></details></div>
+
+<div class="card"><h4>Task 2: MAP with a Beta prior, small vs large n (15 min)</h4>
+<p>True p = 0.7. Use a Beta(20, 20) prior (strong belief in 0.5). For n in [5, 10, 30, 100, 1000, 10000], simulate flips, then compute the MLE and MAP. Plot both vs n on a log x-axis with a line at 0.7. Then plot the prior and the posterior for n = 10 and n = 1000 using <code>scipy.stats.beta</code>.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from scipy import stats
+rng = np.random.default_rng(1)
+a, b, true_p = 20, 20, 0.7
+ns = [5, 10, 30, 100, 1000, 10000]
+mle, mapv = [], []
+for n in ns:
+    k = (rng.random(n) &lt; true_p).sum()
+    mle.append(k / n)
+    mapv.append((k + a - 1) / (n + a + b - 2))
+plt.semilogx(ns, mle, "o-", label="MLE"); plt.semilogx(ns, mapv, "s-", label="MAP")
+plt.axhline(true_p, ls="--", c="k"); plt.legend(); plt.show()
+
+grid = np.linspace(0, 1, 500)
+plt.plot(grid, stats.beta(a, b).pdf(grid), label="prior Beta(20,20)")
+for n in (10, 1000):
+    k = int(0.7 * n)
+    plt.plot(grid, stats.beta(a + k, b + n - k).pdf(grid), label=f"posterior n={n}")
+plt.legend(); plt.show()</code></pre>
+<p>At n = 10 the MAP sits around 0.54, pulled strongly toward 0.5; by n = 1000 it's about 0.68 (the MLE there is 0.683 with this seed). The n = 1000 posterior is a narrow spike near 0.7: data has overwhelmed the prior.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Linear regression as MLE (10 min)</h4>
+<p>Generate y = 3 + 2x + Gaussian noise. Fit w by minimizing the Gaussian NLL with <code>scipy.optimize.minimize</code> (parameters: intercept, slope, log σ), and compare with <code>LinearRegression</code>.</p>
+<pre><code>from scipy.optimize import minimize
+from sklearn.linear_model import LinearRegression
+rng = np.random.default_rng(2)
+x = rng.uniform(0, 10, 200); y = 3 + 2*x + rng.normal(0, 1.5, 200)
+
+def nll(params):
+    b0, b1, log_sigma = params
+    ...
+
+res = minimize(nll, x0=[0, 0, 0])
+print(res.x[:2], np.exp(res.x[2]))
+lr = LinearRegression().fit(x.reshape(-1, 1), y); print(lr.intercept_, lr.coef_)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def nll(params):
+    b0, b1, log_sigma = params
+    sigma = np.exp(log_sigma)                 # optimize log σ so σ stays positive
+    resid = y - (b0 + b1*x)
+    return np.sum(resid**2) / (2*sigma**2) + len(y)*np.log(sigma) + 0.5*len(y)*np.log(2*np.pi)</code></pre>
+<p>The intercept and slope match <code>LinearRegression</code> to about 4 decimals, and σ̂ ≈ 1.58 (true value 1.5). σ̂ is the MLE, so it equals √(SSE/n), slightly below the usual √(SSE/(n−2)).</p></div></details></div>
+
+<div class="card"><h4>Task 4: Ridge = MAP with a Gaussian prior (10 min)</h4>
+<p>On a small noisy dataset (n = 30, 10 features, only 2 truly non-zero), compare coefficients from <code>LinearRegression</code>, <code>Ridge(alpha=10)</code>, and <code>Lasso(alpha=0.3)</code>. Which shrinks everything? Which sets coefficients to exactly zero?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.linear_model import Ridge, Lasso
+rng = np.random.default_rng(4)
+X = rng.normal(size=(30, 10))
+w_true = np.array([3, -2, 0, 0, 0, 0, 0, 0, 0, 0])
+y = X @ w_true + rng.normal(0, 2, 30)
+for m in (LinearRegression(), Ridge(alpha=10), Lasso(alpha=0.3)):
+    print(type(m).__name__.ljust(16), np.round(m.fit(X, y).coef_, 2))</code></pre>
+<p>OLS gives noisy non-zero values for the 8 irrelevant features. Ridge (Gaussian prior) shrinks all of them toward zero but rarely to exactly zero. Lasso (Laplace prior) sets several to exactly 0.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: "MSE comes from which likelihood?", "MAP formula for a coin with a Beta(α, β) prior", "L1 ↔ which prior? L2 ↔ which prior?".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Why do we minimize negative log-likelihood?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>MLE picks parameters that make the observed data most probable. For independent data the likelihood is a product of per-example probabilities. Taking the log doesn't change the argmax, because log is monotonic, but turns the product into a sum, which avoids numerical underflow, gives per-example gradients we can average for SGD, and for common models makes the objective convex. We negate it because optimizers minimize by convention, and usually average it so the scale doesn't depend on n. The result is the standard losses: NLL under a Bernoulli model is log loss, under a categorical model it's cross-entropy, and under Gaussian noise it's MSE up to constants.</p></div></details></div>
+
+<div class="q"><strong>2. Connect MSE to MLE.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Assume y = f(x; w) + ε with ε ~ N(0, σ²) independent. The likelihood of each point is a Gaussian density in the residual, and its negative log is (y − f(x))²/(2σ²) plus a constant. Summing and dropping constants, maximizing the likelihood over w is the same as minimizing the sum of squared residuals. So least squares is MLE under Gaussian, constant-variance noise. This tells you when MSE is a poor choice: heavy-tailed noise (use MAE or Huber, which correspond to Laplace or mixed noise), counts (Poisson deviance), or variance that grows with the mean (model log y or use a Gamma/Tweedie objective).</p></div></details></div>
+
+<div class="q"><strong>3. Connect L2 regularization to a Bayesian prior.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>MAP estimation maximizes log-likelihood plus log-prior. If each weight has an independent Gaussian prior N(0, τ²), the negative log-prior is ‖w‖²/(2τ²) plus a constant. Adding it to the Gaussian NLL and rescaling gives SSE + λ‖w‖² with λ = σ²/τ², which is ridge regression. So L2 says "I believe weights are small and centred on zero"; a tighter prior means a larger λ. A Laplace prior gives L1 instead, and its sharp peak at zero is why lasso produces exact zeros. Practical consequences: regularization matters most when data is scarce relative to the number of features, and it's why features must be standardized first, since the prior treats all weights on the same scale.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) A new loan product has 0 defaults in its first 40 loans. What PD would you use, and how would you justify it?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The MLE is 0%, which is clearly not credible: zero observed defaults in 40 loans is quite likely even with a true PD of 2–3% (0.98⁴⁰ ≈ 0.45). I'd use a prior from a comparable product or the portfolio, encoded as a Beta distribution with a mean near the portfolio PD and a strength (α + β) reflecting how similar the products are, then report the posterior mean and a credible interval. For example, a Beta(2, 50) prior gives a posterior Beta(2, 90), mean 2/92 ≈ 2.2%. A frequentist alternative is an upper confidence bound (the "rule of three": with zero events in n, the 95% upper bound is about 3/n = 7.5%). I'd show the sensitivity of the answer to the prior strength and update as data arrives.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> 7 heads in 10 flips. What is the MLE of p? What is the MAP estimate with a Beta(2, 2) prior?
+<details><summary>Answer</summary><div class="answer">MLE = k/n = 7/10 = <strong>0.70</strong>. MAP = (k + α − 1)/(n + α + β − 2) = (7 + 1)/(10 + 2) = 8/12 ≈ <strong>0.667</strong>. The prior acts like one extra head and one extra tail, pulling the estimate toward 0.5. (The posterior <em>mean</em> would be (7 + 2)/(10 + 4) = 9/14 ≈ 0.643; don't confuse mode and mean.)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why take the log of the likelihood?
+<details><summary>Answer</summary><div class="answer">(1) log is monotonic, so the maximizer doesn't change. (2) It turns a product of many small probabilities into a sum, avoiding floating-point underflow. (3) Sums are easy to differentiate and split into mini-batches. (4) For common models the log-likelihood is concave, so the NLL is convex and has a single global minimum.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Which loss do you get from a Bernoulli likelihood?
+<details><summary>Answer</summary><div class="answer"><strong>Binary cross-entropy (log loss):</strong> −Σ[y log p + (1 − y) log(1 − p)]. It's the negative log of the Bernoulli PMF p^y(1 − p)^(1−y).</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> You have only 20 samples. MLE or MAP? Why?
+<details><summary>Answer</summary><div class="answer"><strong>MAP</strong> (or full Bayesian), provided you have a defensible prior. With 20 samples the MLE has high variance and can give extreme values (0% default rate, huge regression weights). A prior regularizes the estimate toward sensible values; with more data its influence fades automatically. Be explicit about where the prior comes from (historical portfolio, similar products) and show sensitivity to its strength. If you have no reasonable prior, use a weak one and report wide uncertainty.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> True label y = 1. Compute the log loss for predictions p = 0.9, p = 0.5, and p = 0.1.
+<details><summary>Answer</summary><div class="answer">−ln 0.9 ≈ <strong>0.105</strong>; −ln 0.5 ≈ <strong>0.693</strong>; −ln 0.1 ≈ <strong>2.303</strong>. Going from 0.5 to 0.1 more than triples the loss: confident wrong predictions are punished hard.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> In ridge regression derived as MAP, λ = σ²/τ². What happens to λ if (a) the prior on weights is tighter, (b) the data is noisier? Interpret.
+<details><summary>Answer</summary><div class="answer">(a) Tighter prior means smaller τ², so <strong>λ increases</strong>: you believe more strongly that weights are near zero, so you shrink more. (b) Noisier data means larger σ², so <strong>λ increases</strong>: the data is less trustworthy, so you lean more on the prior. Both match intuition about when to regularize.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> In sklearn, how do you make <code>LogisticRegression</code> regularize more strongly? How do you turn regularization off?
+<details><summary>Answer</summary><div class="answer">Decrease <code>C</code> (C = 1/λ), e.g. <code>LogisticRegression(C=0.1)</code>. To turn it off, use <code>C=np.inf</code> (recommended in scikit-learn ≥1.8; older code used <code>penalty=None</code>). The default <code>C=1.0</code> is L2-regularized, i.e., MAP with a Gaussian prior, not plain MLE. That's why its coefficients differ slightly from statsmodels' <code>Logit</code>, which is unregularized MLE.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://mml-book.github.io/">Mathematics for Machine Learning</a> <span class="src">(Ch. 8.3: parameter estimation, MLE and MAP; Ch. 9.2: linear regression as MLE/MAP)</span></li>
+<li><a href="https://d2l.ai/chapter_appendix-mathematics-for-deep-learning/maximum-likelihood.html">Dive into Deep Learning: Maximum likelihood</a> <span class="src">(the whole short section, including "Numerical optimization and the negative log-likelihood")</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Maximum_a_posteriori_estimation">Wikipedia: Maximum a posteriori estimation</a> <span class="src">(the description and the relationship to MLE)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Conjugate_prior">Wikipedia: Conjugate prior</a> <span class="src">(the Beta–Binomial example and the "pseudo-observations" interpretation)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/linear_model.html">scikit-learn user guide: Linear models</a> <span class="src">(1.1.2 Ridge, 1.1.3 Lasso, and 1.1.11 Logistic regression for how C and alpha map to λ)</span></li>
+</ul>
+
+<div class="pager"><a href="day-10.html">← Day 10: Expectation, variance, correlation, CLT</a><a href="day-12.html">Day 12: Sampling &amp; confidence intervals →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 11 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

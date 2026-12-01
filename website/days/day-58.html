@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 58 · Multi-head attention &amp; transformer architectures</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-59.html">Day 59 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 9 · Transformers &amp; LLMs · Week 9</p>
+<h1>Day 58: Multi-head attention &amp; transformer architectures</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Transformers</span><span class="pill">PyTorch + HF configs</span><span class="pill">Links to: Artemis model choice, every LLM project</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="58"> Mark Day 58 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: multi-head attention, positional encoding, the transformer block, BERT vs GPT vs T5, parameter counting</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: write softmax(QKᵀ/√d_k)V from memory with shapes; why √d_k?</td></tr>
+<tr><td>50 min</td><td>Read the 6 sections. Redraw the transformer block diagram from memory at the end.</td></tr>
+<tr><td>30 min</td><td>Practice: toy transformer with/without positions, parameter counts, BERT and GPT-2 configs</td></tr>
+<tr><td>15 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Why we use several attention heads, and how split → attend → concat → project works.</li>
+<li>Why transformers need positional information, and sinusoidal vs learned vs RoPE.</li>
+<li>The transformer block end to end: MHA → add &amp; norm → FFN → add &amp; norm, and pre-norm vs post-norm.</li>
+<li>Encoder-only (BERT), decoder-only (GPT), encoder–decoder (T5/BART), and which to pick for classification, generation, and translation.</li>
+<li>How to count parameters of a block, and why BERT-base has about 110M.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Multi-head attention: several lookups in parallel</h3>
+<p><strong>Intuition.</strong> One attention head produces one set of weights per token: one opinion about "who should I look at?". But a token usually needs several kinds of context at once. In <em>"The customer disputed the charge because it was duplicated"</em>, the word "it" needs to find its referent ("charge"), while "disputed" wants its subject ("customer") and its object ("charge"). One softmax can't easily put high weight on several different relations without blurring them. So we run <strong>h heads in parallel</strong>, each with its own W_Q, W_K, W_V, and let each specialize.</p>
+<p>Analogy: a loan committee. Instead of one reviewer reading the whole file, a credit analyst, a fraud analyst, and a compliance officer each read it with their own questions, then their notes are combined into one decision.</p>
+<div class="formula">headᵢ = Attention(X·W_Qⁱ, X·W_Kⁱ, X·W_Vⁱ)          W_Qⁱ, W_Kⁱ, W_Vⁱ: d_model × d_k
+MultiHead(X) = Concat(head₁, …, head_h) · W_O         W_O: (h·d_k) × d_model
+
+Usually d_k = d_v = d_model / h</div>
+<p><strong>The key trick:</strong> each head works in a smaller space (d_k = d_model/h), so h heads together cost about the same as one big head. You don't pay h× for multiple heads; you split the same width into h slices.</p>
+<p><strong>Worked shapes</strong> for d_model = 512, h = 8, sequence length n = 10, batch B = 32:</p>
+<div class="formula">X:                       (32, 10, 512)
+Q = X·W_Q:               (32, 10, 512)           one big matrix for all heads
+split into heads:        (32, 8, 10, 64)         d_k = 512/8 = 64
+scores QKᵀ/√64:          (32, 8, 10, 10)         one 10×10 matrix per head
+weights · V:             (32, 8, 10, 64)
+concat heads:            (32, 10, 512)
+· W_O:                   (32, 10, 512)           mix information across heads</div>
+<p>The output projection W_O matters: concatenation just places head outputs side by side, and W_O lets the model combine what different heads found.</p>
+<p><strong>What heads learn in practice.</strong> Studies of BERT find positional heads (previous/next token), syntactic heads (verb → object, determiner → noun), coreference-like heads, and many "no-op" heads that attend to [SEP]. Pruning studies ("Are Sixteen Heads Really Better than One?", 2019) found many heads can be removed at test time with little loss, so heads are redundant, which is one reason models compress well.</p>
+<div class="note"><strong>Inference variants you'll hear about:</strong> <em>Multi-query attention</em> (MQA) shares one K and V across all heads, and <em>grouped-query attention</em> (GQA, used in Llama 2-70B, Llama 3, Qwen2.5) shares each K/V among a group of query heads. Queries still have h heads, but the KV cache (Day 60) shrinks by h / (number of KV heads). It's a big memory saving at generation time with small quality loss.</div>
+
+<h3>2. Positional encoding: telling attention about word order</h3>
+<p><strong>The problem.</strong> Self-attention is permutation-equivariant (you proved this on Day 57, Task 3): shuffle the input tokens and you get the same outputs, shuffled. So "the customer paid the bank" and "the bank paid the customer" would look identical apart from order, which attention ignores. For a banking assistant, who paid whom matters. We must inject position information.</p>
+<h4>Option A: sinusoidal (original transformer)</h4>
+<p>Add a fixed vector PE(pos) to each token embedding. Each pair of dimensions is a sine/cosine wave with a different frequency, like the hands of a clock running at different speeds:</p>
+<div class="formula">PE(pos, 2i)   = sin( pos / 10000^(2i/d_model) )
+PE(pos, 2i+1) = cos( pos / 10000^(2i/d_model) )</div>
+<p><strong>Worked example</strong> with d_model = 4. The frequencies are 1/10000^(0/4) = 1 for i = 0, and 1/10000^(2/4) = 1/100 for i = 1.</p>
+<div class="formula">pos = 1:  [sin 1,   cos 1,   sin 0.01,  cos 0.01] = [0.8415,  0.5403, 0.0100, 0.99995]
+pos = 2:  [sin 2,   cos 2,   sin 0.02,  cos 0.02] = [0.9093, −0.4161, 0.0200, 0.9998 ]</div>
+<p>The first pair changes fast (it distinguishes neighbours), the second pair slowly (it tracks coarse position over long ranges). A useful property: PE(pos + k) is a fixed linear function (a rotation) of PE(pos), so the model can learn to attend "k positions back". There are no parameters to learn, and in principle it extends to any length.</p>
+<h4>Option B: learned absolute positions (BERT, GPT-2)</h4>
+<p>Just an <code>nn.Embedding(max_len, d_model)</code> table: position 0 gets one learned vector, position 1 another, and so on. Simple and works well, but it <strong>can't go past max_len</strong>: BERT has 512 position slots, GPT-2 has 1,024. That's why BERT has a hard 512-token limit.</p>
+<h4>Option C: RoPE, rotary position embeddings (Llama, Qwen, Mistral)</h4>
+<p>Instead of adding a vector to the input, RoPE <em>rotates</em> each query and key (pair of dimensions by pair of dimensions) by an angle proportional to its position, inside every attention layer. The neat consequence: the dot product of a query at position m and a key at position n depends only on the <strong>relative</strong> offset m − n.</p>
+<div class="formula">2-D example, angle per position θ = 0.5 rad, q = k = [1, 0]:
+rotate q by m·θ, k by n·θ   →   q·k = cos((m − n)·θ)
+
+m = 3, n = 1:  cos(2 × 0.5) = cos(1.0) = 0.5403
+m = 5, n = 3:  cos(2 × 0.5) = 0.5403        same offset, same score</div>
+<p>Relative position is what language usually cares about ("the word two before me"), and RoPE extends to longer contexts more gracefully, especially with tricks like position interpolation. That's why most modern open LLMs use it.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Sinusoidal</th><th>Learned absolute</th><th>RoPE</th></tr>
+<tr><td>Parameters</td><td>None</td><td>max_len × d_model</td><td>None</td></tr>
+<tr><td>Where applied</td><td>Added to input embeddings</td><td>Added to input embeddings</td><td>Rotates Q and K in every layer</td></tr>
+<tr><td>Absolute or relative</td><td>Absolute (relative is learnable)</td><td>Absolute</td><td>Relative in the dot product</td></tr>
+<tr><td>Beyond training length</td><td>Defined, but quality drops</td><td>Impossible (no slot)</td><td>Better; extendable with scaling tricks</td></tr>
+<tr><td>Used by</td><td>Original transformer</td><td>BERT, GPT-2, DistilBERT</td><td>Llama, Qwen, Mistral, most modern LLMs</td></tr>
+</table></div>
+
+<h3>3. The transformer block, end to end</h3>
+<p>A transformer is a stack of identical blocks. Each block has two sub-layers: <strong>multi-head attention</strong> (tokens exchange information) and a <strong>feed-forward network</strong> (each token processes what it gathered, independently). Each sub-layer is wrapped in a residual connection and a layer norm.</p>
+<div class="formula">            (post-norm: original 2017 / BERT)               (pre-norm: GPT-2 onward, most LLMs)
+
+     x ─────────────┐                                   x ─────────────┐
+     │              │                                   │              │
+ Multi-Head Attn    │ residual                      LayerNorm          │ residual
+     │              │                                   │              │
+   (+) ◄────────────┘                               Multi-Head Attn    │
+     │                                                  │              │
+ LayerNorm                                            (+) ◄────────────┘
+     │ ─────────────┐                                   │ ─────────────┐
+     │              │                               LayerNorm          │
+ Feed-Forward       │ residual                          │              │
+     │              │                               Feed-Forward       │
+   (+) ◄────────────┘                                   │              │
+     │                                                (+) ◄────────────┘
+ LayerNorm                                              │
+     │                                                  ▼  (final LayerNorm after the last block)
+     ▼</div>
+<p>The whole model, for an encoder like BERT:</p>
+<div class="table-wrap"><table>
+<tr><th>Stage</th><th>What happens</th><th>Shape (BERT-base, 1 sentence of n tokens)</th></tr>
+<tr><td>1. Tokenize</td><td>Text → token ids (Day 59)</td><td>(n,)</td></tr>
+<tr><td>2. Embed</td><td>Token embedding + position embedding (+ segment embedding in BERT), then LayerNorm</td><td>(n, 768)</td></tr>
+<tr><td>3. Block × 12</td><td>MHA (12 heads × 64) → add &amp; norm → FFN (768→3072→768, GELU) → add &amp; norm</td><td>(n, 768) in and out</td></tr>
+<tr><td>4. Head</td><td>Classification: take [CLS] or mean-pool → linear layer. LM: linear layer to vocab size</td><td>(num_labels,) or (n, vocab)</td></tr>
+</table></div>
+
+<h4>The feed-forward network (FFN)</h4>
+<div class="formula">FFN(x) = W₂ · GELU(W₁·x + b₁) + b₂          W₁: d_model → 4·d_model,  W₂: 4·d_model → d_model</div>
+<p>Attention <em>mixes</em> information across tokens but is mostly a weighted average, which is a fairly linear operation. The FFN is applied to each token position separately and adds non-linear processing: it transforms what the token gathered. It holds about two-thirds of each block's parameters, and research suggests FFN layers act like key-value memories that store a lot of the model's factual knowledge. Modern LLMs often use a gated variant (SwiGLU) instead of plain GELU.</p>
+
+<h4>Residual connections</h4>
+<p>Each sub-layer computes <code>x + Sublayer(x)</code> instead of <code>Sublayer(x)</code>. Two reasons, both from Day 47:</p>
+<ul>
+<li><strong>Gradient highway.</strong> The derivative of x + f(x) is 1 + f′(x), so gradients always have a direct path back to early layers. Without residuals, a 24- or 96-layer stack would barely train.</li>
+<li><strong>Refinement, not replacement.</strong> Each block only has to learn a small update to the representation. The "residual stream" picture: information flows straight through, and each block reads from it and adds to it.</li>
+</ul>
+
+<h4>Layer norm, and pre-norm vs post-norm</h4>
+<p>LayerNorm normalizes each token's vector to mean 0 and variance 1 across its features (then applies a learned scale and shift). Unlike BatchNorm it doesn't depend on the batch, which suits variable-length sequences.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Post-norm (original, BERT)</th><th>Pre-norm (GPT-2, Llama, most LLMs)</th></tr>
+<tr><td>Formula</td><td>LN(x + Sublayer(x))</td><td>x + Sublayer(LN(x))</td></tr>
+<tr><td>Residual path</td><td>Passes through LayerNorm every block</td><td>Clean identity path from input to output</td></tr>
+<tr><td>Training stability</td><td>Needs careful learning-rate warm-up; deep stacks can diverge</td><td>Much more stable for deep models</td></tr>
+<tr><td>Quality</td><td>Sometimes slightly better when it trains well</td><td>Standard choice for large models</td></tr>
+</table></div>
+<p>Many modern LLMs also use <strong>RMSNorm</strong>, a cheaper LayerNorm that skips mean-centering.</p>
+
+<h3>4. Three architecture families</h3>
+<div class="formula">ENCODER-ONLY (BERT)            DECODER-ONLY (GPT, Llama)        ENCODER–DECODER (T5, BART)
+ bidirectional attention        causal attention                 encoder: bidirectional
+ "fill in the blank"            "predict the next token"         decoder: causal + cross-attention to encoder
+
+ [CLS] the [MASK] approved      The bank approved →  the         input:  "summarize: &lt;email&gt;"
+         ↓                                                        output: "Customer requests refund"
+       "bank"</div>
+<div class="table-wrap"><table>
+<tr><th></th><th>Encoder-only</th><th>Decoder-only</th><th>Encoder–decoder</th></tr>
+<tr><td>Examples</td><td>BERT, RoBERTa, DistilBERT, DeBERTa, most sentence-embedding models</td><td>GPT-2/3/4, Llama, Qwen, Mistral, Claude</td><td>T5, FLAN-T5, BART, mBART, Marian (translation)</td></tr>
+<tr><td>Pretraining objective</td><td>Masked language modelling (MLM): predict ~15% masked tokens from both sides</td><td>Causal LM: predict the next token</td><td>Denoising / span corruption: reconstruct corrupted spans</td></tr>
+<tr><td>Attention</td><td>Every token sees every token</td><td>Each token sees only the past</td><td>Encoder full; decoder causal + cross-attention</td></tr>
+<tr><td>Best at</td><td>Classification, NER, embeddings, retrieval, reranking</td><td>Generation, chat, few-shot anything, tool use</td><td>Input → output transformations: translation, summarization</td></tr>
+<tr><td>Typical size and cost</td><td>66M–400M params; very cheap, CPU-friendly</td><td>0.5B to hundreds of B; expensive per token</td><td>60M–11B</td></tr>
+</table></div>
+<p><strong>Cross-attention</strong> in the decoder of T5: queries come from the decoder (what it's generating), while keys and values come from the encoder's output (the input it's reading). It's Bahdanau attention (Day 54) in transformer form.</p>
+<p><strong>Why decoder-only won for general LLMs:</strong> one simple objective that scales on any text, every token is a training signal (MLM trains on only ~15%), and generation can handle any task by phrasing it as text. But for high-volume classification of fixed labels, an encoder is often still the right tool: it's 10–1000× cheaper per prediction and easy to fine-tune (Day 62).</p>
+<div class="warn"><strong>Project connection, an interview trap (Artemis).</strong> Artemis used LLMs for cleaning and translation, embeddings for features, and XGBoost for classification. Expect: "Why not fine-tune BERT end to end? Or just ask GPT to classify?" A strong answer covers:
+<ul>
+<li>The embedding model is itself (almost always) an encoder-only transformer, so you were already using one, just frozen.</li>
+<li>Trade-offs of each option: cost per email, latency, the number of labelled examples per class, explainability, and how easily you can retrain when labels change.</li>
+<li>That you'd test it rather than argue it: a held-out set, the same macro-F1 metric, and a comparison table. You'll actually do this for banking77 on Day 62.</li>
+</ul></div>
+
+<h3>5. Counting parameters</h3>
+<p>Interviewers like this because it checks you really understand the shapes. For one block with model width d and FFN width 4d:</p>
+<div class="formula">Attention:  W_Q, W_K, W_V, W_O   each d × d     → 4d²   (+ 4d biases)
+FFN:        W₁: d × 4d,  W₂: 4d × d           → 8d²   (+ 4d + d biases)
+LayerNorm:  2 norms × (scale + shift) × d     → 4d
+Per block ≈ 12d²</div>
+<p><strong>Worked example 1: d_model = 512, 8 heads, FFN 2048</strong> (the original transformer base).</p>
+<div class="formula">d_k = 512 / 8 = 64
+Q, K, V, O weights: 4 × 512 × 512 = 1,048,576     (+ 4 × 512 = 2,048 biases → 1,050,624)
+FFN: 512×2048 + 2048 + 2048×512 + 512             = 2,099,712
+LayerNorms: 2 × 2 × 512                           = 2,048
+Total per encoder layer                           = 3,152,384</div>
+<p>The number of heads doesn't change the attention parameter count: 8 heads × (512 × 64) = one 512 × 512 matrix. PyTorch's <code>nn.TransformerEncoderLayer(512, 8, 2048)</code> reports exactly 3,152,384 (you'll check this in Task 2).</p>
+<p><strong>Worked example 2: BERT-base</strong> (d = 768, 12 layers, 12 heads, FFN 3072, vocab 30,522, 512 positions).</p>
+<div class="formula">Per layer: attention 4(768² + 768) = 2,362,368
+           FFN 768·3072 + 3072 + 3072·768 + 768 = 4,722,432
+           LayerNorms 4 × 768 = 3,072
+           total = 7,087,872          (≈ 12d² = 7,077,888)
+12 layers:                       85,054,464
+Token embeddings 30,522 × 768:   23,440,896
+Position 512 × 768 + segment 2 × 768 + embedding LayerNorm:  396,288
+Pooler (768 × 768 + 768):           590,592
+Total:                          109,482,240   ≈ the famous "110M"</div>
+<p>GPT-2 small has the same layer shapes but a 50,257-token vocab and 1,024 positions, and its output layer <em>shares</em> weights with the input embedding ("weight tying"), giving 124,439,808 ≈ "124M".</p>
+<div class="tip"><strong>Rule of thumb for LLMs:</strong> params ≈ 12 · n_layers · d² (plus embeddings). Llama-style 7B: 32 layers, d = 4096 → 12 × 32 × 4096² ≈ 6.4B, plus embeddings and the wider SwiGLU FFN ≈ 7B. Memory for weights: params × bytes per param, so 7B × 2 bytes (fp16) = 14 GB.</div>
+
+<h3>6. Choosing an architecture: a quick decision table</h3>
+<div class="table-wrap"><table>
+<tr><th>Task</th><th>First choice</th><th>Why</th></tr>
+<tr><td>Classify 1M support emails into 77 intents</td><td>Encoder (fine-tuned DistilBERT/RoBERTa) or embeddings + LR/XGBoost</td><td>Cheap, fast, CPU-friendly, high accuracy with a few thousand labels</td></tr>
+<tr><td>Named-entity extraction from KYC docs</td><td>Encoder with a token-classification head</td><td>Per-token labels; bidirectional context</td></tr>
+<tr><td>Semantic search over policies</td><td>Encoder embedding model (+ a cross-encoder reranker)</td><td>Bi-encoders give fixed vectors you can index</td></tr>
+<tr><td>Translate Hindi complaints to English</td><td>Encoder–decoder (Marian/mBART/NLLB) or an LLM</td><td>Seq2seq is the natural shape; LLMs are now also strong</td></tr>
+<tr><td>Draft replies, summarise, chat, tool use</td><td>Decoder-only LLM</td><td>Open-ended generation and instruction following</td></tr>
+<tr><td>Classify with only 5 examples per class</td><td>LLM zero/few-shot, or SetFit-style embeddings</td><td>Not enough data to fine-tune well</td></tr>
+</table></div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Notebook: <code>week09/day58_transformer_blocks.ipynb</code>. CPU is fine.</p>
+
+<div class="card"><h4>Task 1: Does a transformer need positions? A toy experiment (12 min)</h4>
+<p>Each sequence has 12 digits containing exactly one 7 and one 3. Label = 1 if the 7 comes <em>before</em> the 3. The <em>set</em> of tokens is identical for both labels, so only order can solve it. Train a 2-layer transformer encoder with and without a learned position embedding.</p>
+<pre><code>import torch, torch.nn as nn
+torch.manual_seed(0)
+
+def make_data(n, L=12):
+    X = torch.randint(0, 10, (n, L))
+    for i in range(n):
+        p = torch.randperm(L)[:2]
+        X[i][X[i] == 7] = 0; X[i][X[i] == 3] = 0        # remove stray 7s and 3s
+        X[i, p[0]] = 7; X[i, p[1]] = 3
+    y = ((X == 7).float().argmax(1) &lt; (X == 3).float().argmax(1)).long()
+    return X, y
+
+class Model(nn.Module):
+    def __init__(self, use_pos=True, d=64, L=12):
+        super().__init__()
+        self.tok = nn.Embedding(10, d)
+        self.pos = nn.Embedding(L, d) if use_pos else None
+        layer = nn.TransformerEncoderLayer(d_model=d, nhead=4, dim_feedforward=4*d,
+                                           dropout=0.0, batch_first=True, norm_first=True)
+        self.enc = nn.TransformerEncoder(layer, num_layers=2, enable_nested_tensor=False)
+        self.head = nn.Linear(d, 2)
+    def forward(self, x):
+        h = self.tok(x)
+        # TODO: if self.pos exists, add position embeddings for positions 0..L-1
+        h = self.enc(h)
+        return self.head(h.mean(dim=1))    # mean-pool tokens, then classify
+
+Xtr, ytr = make_data(5000); Xte, yte = make_data(1000)
+# TODO: for use_pos in [True, False]: train 15 epochs, AdamW lr=1e-3, batch 128; print test accuracy</code></pre>
+<p><strong>Expected:</strong> about 100% with positions and about 50% (coin flip) without. Takes ~5 seconds each on a laptop.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>    def forward(self, x):
+        h = self.tok(x)
+        if self.pos is not None:
+            h = h + self.pos(torch.arange(x.size(1), device=x.device))
+        h = self.enc(h)
+        return self.head(h.mean(dim=1))
+
+for use_pos in [True, False]:
+    torch.manual_seed(0)
+    m = Model(use_pos); opt = torch.optim.AdamW(m.parameters(), lr=1e-3)
+    for epoch in range(15):
+        m.train()
+        for i in range(0, len(Xtr), 128):
+            loss = nn.functional.cross_entropy(m(Xtr[i:i+128]), ytr[i:i+128])
+            opt.zero_grad(); loss.backward(); opt.step()
+    m.eval()
+    with torch.no_grad():
+        acc = (m(Xte).argmax(1) == yte).float().mean().item()
+    print(f"use_pos={use_pos}  acc={acc:.3f}  params={sum(p.numel() for p in m.parameters()):,}")
+# use_pos=True   acc=1.000  params=101,506
+# use_pos=False  acc=0.509  params=100,738</code></pre>
+<p>Without positions, attention + mean-pooling sees a bag of tokens, so it literally can't tell the classes apart. The 768-parameter difference is the 12 × 64 position table.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Count parameters per component (8 min)</h4>
+<pre><code>layer = nn.TransformerEncoderLayer(d_model=512, nhead=8, dim_feedforward=2048, batch_first=True)
+for name, p in layer.named_parameters():
+    print(f"{name:28s} {str(tuple(p.shape)):14s} {p.numel():>10,}")
+# TODO: print the total, and group into attention / FFN / norms. Compare with the formulas in section 5.</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>groups = {"attention": 0, "ffn": 0, "norm": 0}
+for name, p in layer.named_parameters():
+    key = "attention" if "self_attn" in name else "ffn" if "linear" in name else "norm"
+    groups[key] += p.numel()
+print(groups, sum(groups.values()))
+# {'attention': 1050624, 'ffn': 2099712, 'norm': 2048} 3152384</code></pre>
+<p>Note <code>self_attn.in_proj_weight</code> has shape (1536, 512): PyTorch stores W_Q, W_K, W_V stacked into one matrix for speed.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Read real model configs (10 min)</h4>
+<pre><code>from transformers import AutoConfig, AutoModel
+for name in ["bert-base-uncased", "gpt2", "distilbert-base-uncased"]:
+    cfg = AutoConfig.from_pretrained(name)
+    print(name, cfg.to_dict())   # find: layers, heads, d_model, FFN size, vocab, max positions
+
+# Then load bert-base-uncased and check the total parameter count and the share in embeddings.</code></pre>
+<p>Fill in this table in your notebook:</p>
+<div class="table-wrap"><table>
+<tr><th>Model</th><th>Layers</th><th>Heads</th><th>d_model</th><th>FFN</th><th>Vocab</th><th>Max positions</th><th>Params</th></tr>
+<tr><td>bert-base-uncased</td><td>?</td><td>?</td><td>?</td><td>?</td><td>?</td><td>?</td><td>?</td></tr>
+<tr><td>gpt2</td><td>?</td><td>?</td><td>?</td><td>?</td><td>?</td><td>?</td><td>?</td></tr>
+<tr><td>distilbert-base-uncased</td><td>?</td><td>?</td><td>?</td><td>?</td><td>?</td><td>?</td><td>?</td></tr>
+</table></div>
+<details><summary>Show solution</summary><div class="answer">
+<div class="table-wrap"><table>
+<tr><th>Model</th><th>Layers</th><th>Heads</th><th>d_model</th><th>FFN</th><th>Vocab</th><th>Max positions</th><th>Params</th></tr>
+<tr><td>bert-base-uncased</td><td>12 (<code>num_hidden_layers</code>)</td><td>12</td><td>768 (<code>hidden_size</code>)</td><td>3072 (<code>intermediate_size</code>)</td><td>30,522</td><td>512</td><td>109,482,240</td></tr>
+<tr><td>gpt2</td><td>12 (<code>n_layer</code>)</td><td>12 (<code>n_head</code>)</td><td>768 (<code>n_embd</code>)</td><td>3072 (4 × n_embd; <code>n_inner</code> is None)</td><td>50,257</td><td>1,024 (<code>n_positions</code>)</td><td>124,439,808</td></tr>
+<tr><td>distilbert-base-uncased</td><td>6 (<code>n_layers</code>)</td><td>12 (<code>n_heads</code>)</td><td>768 (<code>dim</code>)</td><td>3072 (<code>hidden_dim</code>)</td><td>30,522</td><td>512</td><td>66,362,880</td></tr>
+</table></div>
+<pre><code>m = AutoModel.from_pretrained("bert-base-uncased")
+total = sum(p.numel() for p in m.parameters())
+emb = sum(p.numel() for p in m.embeddings.parameters())
+print(f"{total:,}  embeddings share = {emb/total:.1%}")   # 109,482,240  ~21.8%</code></pre>
+<p>Notice the config key names differ by model family. That's why you read configs rather than assume.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: "Draw a pre-norm transformer block", "BERT vs GPT vs T5: objective, attention mask, best use", "Params per block ≈ 12d²: where does each part come from?"</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Why use multiple attention heads?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A single head produces one softmax distribution per token, so it has to compromise when a token needs several kinds of context at once, like its syntactic head, its coreferent, and nearby words. Multi-head attention runs h smaller heads in parallel, each with its own Q, K, V projections in a d_model/h subspace, so each can specialize in a different relation. The outputs are concatenated and mixed by an output projection. Because each head is smaller, the total cost is about the same as one full-width head. Empirically heads do specialize (positional, syntactic, coreference-like), though many are redundant and can be pruned. At inference time, variants like grouped-query attention keep many query heads but share K/V heads to shrink the KV cache.</p></div></details></div>
+
+<div class="q"><strong>2. Why do transformers need positional encoding?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Self-attention treats its input as a set: it's permutation-equivariant, so shuffling tokens just shuffles the outputs. Without position information, "customer paid bank" and "bank paid customer" are indistinguishable. We inject order either by adding position vectors to the embeddings (fixed sinusoidal, or learned like BERT and GPT-2, which hard-limits the length to the number of trained positions) or by rotary embeddings (RoPE), which rotate queries and keys so their dot product depends on relative distance. RoPE is used by most modern LLMs because relative position generalizes better and can be extended to longer contexts.</p></div></details></div>
+
+<div class="q"><strong>3. BERT vs GPT vs T5: when do you use each?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>BERT is encoder-only, trained with masked language modelling and bidirectional attention. It's best for understanding tasks with fixed outputs: classification, NER, embeddings for search, reranking. It's small and cheap enough to run at high volume on CPU. GPT-style models are decoder-only with causal attention, trained to predict the next token. They're best for open-ended generation, chat, few-shot tasks, and tool use, at a much higher cost per call. T5 and BART are encoder–decoder: the encoder reads the full input, and the decoder generates with cross-attention to it, a natural fit for input-to-output transformations like translation and summarization. In a bank I'd use an encoder for routing a million emails a day, a decoder LLM for drafting replies or extracting from messy documents, and possibly a seq2seq model for translation if cost matters.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) Walk me through one transformer block. What does each part do?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Input is a sequence of d_model vectors. In a pre-norm block: LayerNorm, then multi-head self-attention, where tokens exchange information, then add the input back (residual). Then LayerNorm, a position-wise feed-forward network (expand to 4·d_model, GELU or SwiGLU, project back), and another residual add. Attention does the cross-token mixing; the FFN does per-token non-linear processing and holds about two-thirds of the parameters. Residuals give gradients a direct path and let each block learn a small update; LayerNorm keeps activations at a stable scale. Pre-norm keeps a clean identity path, so deep stacks train stably, which is why LLMs use it; the original transformer and BERT used post-norm with warm-up.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> d_model = 512, 8 heads. What is d_k? Approximately how many parameters are in the Q, K, V, and O projections?
+<details><summary>Answer</summary><div class="answer">d_k = 512 / 8 = <strong>64</strong>. Each of W_Q, W_K, W_V, W_O is 512 × 512 = 262,144, so 4 × 262,144 = <strong>1,048,576 ≈ 1.05M</strong> weights, plus 4 × 512 = 2,048 biases if used (1,050,624). The number of heads doesn't change this: 8 heads × (512 × 64) = 512 × 512.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does the FFN do in a transformer block?
+<details><summary>Answer</summary><div class="answer">It's a two-layer MLP (d → 4d → d with GELU/SwiGLU) applied to each token position independently. Attention mixes information across tokens (mostly weighted averaging); the FFN adds non-linear transformation of each token's gathered information. It holds about 2/3 of a block's parameters (8d² of 12d²), and is thought to store much of the model's factual knowledge, acting like a key-value memory.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why are residual connections essential in deep transformers?
+<details><summary>Answer</summary><div class="answer">With y = x + f(x), the gradient is ∂y/∂x = I + ∂f/∂x, so there's always an identity path for gradients from the loss back to early layers. Without it, gradients through 12–96 stacked attention+FFN layers would shrink or explode. They also let each block learn a small refinement of a shared "residual stream" instead of rebuilding the representation, which makes optimization much easier.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> You need to classify 1M support emails a day into ~50 categories, cheaply. Encoder or decoder model? Why?
+<details><summary>Answer</summary><div class="answer">An encoder (e.g., fine-tuned DistilBERT/RoBERTa, or a frozen embedding model + logistic regression/XGBoost). The output is a fixed label, so you don't need generation. A 66M-parameter encoder does one forward pass per email and runs on CPU in milliseconds; a decoder LLM is 100–1000× more compute per email, adds latency, and has output-format risk. With labelled data per class, a fine-tuned encoder usually matches or beats zero-shot LLMs on accuracy. Use an LLM for the long tail: low-confidence emails, new categories, or generating training labels.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Using sinusoidal encoding with d_model = 4, compute PE for position 2.
+<details><summary>Answer</summary><div class="answer">Frequencies are 1 and 1/100. PE(2) = [sin 2, cos 2, sin 0.02, cos 0.02] = <strong>[0.9093, −0.4161, 0.0200, 0.9998]</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Approximately how many parameters does a 24-layer encoder with d_model = 1024 have, excluding embeddings? (FFN = 4d.)
+<details><summary>Answer</summary><div class="answer">12 · L · d² = 12 × 24 × 1024² = 12 × 24 × 1,048,576 = <strong>301,989,888 ≈ 302M</strong>. That's BERT-large's layer stack; adding ~31M for embeddings gives its well-known ~335–340M total.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> In PyTorch, which flag makes <code>nn.TransformerEncoderLayer</code> pre-norm, and which makes inputs (batch, seq, feature)?
+<details><summary>Answer</summary><div class="answer"><code>norm_first=True</code> (pre-norm; default False = post-norm) and <code>batch_first=True</code> (default False means (seq, batch, feature)). Forgetting <code>batch_first</code> is a classic silent bug: shapes still "work", but attention mixes across the batch instead of across tokens.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://jalammar.github.io/illustrated-transformer/">Jay Alammar: The Illustrated Transformer</a> <span class="src">("The Beast With Many Heads", "Representing The Order of The Sequence", "The Residuals")</span></li>
+<li><a href="https://jalammar.github.io/illustrated-bert/">Jay Alammar: The Illustrated BERT</a> <span class="src">(the pretraining objectives and the classification-head picture)</span></li>
+<li><a href="https://d2l.ai/chapter_attention-mechanisms-and-transformers/multihead-attention.html">d2l.ai: Multi-head attention</a> <span class="src">(11.5 with code; then 11.6 for positional encoding and 11.7 for the full transformer)</span></li>
+<li><a href="https://nlp.seas.harvard.edu/annotated-transformer/">The Annotated Transformer (Harvard NLP)</a> <span class="src">(the paper with line-by-line PyTorch; read the "Model Architecture" part)</span></li>
+<li><a href="https://arxiv.org/abs/2104.09864">Su et al., RoFormer: Rotary Position Embedding</a> <span class="src">(Section 3.2–3.4: the 2-D rotation derivation)</span></li>
+<li><a href="https://huggingface.co/learn/llm-course/chapter1/4">Hugging Face LLM Course: How do Transformers work?</a> <span class="src">(the encoder / decoder / encoder–decoder overview, sections 1.4–1.7)</span></li>
+</ul>
+
+<div class="pager"><a href="day-57.html">← Day 57: Self-attention: Q, K, V</a><a href="day-59.html">Day 59: LLM tokenization &amp; Hugging Face →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 58 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

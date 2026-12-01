@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 52 · Bag of Words &amp; TF-IDF</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-53.html">Day 53 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 8 · Sequence models &amp; NLP · Week 8</p>
+<h1>Day 52: Bag of Words &amp; TF-IDF</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Classic NLP</span><span class="pill">Dataset: banking77</span><span class="pill">Links to: Artemis, Project 7</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="52"> Mark Day 52 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: document-term matrix, BoW, n-grams, sparsity, TF-IDF, sublinear tf, min_df/max_df, cosine on TF-IDF, linear baselines, limits</a></li>
+<li><a href="#practice">Hands-on practice: banking77</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: stemming vs lemmatization; which preprocessing helps TF-IDF but hurts BERT (Day 51)</td></tr>
+<tr><td>35 min</td><td>Read sections 1–8. Redo the TF-IDF worked example on paper.</td></tr>
+<tr><td>50 min</td><td>Practice: banking77 with TF-IDF + LogisticRegression / LinearSVC, top features, ablations</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>What a document-term matrix is, and why it is sparse.</li>
+<li>TF-IDF with a full numeric example, including sklearn's smoothed variant and L2 normalization.</li>
+<li>Why TF-IDF + logistic regression is a strong, cheap baseline you must beat before using a bigger model.</li>
+<li>What bag-of-words cannot capture, and what embeddings fix (tomorrow).</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The document-term matrix and bag of words</h3>
+<p>Models need numbers. The simplest way to turn text into numbers: ignore word order, and count words. This is <strong>bag of words (BoW)</strong>. Imagine tipping a document's words into a bag and shaking it. Order is gone, only counts remain.</p>
+<p>Build a <strong>vocabulary</strong> (every distinct token in the training set, each given a column index). Then each document becomes a vector with one slot per vocabulary word, holding its count. Stack the vectors into a matrix with one row per document and one column per word: the <strong>document-term matrix</strong>, shape (n_docs, vocab_size).</p>
+<p><strong>Worked example.</strong> Three tiny support messages:</p>
+<div class="formula">d1: "refund not received"
+d2: "refund received"
+d3: "card blocked card"
+
+vocabulary (sorted): blocked, card, not, received, refund
+
+          blocked  card  not  received  refund
+d1           0      0     1      1        1
+d2           0      0     0      1        1
+d3           1      2     0      0        0</div>
+<p>Each row is a vector. Now everything from Day 1 applies: cosine similarity, distances, and feeding rows to a classifier.</p>
+<div class="warn"><strong>Pitfall: fit the vocabulary on training data only.</strong> <code>CountVectorizer.fit</code> on train, then <code>transform</code> on validation/test. Words that appear only in test are silently ignored (out-of-vocabulary, OOV). If you fit on all data, you leak information about the test set. In a pipeline this happens automatically, which is another reason to use <code>Pipeline</code>.</div>
+
+<h3>2. n-grams: a little word order back</h3>
+<p>BoW sees "not good" and "good, not bad" as nearly the same. An <strong>n-gram</strong> is a sequence of n consecutive tokens. Unigrams: single words. Bigrams: pairs ("refund not", "not received"). Adding bigrams lets the model see short phrases like "not received" or "credit card" as single features.</p>
+<ul>
+<li>"refund not received" → unigrams: refund, not, received; bigrams: "refund not", "not received".</li>
+<li>A sentence of L tokens has L − 1 bigrams and L − 2 trigrams.</li>
+<li>In sklearn: <code>ngram_range=(1, 2)</code> means "unigrams and bigrams".</li>
+</ul>
+<p>The cost is a much larger vocabulary. Most bigrams occur once or twice, so the matrix gets wider and sparser. Rule of thumb: (1, 2) is a good default for short texts like support messages. Trigrams rarely pay for themselves. Use <code>min_df</code> (section 6) to prune rare n-grams.</p>
+
+<h3>3. Sparsity</h3>
+<p>A vocabulary has tens of thousands of words but a message uses maybe 15 of them. So each row is almost all zeros. A matrix of 10,000 messages × 20,000 features would take 200 million cells (about 1.6 GB as float64), but only ~150,000 are non-zero. <strong>Sparse matrices</strong> (<code>scipy.sparse.csr_matrix</code>) store only the non-zero entries, so memory is proportional to the number of non-zeros. sklearn's vectorizers return sparse matrices for this reason.</p>
+<div class="warn"><strong>Pitfall.</strong> Don't call <code>.toarray()</code> / <code>.todense()</code> on a large TF-IDF matrix. It can blow up your RAM. Linear models, Naive Bayes, and <code>TruncatedSVD</code> accept sparse input directly. Also, in 20,000 dimensions with 10,000 documents, distance between random points becomes uninformative (the curse of dimensionality, Day 11). Linear models cope well because they don't need distances. KNN with Euclidean distance copes poorly, but cosine is fine.</div>
+
+<h3>4. TF-IDF: frequent here, rare elsewhere</h3>
+<p>Raw counts have a problem: common words ("the", "my", "please") get large counts but say nothing about the topic. We want a weight that is <strong>high for words that are frequent in this document and rare across the collection</strong>. That is TF-IDF.</p>
+<div class="formula">tf(t, d)  = how often term t appears in document d
+idf(t)    = ln( N / df(t) )          N = number of documents, df(t) = number of documents containing t
+tfidf(t, d) = tf(t, d) × idf(t)</div>
+<p><strong>Intuition for idf.</strong> A word that appears in every document (df = N) gets idf = ln(1) = 0, so it carries no information. A word in only 1 of 1,000 documents gets ln(1000) ≈ 6.9, so it's a strong signal. The log damps the effect: a word that is 10× rarer is not 10× more informative, only ln(10) ≈ 2.3 more.</p>
+<p><strong>Worked example (the quiz's version).</strong> A term appears 3 times in a 100-word document, and appears in 10 of 1,000 documents (natural log).</p>
+<div class="formula">tf  = 3 / 100 = 0.03      (term frequency as a fraction of the document length)
+idf = ln(1000 / 10) = ln(100) = 4.605
+tf-idf = 0.03 × 4.605 = 0.138
+(with raw count tf = 3, you would get 3 × 4.605 = 13.8 instead; the version matters, so state it)</div>
+<p><strong>sklearn's version.</strong> <code>TfidfVectorizer</code> uses raw counts for tf and a <em>smoothed</em> idf, then L2-normalizes each row:</p>
+<div class="formula">idf(t) = ln( (1 + N) / (1 + df(t)) ) + 1
+v(d)   = [ tf(t, d) · idf(t) for each t ]  then divided by its L2 norm ‖v(d)‖</div>
+<p>The "+1" inside the log acts as if there were one extra document containing every word (it avoids division by zero), and the final "+1" keeps words that appear in every document from getting weight 0.</p>
+<p><strong>Full worked example on our 3 messages</strong> (N = 3):</p>
+<div class="table-wrap"><table>
+<tr><th>term</th><th>df</th><th>idf = ln(4 / (1 + df)) + 1</th></tr>
+<tr><td>blocked</td><td>1</td><td>ln(2) + 1 = 1.693</td></tr>
+<tr><td>card</td><td>1</td><td>1.693</td></tr>
+<tr><td>not</td><td>1</td><td>1.693</td></tr>
+<tr><td>received</td><td>2</td><td>ln(4/3) + 1 = 1.288</td></tr>
+<tr><td>refund</td><td>2</td><td>1.288</td></tr>
+</table></div>
+<p>Document d1 ("refund not received"): counts are 1 each, so the raw vector (blocked, card, not, received, refund) = [0, 0, 1.693, 1.288, 1.288]. Its L2 norm is √(1.693² + 1.288² + 1.288²) = √(2.867 + 1.658 + 1.658) = √6.183 = 2.487. After normalizing: [0, 0, 0.681, 0.518, 0.518]. Document d2 ("refund received") → [0, 0, 0, 0.707, 0.707]. Document d3 ("card blocked card"): raw [1.693, 2×1.693 = 3.386, 0, 0, 0], norm 3.786, normalized [0.447, 0.894, 0, 0, 0].</p>
+<p>The rare word "not" has the highest weight in d1 because it appears in only one message. Cosine similarity of d1 and d2 (rows are unit length, so cosine = dot product) = 0.518·0.707 + 0.518·0.707 = <strong>0.732</strong>. Cosine of d1 and d3 is <strong>0</strong>: they share no words.</p>
+<div class="note"><strong>Why L2-normalize?</strong> It removes document length: a 200-word message and a 20-word one with the same word proportions get the same unit vector. Dot product = cosine (Day 1). Linear models and cosine search both behave better with it.</div>
+
+<h3>5. Sublinear tf</h3>
+<p>If "refund" appears 10 times in a message, is it 10× as relevant as one mention? Probably not. <strong>Sublinear tf</strong> (<code>sublinear_tf=True</code>) replaces the count with <code>1 + ln(count)</code>:</p>
+<div class="formula">count 1 → 1.0     count 3 → 2.10     count 10 → 3.30     count 100 → 5.61</div>
+<p>It damps repeated words, which is helpful for longer documents (emails, reports, complaints) where repetition is noise or spam. For short banking77-style queries, counts are almost always 1, so it changes little.</p>
+
+<h3>6. Controlling the vocabulary: min_df, max_df, max_features</h3>
+<ul>
+<li><code>min_df=2</code> (an integer: at least 2 documents) or <code>min_df=0.001</code> (a fraction). Drops very rare terms: typos, IDs, one-off names. These are usually noise and can let the model memorize individual training examples. It shrinks the matrix a lot, especially with bigrams.</li>
+<li><code>max_df=0.9</code>: drops terms that appear in more than 90% of documents. They're nearly stop words, and carry almost no information. (idf would already be small, but they still take up columns.)</li>
+<li><code>max_features=20000</code>: keep only the most frequent terms.</li>
+<li><code>stop_words="english"</code>: use with care, since it removes "not" and "no" (Day 51), which hurts sentiment and intent tasks. Often it's better to leave stop words in and let <code>max_df</code> and idf handle them.</li>
+<li><code>lowercase=True</code> (default), <code>token_pattern</code> (default keeps tokens of 2+ alphanumeric characters, so "I" and "5" are dropped, a surprise for numeric text), and <code>strip_accents</code>.</li>
+</ul>
+<div class="warn"><strong>Pitfall: tune these inside cross-validation</strong> via a Pipeline and <code>GridSearchCV</code>, not by eyeballing test accuracy. Vocabulary settings are hyperparameters.</div>
+
+<h3>7. Cosine similarity on TF-IDF vectors, and linear models on top</h3>
+<p><strong>Retrieval.</strong> Turn a query and every document into TF-IDF vectors, and rank by cosine. Because rows are L2-normalized, this is just a sparse matrix product <code>X @ q.T</code>. It's the ancestor of the lexical half of hybrid search (BM25, a close relative of TF-IDF, which you'll combine with dense search in Project 9). Its strength: exact word matches, rare identifiers, product codes, names.</p>
+<p><strong>Classification.</strong> A TF-IDF matrix plus a <strong>linear model</strong> (logistic regression, linear SVM) is a surprisingly strong baseline for text classification:</p>
+<ul>
+<li>The weight of each word in each class is directly readable: the top-weighted words for class "card_arrival" will be "arrive", "card", "yet". That's free explainability.</li>
+<li>In high dimensions with few samples, text is often <em>nearly linearly separable</em>, so the added capacity of non-linear models buys little.</li>
+<li>Fast: trains in seconds, predicts in microseconds on CPU. No GPU, no tokenizer download, tiny model file.</li>
+<li>Easy regularization (the C parameter, L2 or L1 penalty, Day 17). L1 gives a sparse model that selects words.</li>
+<li>Hard to beat on tasks decided by <em>keywords</em>. Fine-tuned transformers do beat it on tasks needing context, paraphrase and negation, but often by a few points, at 100–1000× the cost.</li>
+</ul>
+<p><strong>LogisticRegression vs LinearSVC.</strong> Both are linear. LogReg gives calibrated-ish probabilities (useful for thresholds). LinearSVC (hinge loss) is often slightly more accurate and faster on large sparse text, but gives scores, not probabilities. For multi-class, both train one-vs-rest style classifiers (LinearSVC by default) or a softmax (LogReg's default <code>lbfgs</code> uses multinomial). Naive Bayes (<code>MultinomialNB</code>) on counts or TF-IDF is an even simpler baseline that works on tiny data.</p>
+<p><strong>Rule:</strong> before you fine-tune BERT or call an LLM, run TF-IDF + LR first. It takes ten minutes, and it tells you how much headroom is left. If a transformer only adds 2 points of macro-F1 for 100× the cost and latency, that's an important finding for a bank's decision.</p>
+
+<h3>8. Limits of bag of words</h3>
+<ul>
+<li><strong>No semantics.</strong> "refund not received" and "haven't got my money back" share no words, so their TF-IDF cosine is about 0. The model has no idea "refund" ≈ "money back". This is the vocabulary-mismatch problem.</li>
+<li><strong>Order and negation are mostly lost.</strong> Bigrams help a little ("not received") but cannot capture long-range structure ("I would not say the service was bad").</li>
+<li><strong>OOV words.</strong> Anything not in the training vocabulary is ignored at test time. Typos ("recieved"), new product names, and inflections ("refunded" vs "refund", unless you lemmatize) are all lost. Character n-grams (<code>analyzer="char_wb"</code>) partly fix typos.</li>
+<li><strong>Huge, sparse, high-dimensional.</strong> Every word is its own independent axis: "car" and "automobile" are orthogonal.</li>
+<li><strong>Polysemy.</strong> "bank" (river) and "bank" (money) share a column.</li>
+</ul>
+<p><strong>What embeddings fix.</strong> Dense vectors (Word2Vec, tomorrow; sentence embeddings, Day 56) place "refund" and "money back" near each other, so paraphrases get high cosine, the vectors are low-dimensional (100–1536 dims), and a classifier can generalize to words it saw rarely. What they give up: interpretability, exact-match precision, and simplicity. Strong systems often <em>combine</em> both (hybrid retrieval, Day 68; concatenated features).</p>
+<div class="warn"><strong>Interview trap / project connection (Artemis).</strong> Your email-classification pipeline used LLM cleaning, embeddings and XGBoost. Expect: "What was your baseline? Did you try TF-IDF + logistic regression before embeddings?" A strong answer states the baseline's macro-F1 and cost, shows where it failed (paraphrases, short or noisy emails, multilingual text), and quantifies what embeddings plus XGBoost added. If you never ran the baseline, say so, and say you'd now run it first (Project 7 does exactly that on banking77). Also be ready to explain why 77 classes with ~130 examples each suit linear models.</div>
+
+<h2 id="practice">Hands-on practice: banking77</h2>
+<p><strong>Dataset:</strong> <a href="https://huggingface.co/datasets/PolyAI/banking77">PolyAI/banking77</a> on Hugging Face: about 10,003 training and 3,080 test customer-service queries in the banking domain, labelled with 77 fine-grained intents (such as <code>card_arrival</code>, <code>lost_or_stolen_card</code>, <code>declined_card_payment</code>). Work in a local notebook <code>week08/day52_tfidf.ipynb</code>. Install: <code>pip install datasets scikit-learn pandas matplotlib</code>.</p>
+
+<div class="card"><h4>Task 1: Load and inspect (5 min)</h4>
+<pre><code>from datasets import load_dataset
+import pandas as pd
+
+try:
+    ds = load_dataset("PolyAI/banking77")
+except Exception as e:                     # fallback if your datasets version cannot load the original script
+    print("primary load failed:", e)
+    ds = load_dataset("PolyAI/banking77", revision="refs/convert/parquet")
+
+label_names = ds["train"].features["label"].names
+train = pd.DataFrame(ds["train"]); test = pd.DataFrame(ds["test"])
+print(train.shape, test.shape, len(label_names))
+print(train.head())
+# TODO: show the class balance (min / max examples per class) and the mean words per message</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>counts = train["label"].value_counts()
+print(counts.min(), counts.max())              # roughly 35 to 187: moderately imbalanced
+print(train["text"].str.split().str.len().describe())   # mean about 11-12 words: short messages
+print(label_names[train.loc[0, "label"]], "|", train.loc[0, "text"])</code></pre>
+<p>Messages are short (about 12 words), so sparse features per row are very few, which affects what works well (bigrams, no sublinear tf needed).</p></div></details></div>
+
+<div class="card"><h4>Task 2: TF-IDF + LogisticRegression and LinearSVC baselines (15 min)</h4>
+<p>Build a <code>Pipeline</code> with <code>TfidfVectorizer(ngram_range=(1, 2), min_df=2, sublinear_tf=True)</code> and a classifier. Fit on train, evaluate on test. Report accuracy and <strong>macro-F1</strong> (macro averages F1 over classes equally, so rare classes count as much as big ones), plus fit time. Compare LogisticRegression (<code>C=10, max_iter=1000</code>) and LinearSVC (<code>C=1</code>).</p>
+<pre><code>from sklearn.pipeline import make_pipeline
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.svm import LinearSVC
+from sklearn.metrics import accuracy_score, f1_score
+import time
+
+# TODO: build two pipelines, fit each on train["text"], train["label"], time them
+# print accuracy and macro-F1 for each on the test set</code></pre>
+<p><strong>Expect:</strong> accuracy and macro-F1 both roughly 0.85–0.92 on the test set. The two models should be within 1–2 points. Fit time is seconds.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def make_tfidf():
+    return TfidfVectorizer(ngram_range=(1, 2), min_df=2, sublinear_tf=True)
+
+models = {
+    "LogReg": make_pipeline(make_tfidf(), LogisticRegression(C=10, max_iter=1000)),
+    "LinearSVC": make_pipeline(make_tfidf(), LinearSVC(C=1.0)),
+}
+for name, m in models.items():
+    t0 = time.time(); m.fit(train["text"], train["label"]); secs = time.time() - t0
+    pred = m.predict(test["text"])
+    print(f"{name:10s} acc={accuracy_score(test['label'], pred):.3f} "
+          f"macroF1={f1_score(test['label'], pred, average='macro'):.3f}  fit={secs:.1f}s")</code></pre>
+<p>Your numbers will differ slightly by version. The key lesson is the level: a classifier that trains in a few seconds and is already close to what costlier models reach. That's the baseline any bigger model has to justify itself against.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Top features per class (10 min)</h4>
+<p>For the LogisticRegression pipeline, print the 10 highest-weight words/bigrams for three classes: <code>card_arrival</code>, <code>lost_or_stolen_card</code>, <code>declined_card_payment</code> (check <code>label_names</code> for the exact spelling). Do they make sense? Do you see any class where the top features look like noise?</p>
+<pre><code># hint: vec = model.named_steps["tfidfvectorizer"]; clf = model.named_steps["logisticregression"]
+# clf.coef_ has shape (77, n_features); vec.get_feature_names_out() gives the names</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import numpy as np
+m = models["LogReg"]
+vec, clf = m.named_steps["tfidfvectorizer"], m.named_steps["logisticregression"]
+names = np.array(vec.get_feature_names_out())
+for cls in ["card_arrival", "lost_or_stolen_card", "declined_card_payment"]:
+    i = label_names.index(cls)
+    top = np.argsort(-clf.coef_[i])[:10]
+    print(cls, "→", list(names[top]))</code></pre>
+<p>Typical top terms: for <code>card_arrival</code> "arrived", "card arrived", "my card", "arrive", "delivery"; for <code>lost_or_stolen_card</code> "stolen", "lost", "stolen card"; for <code>declined_card_payment</code> "declined", "card declined", "payment". Noisy classes often have topic words shared with a sibling class ("card", "payment"), which is exactly where confusions come from.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Ablations (10 min)</h4>
+<p>Using LinearSVC (faster), measure macro-F1 for: (a) unigrams only vs (1, 2) vs (1, 3); (b) <code>min_df</code> = 1, 2, 5; (c) <code>max_df</code> = 1.0 vs 0.9; (d) a plain <code>CountVectorizer</code> (no idf, no normalization); (e) <code>stop_words="english"</code>. Also print the number of features for each. Write one sentence on what mattered.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.feature_extraction.text import CountVectorizer
+configs = {
+  "uni":            TfidfVectorizer(ngram_range=(1,1), min_df=2, sublinear_tf=True),
+  "uni+bi":         TfidfVectorizer(ngram_range=(1,2), min_df=2, sublinear_tf=True),
+  "uni+bi+tri":     TfidfVectorizer(ngram_range=(1,3), min_df=2, sublinear_tf=True),
+  "uni+bi min_df1": TfidfVectorizer(ngram_range=(1,2), min_df=1, sublinear_tf=True),
+  "uni+bi min_df5": TfidfVectorizer(ngram_range=(1,2), min_df=5, sublinear_tf=True),
+  "max_df 0.9":     TfidfVectorizer(ngram_range=(1,2), min_df=2, max_df=0.9, sublinear_tf=True),
+  "counts only":    CountVectorizer(ngram_range=(1,2), min_df=2),
+  "stop words":     TfidfVectorizer(ngram_range=(1,2), min_df=2, sublinear_tf=True, stop_words="english"),
+}
+for name, v in configs.items():
+    p = make_pipeline(v, LinearSVC(C=1.0)).fit(train["text"], train["label"])
+    f1 = f1_score(test["label"], p.predict(test["text"]), average="macro")
+    print(f"{name:16s} features={len(p[0].vocabulary_):6d}  macroF1={f1:.3f}")</code></pre>
+<p>Typical findings: adding bigrams gives a clear gain over unigrams, trigrams add almost nothing, <code>min_df</code> changes the feature count by a lot but accuracy by very little, <code>max_df=0.9</code> does nothing here (short messages, few words that frequent), stop-word removal usually <em>hurts</em> a little on intent data because words like "my", "not", "how" carry signal, and raw counts without normalization do a bit worse or train slower with LinearSVC. Check your results against these, and note surprises.</p></div></details></div>
+
+<div class="card"><h4>Task 5: Break it with a paraphrase (5 min)</h4>
+<p>Compute the TF-IDF cosine between "refund not received" and "haven't got my money back" using the fitted vectorizer. Then find the 5 test messages most similar to the second sentence by TF-IDF cosine. Do their labels match what you'd expect?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.metrics.pairwise import cosine_similarity
+vec = models["LogReg"].named_steps["tfidfvectorizer"]
+a, b = vec.transform(["refund not received"]), vec.transform(["haven't got my money back"])
+print(cosine_similarity(a, b))        # a very small number; a shared bigram or word like "got" may add a little
+T = vec.transform(test["text"])
+sims = cosine_similarity(b, T).ravel()
+for i in np.argsort(-sims)[:5]:
+    print(round(sims[i], 2), label_names[test.loc[i, "label"]], "|", test.loc[i, "text"])</code></pre>
+<p>The cosine is near 0 because "refund" and "money back" share no tokens. TF-IDF retrieval for the second sentence finds messages that share incidental words ("my", "got", "back") rather than the same intent. This is the vocabulary-mismatch problem, and the motivation for embeddings tomorrow.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards, for example: "TF-IDF formula and the sklearn smoothed idf", "Why is TF-IDF + LR a strong baseline?", "What does max_df=0.9 do?" Save your baseline numbers. You will compare them against embeddings (Day 53 and Project 7).</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Explain TF-IDF.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>TF-IDF weights each word in a document by how frequent it is in that document (term frequency) times how rare it is across the collection (inverse document frequency, ln(N/df)). A word that is common in this document but appears in few others is a good descriptor of it and gets a high weight. A word in nearly every document, like "the", gets a weight near zero. For example, a term appearing 3 times in a 100-word document and in 10 of 1,000 documents has tf-idf = 0.03 × ln(100) ≈ 0.138. In practice, sklearn uses a smoothed idf and L2-normalizes each row, so document length doesn't dominate and cosine similarity equals the dot product. Variants like sublinear tf (1 + ln count) damp repeated words.</p></div></details></div>
+
+<div class="q"><strong>2. Why does TF-IDF + logistic regression remain a strong baseline?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Text in a high-dimensional sparse space is often close to linearly separable, so a regularized linear model captures most of the signal. It trains in seconds on a CPU, predicts in microseconds, has few hyperparameters, and gives interpretable word weights per class, which helps debugging and compliance. For tasks driven by keywords, like intent detection or topic classification, it is typically within a few points of much more expensive models. I'd always run it first, because it tells me how much headroom a transformer has and whether the extra cost, latency and MLOps burden is justified.</p></div></details></div>
+
+<div class="q"><strong>3. What can't bag of words capture?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Semantics and word order. Synonyms and paraphrases ("refund" vs "money back") are different columns, so similar messages can have cosine near zero. Negation and long-range structure are lost, though bigrams give a little help. It has no representation for words outside the training vocabulary, such as typos or new terms, unless you add character n-grams. It can't tell word senses apart ("bank"). And the representation is very high-dimensional and sparse. Embeddings address the semantic part by mapping words and sentences into a dense space where related meanings are close, at the cost of interpretability and exact-match precision, so hybrid approaches combine both.</p></div></details></div>
+
+<div class="q"><strong>4. What do <code>min_df</code> and <code>max_df</code> do, and how would you choose them?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p><code>min_df</code> drops terms appearing in fewer than that many documents, removing typos, IDs and one-off words that let a model memorize training examples and inflate the feature count. <code>max_df</code> drops terms appearing in more than a fraction of documents, removing near-stop-words. I'd treat both as hyperparameters, tuned with cross-validation inside a pipeline, starting with min_df=2 and max_df around 0.9 to 1.0, and check the number of features and validation metric, not the test set.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) In Artemis, what was your non-neural baseline, and what did embeddings add?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>The baseline was named and measured: TF-IDF (1–2 grams) + logistic regression or linear SVM, with macro-F1 (not only accuracy) and per-class results.</li>
+<li>Where the baseline failed: paraphrases, short or noisy emails, multilingual content, rare classes. Backed by examples.</li>
+<li>The measured gain from embeddings and XGBoost, with cost and latency, not just accuracy.</li>
+<li>An honest statement if the baseline wasn't run at the time, and what you'd do now (Project 7 compares TF-IDF+LR, embeddings+LR, embeddings+XGBoost, fine-tuned DistilBERT and zero-shot LLM).</li>
+<li>How cleaning interacted with the features: preprocessing that helps TF-IDF (lemmatization, signature stripping) matters much less for transformer embeddings (Day 51).</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> A term appears 3 times in a 100-word document and in 10 of 1,000 documents. What is its TF-IDF (natural log)?
+<details><summary>Answer</summary><div class="answer">tf = 3/100 = 0.03. idf = ln(1000/10) = ln(100) = 4.605. TF-IDF = 0.03 × 4.605 = <strong>0.138</strong>. (If you use the raw count as tf, you get 3 × 4.605 = 13.8. sklearn's smoothed version would give idf = ln(1001/11) + 1 = 5.511 and a score of 3 × 5.511 = 16.5 before L2 normalization.)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does <code>max_df=0.9</code> do?
+<details><summary>Answer</summary><div class="answer">It removes every term that appears in more than 90% of the documents. Such terms are almost stop words, they carry little information for telling documents apart, and they take up columns. A float is a fraction of documents, an integer is an absolute document count.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Print the top 10 TF-IDF terms for one document.
+<details><summary>Answer</summary><div class="answer"><pre><code>import numpy as np
+vec = TfidfVectorizer().fit(corpus)
+X = vec.transform(corpus)                 # sparse (n_docs, vocab)
+row = X[0].toarray().ravel()
+names = np.array(vec.get_feature_names_out())
+top = np.argsort(-row)[:10]
+print(list(zip(names[top], row[top].round(3))))</code></pre>
+For the top terms of a <em>class</em>, average the rows: <code>X[y == c].mean(axis=0)</code> gives a matrix (1 × vocab); convert with <code>np.asarray(...).ravel()</code> before argsort. Or use the logistic regression coefficients, as in Task 3.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Two emails, "refund not received" and "haven't got my money back", have TF-IDF cosine ≈ 0. Why, and how do you fix it?
+<details><summary>Answer</summary><div class="answer">They share no tokens, so their sparse vectors have no non-zero column in common and the dot product is 0. TF-IDF treats each word as an independent axis and knows nothing about meaning (vocabulary mismatch). Fixes: (1) sentence embeddings (all-MiniLM, bge) that put paraphrases close together, (2) a supervised classifier or fine-tuned model that learns the two phrases map to the same label, (3) query expansion or a synonym list for lexical search, (4) hybrid search combining BM25 with dense retrieval. Lemmatization or stemming only helps for inflections ("refunded" vs "refund"), not for different words.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> With the 3-document corpus from the reading (d1 "refund not received", d2 "refund received", d3 "card blocked card") and sklearn defaults, what is cos(d1, d2) and cos(d1, d3)?
+<details><summary>Answer</summary><div class="answer">With smoothed idf (N = 3): idf(not) = idf(blocked) = idf(card) = ln(4/2) + 1 = 1.693; idf(received) = idf(refund) = ln(4/3) + 1 = 1.288. Normalized d1 = [0, 0, 0.681, 0.518, 0.518], d2 = [0, 0, 0, 0.707, 0.707] (order: blocked, card, not, received, refund). cos(d1, d2) = 0.518·0.707 + 0.518·0.707 = <strong>0.732</strong>. d3 shares no terms with d1, so cos(d1, d3) = <strong>0</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A message contains "refund" 10 times. What is its term weight (before idf) with raw counts, and with <code>sublinear_tf=True</code>? What for 1 occurrence?
+<details><summary>Answer</summary><div class="answer">Raw: 10. Sublinear: 1 + ln(10) = 1 + 2.303 = <strong>3.30</strong>. For 1 occurrence both give 1 (1 + ln 1 = 1). So ten mentions count 3.3× as much as one, instead of 10×.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A banking77-style dataset has 10,000 training messages and your TF-IDF has 20,000 features. A LogisticRegression is trained on 77 classes. How many weights and biases does it have? Why is it still fast to train?
+<details><summary>Answer</summary><div class="answer">77 × 20,000 weights + 77 biases = 1,540,077 parameters. Training is fast because the input matrix is sparse (about 10–15 non-zeros per row), so each gradient step costs time proportional to the number of non-zeros, not to 20,000 × 10,000.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Why does this pipeline leak, and how do you fix it? <code>X = TfidfVectorizer().fit_transform(all_texts); cross_val_score(LogisticRegression(), X, y)</code>
+<details><summary>Answer</summary><div class="answer">The vectorizer's vocabulary and idf values were computed using all texts, including every validation fold, so each fold's "unseen" data influenced the features. The effect is usually small for TF-IDF, but it is still leakage, and a habit that causes serious leaks elsewhere. Fix: <code>cross_val_score(make_pipeline(TfidfVectorizer(), LogisticRegression()), all_texts, y)</code> so the vectorizer is re-fit on each training fold.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your TF-IDF + LR scores macro-F1 0.88 on banking77 and a fine-tuned transformer gets 0.93. The transformer is 100× slower and needs a GPU. How do you decide?
+<details><summary>Answer</summary><div class="answer">Translate the 5 points into business value: how many fewer mistaken intents per 1,000 messages, and what a mistake costs (misrouted ticket, wrong self-service answer). Compare with the extra cost: GPU hosting, latency (p95), maintenance. Check per-class results, since the gain may be concentrated in a few confusable classes where a targeted fix (more data, bigrams, a rule) is cheaper. Consider a cascade: the linear model handles confident cases and the transformer only handles low-confidence ones. Decide with numbers from a measured table (this is Project 7).</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/modules/feature_extraction.html#text-feature-extraction">scikit-learn user guide: Text feature extraction</a> <span class="src">(the sections on CountVectorizer, TfidfTransformer's exact formulas, and the limitations of BoW)</span></li>
+<li><a href="https://scikit-learn.org/stable/auto_examples/text/plot_document_classification_20newsgroups.html">scikit-learn example: Classification of text documents using sparse features</a> <span class="src">(benchmark of linear models and Naive Bayes on TF-IDF)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Tf%E2%80%93idf">Wikipedia: tf-idf</a> <span class="src">(the idf definition and the sublinear tf variants)</span></li>
+<li><a href="https://huggingface.co/datasets/PolyAI/banking77">PolyAI/banking77 dataset card</a> <span class="src">(label list and data fields)</span></li>
+<li><a href="https://arxiv.org/abs/2003.04807">Casanueva et al., Efficient Intent Detection with Dual Sentence Encoders (arXiv)</a> <span class="src">(the paper that introduced banking77; the data section)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/generated/sklearn.feature_extraction.text.TfidfVectorizer.html">TfidfVectorizer API reference</a> <span class="src">(every parameter used today, and the "Notes" on the smoothed idf)</span></li>
+</ul>
+
+<div class="pager"><a href="day-51.html">← Day 51: Text preprocessing &amp; tokenization</a><a href="day-53.html">Day 53: Word embeddings: Word2Vec, GloVe, FastText →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 52 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

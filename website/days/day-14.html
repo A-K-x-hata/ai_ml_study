@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 14 · Project 1: A/B test analysis + SQL joins</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-15.html">Day 15 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 2 · Probability &amp; statistics · Week 2</p>
+<h1>Day 14: Project 1: A/B test analysis + SQL joins</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Project 1</span><span class="pill">SQL joins</span><span class="pill">Weekly review (Days 8–13)</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="14"> Mark Day 14 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#brief">Project 1 brief: A/B test of a loan-offer campaign</a></li>
+<li><a href="#build">Build it, step by step (with solutions)</a></li>
+<li><a href="#deliver">Deliverable checklist and README template</a></li>
+<li><a href="#sql">SQL practice: JOINs (inner, left, anti, self)</a></li>
+<li><a href="#talk">How to talk about this in an interview</a></li>
+<li><a href="#quiz">Weekly review quiz (Days 8–13) and explain-out-loud prompts</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>75 min</td><td>Project 1: simulate the campaign data, check SRM, size the test, run the z-test, build the CI, then split by segment</td></tr>
+<tr><td>30 min</td><td>SQL: 6 JOIN problems in SQLite (inner, left, anti-join, self-join, ON vs WHERE)</td></tr>
+<tr><td>15 min</td><td>Weekly recall quiz on Days 8–13</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can:</strong>
+<ul>
+<li>Run a complete A/B analysis in the right order: data-quality checks first, then the test, then the segment checks.</li>
+<li>Detect a sample-ratio mismatch (SRM) and explain why it invalidates a headline result.</li>
+<li>Recognize Simpson's paradox in a segment table and say what to recommend instead.</li>
+<li>Present the project in 3 minutes using the 7-part template.</li>
+<li>Write inner, left, anti and self joins, and say when a filter belongs in <code>ON</code> vs <code>WHERE</code>.</li>
+</ul></div>
+
+<p>Project spec: <a href="../pages/projects.html#p1">Project 1 on the Projects page</a>. Today's page contains everything you need, so you don't have to open anything else.</p>
+
+<h2 id="brief">Project 1 brief: A/B test of a loan-offer campaign</h2>
+
+<div class="card"><strong>The story.</strong> A product manager at a retail bank tells you: "We showed a new pre-approved-loan banner to some customers. Conversion went way up. Can you verify it before we roll it out to everyone?" Your job is to decide whether the data supports that claim. The data is synthetic and <strong>you generate it</strong>, with two traps planted on purpose:
+<ol>
+<li><strong>A sample-ratio mismatch.</strong> The test was designed as 50/50, but the treatment group has 11,000 users and the control group has 10,000.</li>
+<li><strong>Simpson's paradox.</strong> Treatment looks much better overall, but within every customer segment it is slightly <em>worse</em>. The reason is that treatment got far more existing customers, who convert at a high rate no matter what banner they see.</li>
+</ol>
+</div>
+
+<p><strong>Why these two traps?</strong> They are the two most common ways real A/B tests lie. An SRM tells you the randomization is broken (something other than a coin flip decided who got the banner). Simpson's paradox is what that broken randomization produces: the groups differ in who is in them, so comparing group averages compares different populations. Catching both before recommending a launch is the whole point of the project.</p>
+
+<p><strong>The hidden truth you planted</strong> (write this on a sticky note; the analysis should discover it):</p>
+<div class="table-wrap"><table>
+<tr><th>Segment</th><th>Control: users</th><th>Control: true rate</th><th>Treatment: users</th><th>Treatment: true rate</th></tr>
+<tr><td>Existing customers</td><td>4,000</td><td>20.0%</td><td>8,000</td><td>19.5%</td></tr>
+<tr><td>New customers</td><td>6,000</td><td>5.0%</td><td>3,000</td><td>4.5%</td></tr>
+<tr><td><strong>Total</strong></td><td>10,000</td><td>11.0% (blended)</td><td>11,000</td><td>15.4% (blended)</td></tr>
+</table></div>
+<p>The banner has a true effect of −0.5 percentage points in each segment. But treatment is 73% existing customers, while control is 40% existing customers. So the blended treatment rate looks 4.4 points higher.</p>
+
+<p><strong>Dataset.</strong> Synthetic, generated inline below. No download needed. (Setup: <code>pip install numpy pandas scipy statsmodels</code>.)</p>
+
+<h2 id="build">Build it, step by step</h2>
+<p>Do these in <code>week02/project1_ab_test.ipynb</code>. Each step has starter code and a hidden solution.</p>
+
+<div class="card"><h4>Step 1: Simulate the campaign data (10 min)</h4>
+<p>Create a DataFrame with columns <code>user_id</code>, <code>arm</code> ("control"/"treatment"), <code>segment</code> ("existing"/"new"), <code>converted</code> (0/1), using the table above. Use <code>np.random.default_rng(14)</code> so your numbers are reproducible.</p>
+<pre><code>import numpy as np, pandas as pd
+rng = np.random.default_rng(14)
+
+def make_arm(arm, n_exist, n_new, p_exist, p_new):
+    ...   # return a DataFrame for one arm
+
+df = pd.concat([...], ignore_index=True)
+df["user_id"] = np.arange(len(df))
+print(df.groupby("arm").converted.agg(["size", "sum", "mean"]))</code></pre>
+<p><strong>What to observe:</strong> control about 11.0%, treatment about 15.4% (your exact values wobble by ±0.5 points because the data is random).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def make_arm(arm, n_exist, n_new, p_exist, p_new):
+    seg = np.array(["existing"] * n_exist + ["new"] * n_new)
+    p = np.where(seg == "existing", p_exist, p_new)
+    converted = (rng.random(len(seg)) &lt; p).astype(int)
+    return pd.DataFrame({"arm": arm, "segment": seg, "converted": converted})
+
+df = pd.concat([
+    make_arm("control",   4000, 6000, 0.200, 0.050),
+    make_arm("treatment", 8000, 3000, 0.195, 0.045),
+], ignore_index=True)
+df["user_id"] = np.arange(len(df))
+print(df.groupby("arm").converted.agg(["size", "sum", "mean"]))</code></pre></div></details></div>
+
+<div class="card"><h4>Step 2: Sample-ratio mismatch check (10 min)</h4>
+<p>The experiment was designed for a 50/50 split. Run a chi-square goodness-of-fit test on the group sizes. The test is: expected counts are half the total each; statistic = Σ (observed − expected)² / expected; df = 1.</p>
+<pre><code>from scipy.stats import chisquare
+n_c = (df.arm == "control").sum(); n_t = (df.arm == "treatment").sum()
+...   # chisquare(...) and print the p-value</code></pre>
+<p><strong>What to observe:</strong> statistic ≈ 47.6, p ≈ 5×10⁻¹². Industry practice is to flag an SRM when p &lt; 0.001 and to <strong>stop and investigate before interpreting any result</strong>.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>total = n_c + n_t
+stat, p = chisquare([n_c, n_t], f_exp=[total / 2, total / 2])
+print(f"chi2 = {stat:.1f}, p = {p:.2e}")      # chi2 = 47.6, p = 5.18e-12
+# By hand: (10000-10500)^2/10500 + (11000-10500)^2/10500 = 23.81 + 23.81 = 47.62</code></pre>
+<p>An SRM means the assignment mechanism is not what you think it is. A common root cause in a bank: the banner only renders in the mobile app, or only for customers who log in, so the groups are filtered differently after randomization. Look at <em>who</em> is missing from which arm. Here, the segment table in Step 5 shows the cause: treatment has far more existing customers.</p></div></details></div>
+
+<div class="card"><h4>Step 3: Power analysis (10 min)</h4>
+<p>Before trusting any p-value, ask: could this test have detected a realistic effect? Assume the baseline conversion is 11%, the minimum detectable effect (MDE) is 1 percentage point (11% → 12%), α = 0.05 two-sided, power 80%. Compute the required sample size per group with <code>statsmodels</code>, then also compute the smallest effect that 10,000 users per group could reliably detect.</p>
+<pre><code>from statsmodels.stats.power import NormalIndPower
+from statsmodels.stats.proportion import proportion_effectsize
+es = proportion_effectsize(0.12, 0.11)
+...</code></pre>
+<p><strong>What to observe:</strong> about 15,900–16,000 users per group needed for a 1-point MDE. With 10,000 per group, the smallest reliably detectable lift is about 1.24 points. So a true effect of 0.5 points would usually be missed.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>n = NormalIndPower().solve_power(effect_size=es, alpha=0.05, power=0.8, ratio=1.0)
+print(round(n))                                  # about 15,900-16,000 per group
+
+# Closed-form check (the formula from Day 13):
+z_a, z_b = 1.96, 0.8416
+p1, p2 = 0.11, 0.12
+n_formula = (z_a + z_b) ** 2 * (p1 * (1 - p1) + p2 * (1 - p2)) / (p2 - p1) ** 2
+print(round(n_formula))                          # 15,973
+
+# Minimum detectable effect with 10,000 per group (baseline 11%)
+mde = (z_a + z_b) * np.sqrt(2 * 0.11 * 0.89 / 10000)
+print(round(mde, 4))                             # 0.0124</code></pre></div></details></div>
+
+<div class="card"><h4>Step 4: The headline test: two-proportion z-test and 95% CI (10 min)</h4>
+<p>Run the "naive" analysis the PM would run: treatment vs control, pooled by arm. Report the lift (difference in rates), the z-statistic, the p-value, and a 95% CI for the difference. Use the unpooled standard error for the CI.</p>
+<pre><code>from statsmodels.stats.proportion import proportions_ztest
+g = df.groupby("arm").converted.agg(["sum", "count"])
+...</code></pre>
+<p><strong>What to observe:</strong> lift ≈ +4.4 points, z ≈ 9.4, p ≈ 0, CI ≈ (3.5, 5.3) points. This is the number that "went way up". <strong>Do not report it as the answer.</strong> You now know the SRM exists.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>x = np.array([g.loc["treatment", "sum"], g.loc["control", "sum"]])
+n = np.array([g.loc["treatment", "count"], g.loc["control", "count"]])
+z, p = proportions_ztest(x, n)                 # pooled SE under H0, two-sided
+p_t, p_c = x / n
+lift = p_t - p_c
+se = np.sqrt(p_t * (1 - p_t) / n[0] + p_c * (1 - p_c) / n[1])   # unpooled SE for the CI
+print(f"lift = {lift:.4f}, z = {z:.2f}, p = {p:.3g}")
+print(f"95% CI = ({lift - 1.96 * se:.4f}, {lift + 1.96 * se:.4f})")</code></pre>
+<p>With the expected counts (1,100/10,000 vs 1,695/11,000) you get lift 0.0441, z = 9.39, CI (0.0350, 0.0532).</p></div></details></div>
+
+<div class="card"><h4>Step 5: Segment check, and discover Simpson's paradox (15 min)</h4>
+<p>Split by <code>segment</code>. For each segment compute the conversion rate per arm, the lift, and a 95% CI. Also show the <strong>mix</strong>: the share of each arm that is existing customers. Then compute a single <strong>stratified lift</strong> by combining the segment lifts with inverse-variance weights (weight = 1 / variance of that segment's lift), and its CI.</p>
+<pre><code>seg = df.groupby(["segment", "arm"]).converted.agg(["sum", "count"]).unstack("arm")
+...
+mix = df.groupby("arm").segment.value_counts(normalize=True).unstack()</code></pre>
+<p><strong>What to observe:</strong></p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Control</th><th>Treatment</th><th>Lift</th><th>95% CI</th></tr>
+<tr><td>Existing</td><td>20.0%</td><td>19.5%</td><td>−0.5 pt</td><td>(−2.0, +1.0)</td></tr>
+<tr><td>New</td><td>5.0%</td><td>4.5%</td><td>−0.5 pt</td><td>(−1.4, +0.4)</td></tr>
+<tr><td><strong>Overall (naive)</strong></td><td>11.0%</td><td>15.4%</td><td><strong>+4.4 pt</strong></td><td>(3.5, 5.3)</td></tr>
+<tr><td><strong>Stratified</strong></td><td></td><td></td><td><strong>−0.5 pt</strong></td><td>(−1.3, +0.3)</td></tr>
+</table></div>
+<p>(Your random draw will differ by about a point in each cell. The pattern is what matters: the overall lift is hugely positive and the segment lifts are not.) Share of existing customers: control 40%, treatment 73%.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>rows = []
+for s, sub in df.groupby("segment"):
+    c = sub[sub.arm == "control"].converted; t = sub[sub.arm == "treatment"].converted
+    pc, pt = c.mean(), t.mean()
+    var = pc * (1 - pc) / len(c) + pt * (1 - pt) / len(t)
+    rows.append(dict(segment=s, p_control=pc, p_treat=pt, lift=pt - pc, var=var))
+res = pd.DataFrame(rows).set_index("segment")
+res["ci_lo"] = res.lift - 1.96 * np.sqrt(res["var"])
+res["ci_hi"] = res.lift + 1.96 * np.sqrt(res["var"])
+print(res.round(4))
+
+w = 1 / res["var"]                                   # inverse-variance weights
+strat_lift = (res.lift * w).sum() / w.sum()
+strat_se = np.sqrt(1 / w.sum())
+print(f"stratified lift = {strat_lift:.4f}  CI = ({strat_lift - 1.96*strat_se:.4f}, {strat_lift + 1.96*strat_se:.4f})")
+
+print(df.groupby("arm").segment.value_counts(normalize=True).unstack().round(3))</code></pre>
+<p><strong>Why this happens.</strong> Existing customers convert at about 20% and new ones at about 5%. Treatment's blended rate is a weighted average, 0.73 × 19.5% + 0.27 × 4.5% = 15.4%, while control's is 0.40 × 20% + 0.60 × 5% = 11.0%. The gap comes from the <em>weights</em>, not from the banner. This is Simpson's paradox: a trend in the aggregate that disappears or reverses within every subgroup, caused by a confounder (segment) that is unevenly distributed across arms.</p>
+<p><strong>Which number do you trust?</strong> The stratified one, because it compares like with like. Segment was fixed before the banner was shown, so conditioning on it is legitimate. (Do not condition on things that the banner itself could change, like "number of page views after the banner". That introduces a different bias.)</p></div></details></div>
+
+<div class="card"><h4>Step 6: Write the recommendation (10 min)</h4>
+<p>Write one paragraph for the PM: no jargon, a clear decision, the evidence, and the next step. It must mention the SRM, the Simpson's effect, the stratified estimate with its uncertainty, and what test you would run next.</p>
+<details><summary>Show a model paragraph</summary><div class="answer">
+<p><strong>Recommendation: do not roll out yet; re-run the test with fixed assignment.</strong> The headline numbers (treatment 15.4% vs control 11.0%) are not trustworthy. The groups are 11,000 vs 10,000 users instead of the planned 50/50, which means the assignment was not random (SRM check, p &lt; 0.001). The imbalance matters: treatment got 73% existing customers, who convert at about 20% regardless, versus 40% in control. Within each customer segment, the banner shows no benefit: the estimated lift is −0.5 percentage points (95% CI −1.3 to +0.3), i.e. consistent with a small harm or a small gain. Next step: find out why existing customers were over-assigned (likely an eligibility or rendering rule), fix it, and re-run with random assignment stratified by segment, sized for a 1-point lift (about 16,000 users per arm, roughly 2 weeks at current traffic). If a 1-point lift is the break-even, the current data already suggests that is unlikely.</p></div></details></div>
+
+<h2 id="deliver">Deliverable checklist and README template</h2>
+<ul>
+<li>A clean notebook that runs top to bottom (<code>Restart &amp; Run All</code>).</li>
+<li>SRM check with the explanation of what you'd investigate.</li>
+<li>Power calculation, with the MDE stated as a business number.</li>
+<li>Two-proportion z-test and the 95% CI on the lift.</li>
+<li>Segment table, mix table, and the stratified estimate.</li>
+<li>A one-paragraph recommendation for a product manager.</li>
+<li>A 1-page README (template below).</li>
+</ul>
+<pre><code># Project 1: Did the pre-approved-loan banner work?
+
+## Question
+Did the new banner raise loan-application conversion? (Synthetic data, 21,000 users.)
+
+## Method
+1. Data-quality check: sample-ratio mismatch (chi-square, planned 50/50).
+2. Power: baseline 11%, MDE 1 pt, alpha 0.05, power 0.8 -> ~16,000 per arm.
+3. Headline test: two-proportion z-test + 95% CI on the lift.
+4. Segment check: new vs existing customers; stratified (inverse-variance) lift.
+
+## Results
+| Analysis        | Lift   | 95% CI        | Notes |
+|-----------------|--------|---------------|-------|
+| Naive overall   | +4.4pt | (3.5, 5.3)    | Not valid: SRM + Simpson's paradox |
+| Existing        | -0.5pt | (-2.0, +1.0)  |       |
+| New             | -0.5pt | (-1.4, +0.4)  |       |
+| Stratified      | -0.5pt | (-1.3, +0.3)  | Trusted estimate |
+
+## Recommendation
+(Your one paragraph.)
+
+## Limitations and next steps
+- Synthetic data; real-world root cause of SRM unknown.
+- Underpowered for effects below ~1.2 pt at 10k per arm.
+- Re-run with stratified random assignment; pre-register the primary metric.
+</code></pre>
+
+<div class="tip"><strong>Flashcards for tonight:</strong> (1) "SRM: what is it, and what do you do when you see one?" (2) "Simpson's paradox in one sentence" (3) "Formula for sample size per group in a two-proportion test."</div>
+
+<h2 id="sql">SQL practice: JOINs</h2>
+<p>These problems run in SQLite. Open a Python shell and paste the setup once. SQLite ships with Python, so there's nothing to install.</p>
+
+<pre><code>import sqlite3
+con = sqlite3.connect(":memory:")
+con.executescript("""
+CREATE TABLE customers (customer_id INTEGER PRIMARY KEY, name TEXT, segment TEXT, referred_by INTEGER);
+INSERT INTO customers VALUES
+ (1,'Asha','Existing',NULL),(2,'Bilal','New',1),(3,'Chen','Existing',1),
+ (4,'Dina','New',2),(5,'Eli','Existing',NULL),(6,'Farah','New',2);
+
+CREATE TABLE offers (offer_id INTEGER PRIMARY KEY, customer_id INTEGER, variant TEXT, sent_date TEXT);
+INSERT INTO offers VALUES
+ (101,1,'treatment','2025-03-01'),(102,2,'control','2025-03-01'),(103,3,'treatment','2025-03-02'),
+ (104,4,'treatment','2025-03-02'),(105,5,'control','2025-03-03'),(106,2,'treatment','2025-03-10');
+
+CREATE TABLE applications (app_id INTEGER PRIMARY KEY, offer_id INTEGER, amount REAL, status TEXT);
+INSERT INTO applications VALUES
+ (1,101,5000,'approved'),(2,103,3000,'rejected'),(3,104,8000,'approved'),
+ (4,105,2000,'approved'),(5,106,4000,'approved');
+
+CREATE TABLE employees (emp_id INTEGER PRIMARY KEY, name TEXT, salary INTEGER, manager_id INTEGER);
+INSERT INTO employees VALUES
+ (1,'Priya',90000,NULL),(2,'Quinn',95000,1),(3,'Ravi',70000,1),(4,'Sana',72000,3),(5,'Tomas',68000,3);
+""")
+def q(sql):
+    for row in con.execute(sql): print(row)</code></pre>
+
+<div class="note"><strong>Join cheat sheet.</strong>
+<ul>
+<li><code>INNER JOIN</code>: only rows with a match on both sides.</li>
+<li><code>LEFT JOIN</code>: every row from the left table; right-side columns are NULL where there's no match.</li>
+<li><strong>Anti-join</strong> ("rows in A with no match in B"): <code>LEFT JOIN … WHERE b.key IS NULL</code>, or <code>NOT EXISTS (…)</code>. Avoid <code>NOT IN</code> when the subquery can return NULLs: one NULL makes the whole <code>NOT IN</code> return no rows.</li>
+<li><strong>Self-join</strong>: join a table to itself under two aliases (employee and manager).</li>
+<li><strong>Fan-out:</strong> joining to a table with many matching rows multiplies rows, so <code>COUNT(*)</code> and <code>SUM</code> after the join can overcount. Count distinct keys, or aggregate before joining.</li>
+</ul></div>
+
+<div class="card"><h4>Problem 1 (inner join + aggregate)</h4>
+<p>For each <code>variant</code>, return the number of <strong>approved</strong> applications and the total approved amount. Order by variant.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>SELECT o.variant, COUNT(*) AS n_approved, SUM(a.amount) AS total_amount
+FROM offers o
+JOIN applications a ON a.offer_id = o.offer_id
+WHERE a.status = 'approved'
+GROUP BY o.variant
+ORDER BY o.variant;</code></pre>
+<p>Result: <code>('control', 1, 2000.0)</code> and <code>('treatment', 3, 17000.0)</code>. Offer 103 is rejected, so treatment has 3 approved applications: 5000 + 8000 + 4000 = 17,000. Because this is an inner join, offers without an application (102) don't appear, which is fine here because we only want approved ones.</p></div></details></div>
+
+<div class="card"><h4>Problem 2 (left join: a rate, not just a count)</h4>
+<p>For each variant, return the number of offers sent, the number of applications, and the application rate (applications ÷ offers), rounded to 3 decimals. Offers with no application must still count in the denominator.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>SELECT o.variant,
+       COUNT(*)            AS offers_sent,
+       COUNT(a.app_id)     AS applications,
+       ROUND(1.0 * COUNT(a.app_id) / COUNT(*), 3) AS app_rate
+FROM offers o
+LEFT JOIN applications a ON a.offer_id = o.offer_id
+GROUP BY o.variant
+ORDER BY o.variant;</code></pre>
+<p>Result: <code>('control', 2, 1, 0.5)</code> and <code>('treatment', 4, 4, 1.0)</code>. Two details matter. First, <code>COUNT(a.app_id)</code> skips NULLs, so it counts only matched applications, while <code>COUNT(*)</code> counts every offer row. Second, <code>1.0 *</code> forces float division (SQLite does integer division on two integers). If you used an inner join here, the control rate would wrongly come out as 1.0.</p></div></details></div>
+
+<div class="card"><h4>Problem 3 (anti-join)</h4>
+<p>Find customers who have <strong>never received an offer</strong>. Then find customers who have never <strong>submitted an application</strong> (via any offer).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>-- Never received an offer
+SELECT c.customer_id, c.name
+FROM customers c
+LEFT JOIN offers o ON o.customer_id = c.customer_id
+WHERE o.offer_id IS NULL;
+
+-- Never applied (NOT EXISTS version)
+SELECT c.customer_id, c.name
+FROM customers c
+WHERE NOT EXISTS (
+  SELECT 1 FROM offers o
+  JOIN applications a ON a.offer_id = o.offer_id
+  WHERE o.customer_id = c.customer_id
+);</code></pre>
+<p>Both return <code>(6, 'Farah')</code>. Chen received an offer (103) and did submit an application (it was rejected), so Chen is not in the second list. The <code>WHERE o.offer_id IS NULL</code> test works because a LEFT JOIN fills the right side with NULLs when there's no match. Test the right table's <em>primary key</em> (never a nullable column).</p></div></details></div>
+
+<div class="card"><h4>Problem 4 (self-join)</h4>
+<p>Return the employees who earn more than their manager, as (employee, manager). <em>Free LeetCode version: <a href="https://leetcode.com/problems/employees-earning-more-than-their-managers/">Employees Earning More Than Their Managers</a>.</em></p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>SELECT e.name AS employee, m.name AS manager
+FROM employees e
+JOIN employees m ON e.manager_id = m.emp_id
+WHERE e.salary &gt; m.salary;</code></pre>
+<p>Result: <code>('Quinn', 'Priya')</code> (95,000 &gt; 90,000) and <code>('Sana', 'Ravi')</code> (72,000 &gt; 70,000). Priya has no manager (NULL), so she drops out of the inner join. Use <code>LEFT JOIN</code> if you wanted to keep her. Same pattern applies to the <code>referred_by</code> column in <code>customers</code>: "show each customer and who referred them" is <code>customers c LEFT JOIN customers r ON c.referred_by = r.customer_id</code>.</p></div></details></div>
+
+<div class="card"><h4>Problem 5 (ON vs WHERE in a left join)</h4>
+<p>You want, for <strong>every</strong> customer, the number of approved applications (0 if none). A colleague wrote this and complains that Chen and Farah are missing. Explain why, and fix it.</p>
+<pre><code>SELECT c.name, COUNT(a.app_id) AS approved
+FROM customers c
+LEFT JOIN offers o ON o.customer_id = c.customer_id
+LEFT JOIN applications a ON a.offer_id = o.offer_id
+WHERE a.status = 'approved'
+GROUP BY c.customer_id;</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<p>The <code>WHERE a.status = 'approved'</code> runs <em>after</em> the join. For customers with no approved application, <code>a.status</code> is NULL (or 'rejected'), the condition is false or unknown, and the row is removed. That silently turns the LEFT JOIN into an inner join. Move the filter into the <code>ON</code> clause so it limits which right-side rows match, without removing left-side rows:</p>
+<pre><code>SELECT c.name, COUNT(a.app_id) AS approved
+FROM customers c
+LEFT JOIN offers o ON o.customer_id = c.customer_id
+LEFT JOIN applications a ON a.offer_id = o.offer_id AND a.status = 'approved'
+GROUP BY c.customer_id
+ORDER BY c.customer_id;</code></pre>
+<p>Result: Asha 1, Bilal 1, Chen 0, Dina 1, Eli 1, Farah 0. Rule of thumb: in a LEFT JOIN, conditions on the <em>right</em> table go in <code>ON</code>; conditions on the <em>left</em> table can go in <code>WHERE</code>.</p></div></details></div>
+
+<div class="card"><h4>Problem 6 (the SQL behind Simpson's paradox)</h4>
+<p>Return a table of customer segment × variant with the number of offers and the number of applications. Then say in one sentence what you would check before comparing variants.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>SELECT c.segment, o.variant,
+       COUNT(*)        AS offers,
+       COUNT(a.app_id) AS apps
+FROM offers o
+JOIN customers c ON c.customer_id = o.customer_id
+LEFT JOIN applications a ON a.offer_id = o.offer_id
+GROUP BY c.segment, o.variant
+ORDER BY c.segment, o.variant;</code></pre>
+<p>Result: Existing/control 1 offer, 1 app; Existing/treatment 2 offers, 2 apps; New/control 1 offer, 0 apps; New/treatment 2 offers, 2 apps. Before comparing variants, check that the <em>segment mix</em> is the same in both arms (here control has 1 existing + 1 new, treatment has 2 existing + 2 new; it's balanced in proportions). This is exactly the "mix table" from Step 5, done in SQL.</p></div></details></div>
+
+<div class="card"><h4>Predict the output (no running)</h4>
+<p>How many rows does <code>SELECT * FROM customers c JOIN offers o ON o.customer_id = c.customer_id</code> return? How many with <code>LEFT JOIN</code>? Then check by running.</p>
+<details><summary>Show answer</summary><div class="answer">Inner join: 6 rows, one per offer (Bilal has two offers, Farah has none; each offer matches exactly one customer). Left join: 7 rows, the same 6 plus Farah with NULL offer columns. Joins return one row per <em>matching pair</em>, so a customer with 2 offers appears twice. That's why <code>COUNT(*)</code> after a join can overcount customers (use <code>COUNT(DISTINCT c.customer_id)</code>).</div></details></div>
+
+<p>More practice (free LeetCode, restate-and-solve): <a href="https://leetcode.com/problems/combine-two-tables/">Combine Two Tables</a> (LEFT JOIN), <a href="https://leetcode.com/problems/customers-who-never-order/">Customers Who Never Order</a> (anti-join).</p>
+
+<h2 id="talk">How to talk about this in an interview</h2>
+<p>Use the 7-part template: problem, data, approach, alternatives, evaluation, limitations, impact. Practice out loud until it takes about 3 minutes.</p>
+
+<div class="q"><strong>1. Present Project 1 in 3 minutes.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>"The question was whether a new pre-approved-loan banner raised conversion, before the business rolled it out. I built a simulated campaign with about 21,000 users, with two realistic problems planted, because I wanted to practice the checks that real experiments need.</p>
+<p>First, I checked data quality. The design was 50/50 but I had 10,000 control and 11,000 treatment users. A chi-square test gave p around 10⁻¹¹, so there was a sample-ratio mismatch. That means assignment wasn't random, and I treated the headline result as suspect.</p>
+<p>Second, I did a power calculation: with an 11% baseline, detecting a 1-point lift at 80% power needs about 16,000 per arm. We had 10,000, so we could only reliably detect about 1.2 points.</p>
+<p>The naive z-test showed a +4.4 point lift, hugely significant. But when I split by new vs existing customers, the banner showed a −0.5 point effect in each segment. Treatment had 73% existing customers versus 40% in control, and existing customers convert at about 20% regardless. That's Simpson's paradox. The stratified estimate was −0.5 points with a CI of about (−1.3, +0.3), so no evidence of benefit.</p>
+<p>My recommendation was not to roll out, investigate why the arms differ in mix, and re-run with stratified randomization sized for a 1-point lift. What I'd do differently with real data: pre-register the primary metric, add guardrail metrics like approval rate and default risk, and watch for novelty effects over at least two full weeks."</p></div></details></div>
+
+<div class="q"><strong>2. You see an SRM in a live experiment. What do you do?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Stop interpreting results. An SRM means the groups weren't formed the way the design says, so the usual statistics don't apply. Diagnose first: compare arms on pre-treatment attributes (segment, device, region, tenure); look for a time pattern (did the imbalance start on one day, like a deploy?); check the assignment and logging code paths (e.g., treatment events are logged by a different service, bots filtered differently, redirects that drop users, eligibility rules applied after assignment). Fix the cause and re-run. Don't "fix" the result by reweighting unless you can show the cause is understood and independent of the outcome.</p></div></details></div>
+
+<div class="q"><strong>3. What is Simpson's paradox, and how do you decide whether to trust the aggregate or the segments?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>It's when an association in the aggregate reverses or disappears within every subgroup, because the subgroups have different base rates and are unevenly represented across the groups being compared. The decision depends on the causal structure, not on the statistics. If the segment variable is fixed before the treatment (existing vs new customer) and it affects both who is in each arm and the outcome, it's a confounder, so use the stratified estimate. If the variable is affected by the treatment (a mediator, like "applied for a larger loan"), conditioning on it can create bias. In a properly randomized test, the segment mix is balanced by design and the two answers agree, so a gap between them is itself a diagnostic that randomization failed.</p></div></details></div>
+
+<div class="q"><strong>4. (Follow-up) How would you A/B test this in production, end to end?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Define the primary metric (application conversion within 7 days) and guardrails (approval rate, early delinquency, complaints). Choose the unit (customer, not session, to avoid repeated exposure). Compute sample size from baseline and MDE, and fix the duration to whole weeks. Randomize by a hash of customer ID with stratification on segment. Run an SRM check daily and the hypothesis test only at the planned end (no peeking, or use a sequential method). Analyze with a two-proportion test plus CI, check segments for heterogeneity (with a multiple-testing correction), and decide based on the CI against the business break-even, not just p &lt; 0.05. Because loans have delayed outcomes, keep a holdout to measure default risk later.</p></div></details></div>
+
+<h2 id="quiz">Weekly review quiz (Days 8–13)</h2>
+<p>Answer on paper first, then open each answer.</p>
+
+<div class="q"><span class="tag">Numerical</span> <strong>1 (Day 8).</strong> 0.5% of transactions are fraud. A rule flags 90% of fraud and also flags 2% of legitimate transactions. A transaction is flagged. What's the probability it's fraud?
+<details><summary>Answer</summary><div class="answer">Bayes: P(F|flag) = (0.9 × 0.005) / (0.9 × 0.005 + 0.02 × 0.995) = 0.0045 / (0.0045 + 0.0199) = 0.0045 / 0.0244 ≈ <strong>0.184</strong>. Even with a decent rule, only 18% of alerts are fraud because fraud is rare. This is the base-rate effect.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>2 (Day 9).</strong> Each of 10 loan offers is accepted independently with probability 0.1. What is P(at least 2 accepted)?
+<details><summary>Answer</summary><div class="answer">1 − P(0) − P(1) = 1 − 0.9¹⁰ − 10 × 0.1 × 0.9⁹ = 1 − 0.3487 − 0.3874 ≈ <strong>0.264</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>3 (Day 9).</strong> Which distribution would you use for (a) number of fraud alerts per hour, (b) number of defaults among 500 loans, (c) time between two card swipes?
+<details><summary>Answer</summary><div class="answer">(a) Poisson (counts of rare events in a fixed window). (b) Binomial(500, p) (fixed number of independent yes/no trials). (c) Exponential (waiting time between Poisson events), though real swipe gaps are often heavier-tailed.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>4 (Day 10).</strong> X and Y are independent with Var(X) = 4 and Var(Y) = 1. What's Var(2X − 3Y)?
+<details><summary>Answer</summary><div class="answer">Var(aX + bY) = a²Var(X) + b²Var(Y) for independent variables (signs vanish when squared): 4 × 4 + 9 × 1 = <strong>25</strong>. If they were correlated you would add the covariance term −12·Cov(X, Y).</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>5 (Day 10).</strong> What does the central limit theorem say, and why does it matter for A/B tests on a skewed metric like transaction amount?
+<details><summary>Answer</summary><div class="answer">The mean of n independent observations from a distribution with finite variance is approximately normal for large n, with standard error σ/√n, no matter how skewed the original distribution is. So tests and CIs on the <em>mean</em> of skewed amounts still work with enough data. Caveat: very heavy tails need very large n, and the mean can be dominated by a few whales, so consider medians, winsorizing or a bootstrap.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>6 (Day 11).</strong> 30 of 200 customers defaulted. What is the MLE of the default probability? What prior over the weights does L2 regularization correspond to?
+<details><summary>Answer</summary><div class="answer">The Bernoulli MLE is the sample proportion: 30/200 = <strong>0.15</strong>. L2 regularization (ridge) equals MAP estimation with a zero-mean <strong>Gaussian prior</strong> on the weights; L1 equals a Laplace prior.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> <strong>7 (Day 11).</strong> Why does minimizing squared error correspond to MLE under a specific noise assumption?
+<details><summary>Answer</summary><div class="answer">If y = f(x) + ε with ε ~ N(0, σ²), the log-likelihood of the data is −(1/2σ²) Σ(yᵢ − f(xᵢ))² + constants, so maximizing the likelihood is the same as minimizing the sum of squared errors. Similarly, Bernoulli noise gives cross-entropy loss.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>8 (Day 12).</strong> A sample has x̄ = 50, s = 10, n = 100. Give the 95% CI for the mean.
+<details><summary>Answer</summary><div class="answer">SE = 10/√100 = 1. With t (df = 99, t ≈ 1.984): 50 ± 1.984 = <strong>(48.02, 51.98)</strong>. With z = 1.96 you'd get (48.04, 51.96), nearly identical at this n.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> <strong>9 (Day 12).</strong> Write a bootstrap 95% CI for the median of an array <code>x</code>.
+<details><summary>Answer</summary><div class="answer"><pre><code>rng = np.random.default_rng(0)
+meds = [np.median(rng.choice(x, size=len(x), replace=True)) for _ in range(5000)]
+lo, hi = np.percentile(meds, [2.5, 97.5])</code></pre>
+Resample with replacement, same size as the original; the 2.5th and 97.5th percentiles of the statistic form the CI.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> <strong>10 (Day 13).</strong> Control converted 200/2000, treatment 260/2000. z-statistic? Significant at 5%?
+<details><summary>Answer</summary><div class="answer">p_c = 0.10, p_t = 0.13, pooled p = 460/4000 = 0.115. SE = √(0.115 × 0.885 × (1/2000 + 1/2000)) = √(0.000101775) = 0.010088. z = 0.03 / 0.010088 ≈ <strong>2.97</strong>, two-sided p ≈ 0.003. Yes, significant. 95% CI for the lift: 3.0 ± 2.0, i.e. about (1.0, 5.0) points.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> <strong>11 (Day 13).</strong> You test 20 metrics and one is significant at p = 0.04. Ship?
+<details><summary>Answer</summary><div class="answer">No. With 20 independent tests at α = 0.05, P(at least one false positive) = 1 − 0.95²⁰ ≈ <strong>64%</strong>. Bonferroni would require p &lt; 0.05/20 = 0.0025. Treat it as a hypothesis for a follow-up test with that metric pre-registered as the primary one.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> <strong>12 (Day 13).</strong> The test set has 50 positives. Recall went from 0.80 to 0.84. Real improvement?
+<details><summary>Answer</summary><div class="answer">That's 40 → 42 caught positives: two extra cases. With 50 positives the standard error of a recall around 0.8 is √(0.8 × 0.2 / 50) ≈ 0.057, so a 0.04 change is well within noise. Use a paired comparison (McNemar's test) on the same test set, a bootstrap CI on the difference, or more data. Don't claim an improvement.</div></details></div>
+
+<h3>Explain it out loud (2 minutes each)</h3>
+<div class="q"><strong>A. What is a p-value, and what isn't it?</strong>
+<details><summary>Model answer</summary><div class="answer">It's the probability, <em>assuming the null hypothesis is true</em>, of seeing data at least as extreme as what we observed. It is not the probability that the null is true, not the probability the result is a fluke, and not the size or importance of the effect. A small p-value says the data is surprising under "no effect"; a CI tells you how big the effect plausibly is.</div></details></div>
+
+<div class="q"><strong>B. A confidence interval vs a credible interval vs a bootstrap interval.</strong>
+<details><summary>Model answer</summary><div class="answer">A 95% confidence interval comes from a procedure that, over many repetitions, covers the true value 95% of the time; for one interval, the truth is either in it or not. A Bayesian credible interval is a direct probability statement about the parameter given the data and a prior. A bootstrap interval uses the empirical distribution of the data to approximate the sampling distribution and works for statistics with no closed-form SE (median, AUC).</div></details></div>
+
+<div class="q"><strong>C. Walk through MLE for a coin and then for logistic regression.</strong>
+<details><summary>Model answer</summary><div class="answer">Coin: likelihood is p^k (1−p)^(n−k); take the log, differentiate, set to zero, and get p̂ = k/n. Logistic regression: assume P(y=1|x) = σ(w·x); the likelihood of the labels is a product of Bernoulli terms; the negative log-likelihood is cross-entropy; there's no closed form, so use gradient descent (convex loss, so it finds the global minimum). Adding a Gaussian prior on w turns it into L2-regularized MAP.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://www.statsmodels.org/stable/stats.html#proportion">statsmodels: proportion tests and confidence intervals</a> <span class="src">(proportions_ztest, proportion_confint, confint_proportions_2indep)</span></li>
+<li><a href="https://www.statsmodels.org/stable/stats.html#power-and-sample-size-calculations">statsmodels: power and sample-size calculations</a> <span class="src">(NormalIndPower and proportion_effectsize)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Simpson%27s_paradox">Wikipedia: Simpson's paradox</a> <span class="src">(the UC Berkeley admissions example and the causal-structure discussion)</span></li>
+<li><a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.chisquare.html">SciPy <code>chisquare</code></a> <span class="src">(the goodness-of-fit test used for the SRM check)</span></li>
+<li><a href="https://www.sqlite.org/lang_select.html">SQLite SELECT syntax</a> <span class="src">(the JOIN clause section)</span></li>
+</ul>
+
+<div class="pager"><a href="day-13.html">← Day 13: Hypothesis testing &amp; A/B testing</a><a href="day-15.html">Day 15: The ML landscape &amp; workflow →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 14 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 47 · Training stability &amp; regularization</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-48.html">Day 48 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 7 · Deep learning · Week 7</p>
+<h1>Day 47: Training stability &amp; regularization</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Deep learning</span><span class="pill">Links to: Project 6 (MLP vs XGBoost), Artemis model choice</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="47"> Mark Day 47 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: vanishing/exploding gradients, fixes, weight decay, dropout, early stopping and augmentation, BatchNorm vs LayerNorm</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 46 flashcards (momentum, Adam, learning-rate schedules, initialization)</td></tr>
+<tr><td>45 min</td><td>Read the 6 sections. Redo each small calculation by hand.</td></tr>
+<tr><td>40 min</td><td>Practice tasks 1–3 in a notebook</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud, then model answers</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Why gradients vanish or explode in deep networks (repeated multiplication), with numbers.</li>
+<li>Five fixes: ReLU, careful initialization, residual connections, normalization, gradient clipping.</li>
+<li>How L2 / weight decay, dropout, early stopping and augmentation reduce overfitting.</li>
+<li>How inverted dropout behaves in training vs evaluation, and why forgetting <code>model.eval()</code> is a bug.</li>
+<li>BatchNorm vs LayerNorm: what each normalizes over, and why transformers use LayerNorm.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+<p>Two different problems share today's page. <strong>Stability</strong>: can the network be trained at all (do gradients arrive intact)? <strong>Regularization</strong>: once it trains, does it generalize or just memorize? Different problems, overlapping tools (normalization helps both).</p>
+
+<h3>1. Vanishing and exploding gradients: why</h3>
+<p><strong>Intuition.</strong> Think of a message passed down a line of 10 people, where each person repeats it at 25% of the volume. By the end it's inaudible. If each person instead shouts at 150% volume, the last person is deafened. Backpropagation is that line. The gradient for an early layer is a <em>product</em> of one factor per layer on the way back. Products of many numbers below 1 collapse to zero. Products of many numbers above 1 blow up.</p>
+<p><strong>The math.</strong> For a deep network with layers h<sub>k</sub> = f(W<sub>k</sub> h<sub>k−1</sub>), the chain rule gives the gradient at layer 1:</p>
+<div class="formula">∂L/∂h₁ = ∂L/∂h_L · Π_{k=2..L} ( diag(f′(z_k)) · W_k )</div>
+<p>Each factor is a weight matrix times the activation's derivative. The norm of the product is roughly (typical size of one factor)<sup>L</sup>.</p>
+<p><strong>Worked example (vanishing).</strong> The sigmoid's derivative is σ′(z) = σ(z)(1 − σ(z)), which peaks at 0.25 (at z = 0) and is tiny when z is large in either direction. Even in the best case, the activation contributes at most 0.25 per layer. Over 10 sigmoid layers, ignoring the weights:</p>
+<div class="formula">0.25¹⁰ = 9.5 × 10⁻⁷       (about one millionth)
+0.25⁵  = 9.8 × 10⁻⁴       (after only 5 layers: about one thousandth)</div>
+<p>The weights could counteract this only if |w| ≳ 4 (since 0.25 × 4 = 1), but with sensible initial weights (|w| around 1 or less) they don't. With typical weights of 0.9: (0.25 × 0.9)¹⁰ = 3.3 × 10⁻⁷. The first layers receive an almost-zero gradient, so they barely learn: the loss curve flattens at a high value while the last layers fit noise.</p>
+<p><strong>Worked example (exploding).</strong> If each layer's factor is 1.5 (large weights, or an unbounded activation like ReLU with big weights):</p>
+<div class="formula">1.5²⁰ ≈ 3,325        1.1⁵⁰ ≈ 117        0.9⁵⁰ ≈ 0.005</div>
+<p>A factor just 10% off 1 turns into a 117× blow-up or a 200× shrink over 50 steps. Exploding gradients show up as loss spikes, <code>NaN</code>, or weights that jump to huge values. They are especially notorious in recurrent networks, where the <em>same</em> matrix W is multiplied once per time step (50 time steps ≈ 50 layers).</p>
+<table>
+<tr><th></th><th>Vanishing</th><th>Exploding</th></tr>
+<tr><td>Symptom</td><td>Early layers barely update; loss plateaus early</td><td>Loss spikes or <code>NaN</code>; huge weights</td></tr>
+<tr><td>Typical cause</td><td>Saturating activations (sigmoid/tanh), small weights, depth</td><td>Large weights, high learning rate, long recurrences</td></tr>
+<tr><td>How you see it</td><td>Per-layer gradient norms shrink geometrically toward the input</td><td>Gradient norm jumps by orders of magnitude</td></tr>
+<tr><td>Main fixes</td><td>ReLU-family, good init, residuals, normalization</td><td>Gradient clipping, lower LR, normalization, good init</td></tr>
+</table>
+<div class="tip"><strong>Diagnose before you fix.</strong> Log the gradient norm of each layer (you will do this in Task 1). A healthy network has norms of roughly the same order across layers. A geometric decay towards the input is the signature of vanishing gradients.</div>
+
+<h3>2. The fixes</h3>
+<h4>2a. ReLU-family activations</h4>
+<p><strong>Why:</strong> ReLU(z) = max(0, z) has derivative exactly 1 for z &gt; 0. The activation contributes a factor of 1 instead of ≤ 0.25, so the product doesn't shrink on the active path. It is also cheap. Tanh has derivative up to 1 but saturates the same way as the sigmoid.</p>
+<p><strong>Pitfall: dying ReLU.</strong> For z &lt; 0 the derivative is 0. If a neuron's input is always negative (because of a big negative bias after a large update), it never gets a gradient again and is "dead". Mitigations: Leaky ReLU (small slope 0.01 for z &lt; 0), GELU/SiLU (used in transformers), a lower learning rate, and good init.</p>
+<h4>2b. Weight initialization</h4>
+<p><strong>Idea:</strong> choose the initial weights so that activations and gradients keep roughly the same variance from layer to layer. For a layer with n<sub>in</sub> inputs and independent weights of variance Var(w), the output variance is</p>
+<div class="formula">Var(out) ≈ n_in · Var(w) · Var(in)</div>
+<p>To keep Var(out) ≈ Var(in) you need Var(w) = 1/n_in. Two standard recipes:</p>
+<div class="formula">Xavier / Glorot (tanh, sigmoid):  Var(w) = 2 / (n_in + n_out)
+He / Kaiming (ReLU):              Var(w) = 2 / n_in      (the factor 2 compensates for ReLU zeroing half the units)</div>
+<p><strong>Worked example.</strong> A 256 → 256 layer. Xavier: std = √(2/512) = 0.0625. He: std = √(2/256) = 0.0884. If instead you initialised with std 1.0, the output variance would be 256× the input variance per layer, and after 5 layers you'd have 256⁵ ≈ 10¹² times the variance. That's an explosion at step 0. PyTorch: <code>nn.init.kaiming_normal_(w, nonlinearity="relu")</code>. (<code>nn.Linear</code>'s default is a Kaiming-uniform variant that's reasonable but not tuned for ReLU.)</p>
+<h4>2c. Residual (skip) connections</h4>
+<p><strong>Idea:</strong> let each block learn a <em>correction</em> and add it back to the input: y = x + F(x). The derivative is</p>
+<div class="formula">∂y/∂x = 1 + ∂F/∂x</div>
+<p>The "1" gives gradients a direct highway from the loss to early layers, whatever F does. Even if ∂F/∂x ≈ 0 (F saturated), the gradient survives. This is why ResNets could grow from 20 to 100+ layers and why every transformer block is wrapped in residual connections (Day 57).</p>
+<h4>2d. Normalization layers (section 6)</h4>
+<p>Normalizing activations keeps them in a range where the nonlinearity has good gradients and stops scale from drifting layer by layer. This is why BN/LN enable higher learning rates and make results less sensitive to init.</p>
+<h4>2e. Gradient clipping (for exploding gradients)</h4>
+<p>Cap the size of the gradient before the optimizer step. <strong>Clip by global norm</strong> (the standard):</p>
+<div class="formula">if ‖g‖₂ &gt; τ:   g ← g · (τ / ‖g‖₂)          (direction preserved, length capped at τ)</div>
+<p><strong>Worked example.</strong> g = [30, 40], ‖g‖ = 50, threshold τ = 5. Scale factor 5/50 = 0.1, so the clipped gradient is [3, 4], which has norm 5 and the same direction. A gradient with norm 3 is left untouched. In PyTorch: <code>torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)</code>, called after <code>loss.backward()</code> and <i>before</i> <code>optimizer.step()</code>. Typical τ: 1.0 for transformers, 0.5–5 for RNNs. Clipping <em>by value</em> (each element to [−c, c]) also exists but distorts the direction. Clipping treats the symptom of explosions; it does not fix vanishing gradients.</p>
+<p>For recurrent nets there are two more tools: <strong>gated cells</strong> (LSTM/GRU, whose additive cell state acts like a residual connection through time) and <strong>truncated backpropagation through time</strong>.</p>
+<table>
+<tr><th>Fix</th><th>Targets</th><th>One-line reason</th></tr>
+<tr><td>ReLU / GELU</td><td>Vanishing</td><td>Derivative 1 instead of ≤ 0.25</td></tr>
+<tr><td>Xavier / He init</td><td>Both</td><td>Starts the variance of activations and gradients at ≈ 1 per layer</td></tr>
+<tr><td>Residual connections</td><td>Vanishing</td><td>Gradient = 1 + ∂F/∂x, a direct path</td></tr>
+<tr><td>BatchNorm / LayerNorm</td><td>Both</td><td>Keeps activations in a well-scaled range</td></tr>
+<tr><td>Gradient clipping</td><td>Exploding</td><td>Caps the step length</td></tr>
+<tr><td>Lower LR, warmup</td><td>Exploding</td><td>Smaller steps while weights are still random</td></tr>
+</table>
+
+<h3>3. L2 regularization and weight decay</h3>
+<p><strong>Intuition.</strong> A model that overfits tends to use huge weights to bend the function through every training point. Penalizing large weights makes wiggly functions expensive, so the model prefers simpler (smoother) ones.</p>
+<div class="formula">L_total = L_data + (λ/2) · ‖w‖₂²        gradient:  ∇L_data + λ·w
+SGD update:  w ← w − η(∇L_data + λw) = (1 − ηλ)·w − η∇L_data</div>
+<p>The second line explains the name <strong>weight decay</strong>: every step first shrinks the weights by a factor (1 − ηλ), then applies the data gradient. <strong>Worked example.</strong> w = 1, η = 0.1, λ = 0.01: the decay factor is 1 − 0.001 = 0.999, so a weight with no data gradient falls from 1 to 0.999 per step and to about 0.37 after 1,000 steps. Weights that don't get consistent gradient support from the data shrink towards zero. Those that matter stay large.</p>
+<table>
+<tr><th></th><th>L2 (ridge / weight decay)</th><th>L1 (lasso)</th></tr>
+<tr><td>Penalty</td><td>λ Σ w²</td><td>λ Σ |w|</td></tr>
+<tr><td>Effect</td><td>Shrinks all weights smoothly</td><td>Drives many weights exactly to 0 (sparsity)</td></tr>
+<tr><td>Use in deep nets</td><td>Default</td><td>Rare</td></tr>
+</table>
+<div class="warn"><strong>Pitfall: L2 and weight decay are not identical under Adam.</strong> With SGD they are equivalent. With Adam, an L2 penalty added to the loss gets rescaled by Adam's adaptive per-parameter step sizes, so it regularizes unevenly. <strong>AdamW</strong> applies decay <em>directly to the weights</em>, decoupled from the gradient. That's why transformer recipes use AdamW (typical weight decay 0.01–0.1). Also: don't decay biases and normalization parameters (γ, β); most libraries let you exclude them with parameter groups.</div>
+
+<h3>4. Dropout</h3>
+<p><strong>Intuition.</strong> In a team where everyone relies on one star performer, nobody else learns. Dropout randomly benches players during training, so every unit must be useful on its own, and no unit can depend on specific other units being present ("co-adaptation"). Another view: each training step trains a different random sub-network, so the final network behaves like an <em>ensemble</em> of many thinned networks sharing weights.</p>
+<p><strong>Mechanics (inverted dropout, what PyTorch does).</strong> During training, for each activation draw a mask m ~ Bernoulli(1 − p) (p = drop probability), and compute</p>
+<div class="formula">training:    y = (m ⊙ x) / (1 − p)        (kept units are scaled UP by 1/(1−p))
+evaluation:  y = x                         (identity; no mask, no scaling)</div>
+<p>The scaling makes the <em>expected</em> value unchanged: E[y] = (1 − p)·x/(1 − p) = x, so the test-time network needs no adjustment. (The original paper scaled at test time instead; the result is equivalent.)</p>
+<p><strong>Worked example.</strong> p = 0.5, scaling factor 1/(1 − 0.5) = 2. Activations x = [2, 4, 6, 8], mask = [1, 0, 1, 0]. Training output: [4, 0, 12, 0]. Averaged over many random masks, each entry equals x again (each one is kept half of the time, doubled when kept). At evaluation: [2, 4, 6, 8]. With p = 0.2 the scale is 1/0.8 = 1.25.</p>
+<p><strong>Where and how much.</strong> After the activation in fully connected layers; p of 0.1–0.5 (0.5 for big dense layers, 0.1 in transformers). Rarely in convolutional layers (use spatial dropout or just augmentation) and use less when the dataset is large.</p>
+<div class="warn"><strong>The classic bug: forgetting <code>model.eval()</code>.</strong> Dropout (and BatchNorm) behave differently in train and eval mode. If you evaluate or serve in train mode, predictions are random and noisy: the same input gives different outputs. Always call <code>model.train()</code> before training and <code>model.eval()</code> (with <code>torch.no_grad()</code>) before validation or inference. A quick test: predict the same row twice; if the outputs differ, you're still in train mode.</div>
+<p><strong>Interaction with BatchNorm.</strong> Dropout before BN changes the variance statistics between training and eval ("variance shift"), so many modern CNNs use BN and little or no dropout. For tabular MLPs both are commonly used together without trouble: small p (0.1–0.3).</p>
+
+<h3>5. Early stopping and data augmentation</h3>
+<p><strong>Early stopping.</strong> Watch the validation loss each epoch. Training loss keeps falling, but validation loss falls and then turns up once the model starts memorizing. Stop at the minimum and restore those weights.</p>
+<div class="formula">epoch:      1    2    3    4    5    6    7    8
+val loss: 0.90 0.60 0.45 0.40 0.41 0.43 0.47 0.52
+patience = 3  →  best = epoch 4 (0.40); no improvement for epochs 5, 6, 7  →  stop at epoch 7, restore epoch 4 weights</div>
+<p>It acts as regularization because fewer updates means the weights have had less chance to grow. <strong>Pitfalls:</strong> use a validation set separate from the test set (otherwise you leak); save the best checkpoint, don't just stop; patience too small stops on noise, so smooth or use a higher value on noisy validation curves.</p>
+<p><strong>Data augmentation.</strong> Create new training examples by label-preserving transformations: random crops, flips, colour jitter for images; synonym or back-translation, noise for text; adding Gaussian noise or small perturbations for tabular and time series; mixup (blend two examples and their labels). It is the most "free" regularizer: it increases the effective dataset size. <strong>Pitfall:</strong> the transformation must keep the label. Flipping a "6" vertically gives a "9"; mirroring "b" and "d". In finance, augmenting transaction data without respecting its time order creates unrealistic patterns, and augmenting <em>before</em> splitting leaks copies of one example into both train and test.</p>
+<table>
+<tr><th>Technique</th><th>What it limits</th><th>Cost</th><th>Watch out for</th></tr>
+<tr><td>Weight decay</td><td>Weight size</td><td>None (a hyperparameter)</td><td>Adam vs AdamW</td></tr>
+<tr><td>Dropout</td><td>Co-adaptation</td><td>Slower convergence</td><td>Train vs eval mode</td></tr>
+<tr><td>Early stopping</td><td>Number of updates</td><td>Needs a validation set</td><td>Restore best weights</td></tr>
+<tr><td>Augmentation</td><td>Data scarcity</td><td>Compute, domain knowledge</td><td>Label-preserving only; augment after the split</td></tr>
+<tr><td>More data / smaller model</td><td>Capacity vs data</td><td>Collection effort</td><td>Often the best fix</td></tr>
+</table>
+
+<h3>6. BatchNorm vs LayerNorm</h3>
+<p><strong>Why normalize at all.</strong> As earlier layers change during training, the distribution of inputs to later layers keeps moving (the original paper called it "internal covariate shift"; later work suggests the benefit is mostly a smoother loss landscape and more stable gradient scales). Either way, normalizing the activations keeps each layer's inputs well-scaled, allows larger learning rates and reduces sensitivity to initialization.</p>
+<p><strong>Both layers compute the same thing</strong>, but over different sets of numbers:</p>
+<div class="formula">x̂ = (x − μ) / √(σ² + ε)             then     y = γ · x̂ + β      (γ, β learned per feature)</div>
+<ul>
+<li><strong>BatchNorm:</strong> μ and σ² are computed <em>for each feature, across the examples in the batch</em>.</li>
+<li><strong>LayerNorm:</strong> μ and σ² are computed <em>for each example, across its features</em>.</li>
+</ul>
+<p><strong>Worked example.</strong> A batch of 3 examples with 2 features:</p>
+<div class="formula">X = [[ 1, 10],
+     [ 2, 20],
+     [ 3, 30]]
+
+BatchNorm (per column, over the 3 rows):
+  feature 1: mean 2,  var 0.667  →  [−1.22, 0, +1.22]
+  feature 2: mean 20, var 66.67  →  [−1.22, 0, +1.22]
+  (two features on very different scales become identical in scale)
+
+LayerNorm (per row, over its 2 features):
+  row 1 [1, 10]:  mean 5.5,  var 20.25  →  [−1, +1]
+  row 2 [2, 20]:  mean 11,   var 81     →  [−1, +1]
+  row 3 [3, 30]:  mean 16.5, var 182.25 →  [−1, +1]
+  (each row is standardized by itself; the batch doesn't matter)</div>
+<p>(ε = 10⁻⁵ makes the values differ from ±1 in the sixth decimal; ignore it for the idea.)</p>
+<h4>Train vs inference behaviour</h4>
+<p>BN depends on batch statistics, which is a problem at inference: you may have a single example, and the output must not depend on which other requests happen to share the batch. The fix:</p>
+<ul>
+<li><strong>Training:</strong> normalize with the current mini-batch's μ and σ², and update <strong>running averages</strong>: running ← (1 − m)·running + m·batch_stat, with momentum m = 0.1 in PyTorch.</li>
+<li><strong>Inference (<code>eval()</code>):</strong> normalize with the stored running mean and variance. The output for an example is then deterministic and independent of the batch.</li>
+</ul>
+<p>Example of running mean: batch means 4 then 6, starting from 0 with m = 0.1: after batch 1: 0.9·0 + 0.1·4 = 0.4; after batch 2: 0.9·0.4 + 0.1·6 = 0.96. (It takes many batches to converge, which is why the running statistics are poor early in training.) LayerNorm has <strong>no batch dependence and no running statistics</strong>: it behaves identically in train and eval.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>BatchNorm</th><th>LayerNorm</th></tr>
+<tr><td>Normalizes over</td><td>Batch (and spatial positions for CNNs), per feature/channel</td><td>Features of one example (one token's hidden vector in a transformer)</td></tr>
+<tr><td>Depends on batch size?</td><td>Yes: noisy with small batches (≲ 8–16); with batch 1 undefined in training</td><td>No</td></tr>
+<tr><td>Train vs eval</td><td>Different (batch stats vs running stats)</td><td>Same</td></tr>
+<tr><td>Learned parameters</td><td>γ, β per feature (+ 2 non-trainable buffers: running mean, var)</td><td>γ, β per feature</td></tr>
+<tr><td>Typical home</td><td>CNNs (ResNet), MLPs with large batches</td><td>Transformers, RNNs, anything with variable-length sequences</td></tr>
+<tr><td>Params example for 128 features</td><td>256 trainable (+ 256 buffers)</td><td>256 trainable</td></tr>
+</table></div>
+<h4>Why transformers use LayerNorm</h4>
+<ol>
+<li><strong>Variable sequence lengths and padding.</strong> Batch statistics across a batch of padded sequences mix real tokens with padding and tokens from unrelated texts. LN normalizes each token's vector on its own.</li>
+<li><strong>Small or varying batches.</strong> Large models are trained with small per-device micro-batches, where BN statistics are too noisy.</li>
+<li><strong>Autoregressive inference.</strong> At generation time you decode one token at a time, often with a batch of 1. BN's running statistics would be a mismatch, and LN has no such issue.</li>
+<li><strong>Consistency.</strong> Train and eval behave identically, with no running-stat bookkeeping and no distributed-training synchronization of statistics.</li>
+</ol>
+<p>Modern LLMs often use a simpler cousin, <strong>RMSNorm</strong> (divide by the root mean square, with no mean subtraction), and put the norm <em>before</em> each sub-layer (<strong>pre-LN</strong>), which trains more stably than the original post-LN arrangement.</p>
+<div class="warn"><strong>Interview trap / project connection.</strong> Two questions to prepare. (1) For Project 6 (Day 49), where you compare an MLP with BN, dropout, AdamW and early stopping against XGBoost: <em>"Why did gradient boosting win (or not) on tabular data?"</em> A strong answer: tabular features are heterogeneous, with no spatial or sequential structure for a neural net to exploit; trees handle mixed types, missing values and irregular decision boundaries with little tuning; neural nets need scaling, tuning of regularization (everything on today's page) and more data. (2) For Artemis (embeddings + XGBoost): <em>"Why not fine-tune a neural classifier on the embeddings?"</em> A strong answer compares accuracy, tuning effort, latency, interpretability and maintenance, and says what you measured. Don't claim more than you ran.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week07/day47_stability.ipynb</code>. You need <code>torch</code>, <code>scikit-learn</code>, <code>numpy</code>, <code>matplotlib</code>. We use scikit-learn's built-in <code>load_digits</code> (1,797 images of 8×8 handwritten digits), so there is nothing to download and everything runs on a CPU in seconds.</p>
+
+<div class="card"><h4>Task 1: Gradient norms per layer: 10-layer sigmoid MLP vs ReLU + BN (20 min)</h4>
+<p>Build a 10-hidden-layer MLP in two variants: (A) sigmoid activations, default init; (B) ReLU + BatchNorm, He init. Run one batch forward and backward and print the gradient norm of each Linear layer's weight, from the first layer to the last. Then train both for 30 epochs and compare the loss.</p>
+<pre><code>import torch, torch.nn as nn, numpy as np
+from sklearn.datasets import load_digits
+from sklearn.model_selection import train_test_split
+
+torch.manual_seed(0)
+X, y = load_digits(return_X_y=True)
+X = X / 16.0                                                    # pixels are 0..16
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.4, stratify=y, random_state=0)
+Xtr, Xte = torch.tensor(Xtr, dtype=torch.float32), torch.tensor(Xte, dtype=torch.float32)
+ytr, yte = torch.tensor(ytr), torch.tensor(yte)
+
+def make_mlp(depth=10, width=64, act=nn.Sigmoid, bn=False, p=0.0, he_init=False):
+    # TODO: depth x [Linear -&gt; (BatchNorm1d) -&gt; act -&gt; (Dropout)], then a final Linear(width, 10)
+    # TODO: if he_init: apply nn.init.kaiming_normal_(m.weight, nonlinearity="relu") to every Linear
+    ...
+
+def layer_grad_norms(model, xb, yb):
+    # TODO: zero grads, forward, cross-entropy loss, backward,
+    #       return [norm of m.weight.grad for each nn.Linear, in order]
+    ...
+
+for name, m in [("sigmoid", make_mlp()), ("relu+bn", make_mlp(act=nn.ReLU, bn=True, he_init=True))]:
+    print(name, np.round(layer_grad_norms(m, Xtr[:128], ytr[:128]), 6))</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def make_mlp(depth=10, width=64, act=nn.Sigmoid, bn=False, p=0.0, he_init=False):
+    layers, d = [], 64
+    for _ in range(depth):
+        layers.append(nn.Linear(d, width))
+        if bn: layers.append(nn.BatchNorm1d(width))
+        layers.append(act())
+        if p &gt; 0: layers.append(nn.Dropout(p))
+        d = width
+    layers.append(nn.Linear(d, 10))
+    model = nn.Sequential(*layers)
+    if he_init:
+        for m in model:
+            if isinstance(m, nn.Linear):
+                nn.init.kaiming_normal_(m.weight, nonlinearity="relu"); nn.init.zeros_(m.bias)
+    return model
+
+def layer_grad_norms(model, xb, yb):
+    model.train(); model.zero_grad()
+    loss = nn.functional.cross_entropy(model(xb), yb)
+    loss.backward()
+    return [m.weight.grad.norm().item() for m in model if isinstance(m, nn.Linear)]
+
+def train(model, epochs=30, lr=0.05, wd=0.0):
+    opt = torch.optim.SGD(model.parameters(), lr=lr, momentum=0.9, weight_decay=wd)
+    hist = []
+    for ep in range(epochs):
+        model.train()
+        perm = torch.randperm(len(Xtr))
+        for i in range(0, len(Xtr), 64):
+            idx = perm[i:i + 64]
+            opt.zero_grad()
+            nn.functional.cross_entropy(model(Xtr[idx]), ytr[idx]).backward()
+            opt.step()
+        model.eval()
+        with torch.no_grad():
+            hist.append((nn.functional.cross_entropy(model(Xtr), ytr).item(),
+                         (model(Xte).argmax(1) == yte).float().mean().item()))
+    return hist
+
+for name, m in [("sigmoid", make_mlp()), ("relu+bn", make_mlp(act=nn.ReLU, bn=True, he_init=True))]:
+    print(name, "grad norms (layer 1 -&gt; 11):", np.round(layer_grad_norms(m, Xtr[:128], ytr[:128]), 6))
+    h = train(m); print(name, "final train loss %.3f, test acc %.3f" % h[-1])</code></pre>
+<p>What to observe: in the sigmoid network the first-layer gradient norm is several orders of magnitude smaller than the last layer's, with roughly geometric growth toward the output (a ratio of 0.25-ish per layer or worse), and the 30-epoch loss barely moves from about ln(10) = 2.30 (chance level). The ReLU + BN network has gradient norms of similar magnitude across layers and trains to high accuracy (typically above 90% on this dataset). Exact numbers vary with the seed.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Gradient clipping and the train/eval switch (10 min)</h4>
+<p>(a) Make the ReLU network unstable: initialise Linear weights with <code>nn.init.normal_(w, std=1.0)</code>, train 5 steps with <code>lr=0.5</code> and print the total gradient norm each step, with and without <code>clip_grad_norm_(..., 1.0)</code>. (b) Take the dropout model from Task 3 below (or any <code>make_mlp(p=0.5)</code>), predict the same 5 rows twice in train mode and twice in eval mode, and compare.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def unstable_run(clip):
+    torch.manual_seed(1)
+    m = make_mlp(act=nn.ReLU)
+    for l in m:
+        if isinstance(l, nn.Linear): nn.init.normal_(l.weight, std=1.0)
+    opt = torch.optim.SGD(m.parameters(), lr=0.5)
+    out = []
+    for _ in range(5):
+        opt.zero_grad()
+        loss = nn.functional.cross_entropy(m(Xtr[:128]), ytr[:128]); loss.backward()
+        gn = torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0 if clip else float("inf"))  # returns the pre-clip norm
+        opt.step(); out.append((round(loss.item(), 1), round(gn.item(), 1)))
+    return out
+print("no clip:", unstable_run(False))     # huge loss / gradient norms, possibly nan
+print("clip   :", unstable_run(True))      # step length capped, loss stays finite
+
+m = make_mlp(p=0.5, act=nn.ReLU, bn=False)
+x5 = Xtr[:5]
+m.train(); print("train mode same?", torch.allclose(m(x5), m(x5)))   # False: different masks
+m.eval();  print("eval mode same? ", torch.allclose(m(x5), m(x5)))   # True</code></pre>
+<p>Observe: <code>clip_grad_norm_</code> returns the norm <em>before</em> clipping, so it doubles as a monitoring tool: log it every step; spikes warn of trouble before the loss becomes NaN.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Regularization: dropout, weight decay and early stopping vs overfitting (10 min)</h4>
+<p>Overfitting is easy to see with little data. Take only the first 200 training rows, and train a 3-hidden-layer ReLU MLP of width 256 for 200 epochs (full-batch, Adam) in three settings: (1) no regularization, (2) dropout 0.5 plus AdamW weight decay 0.05, (3) setting 1 with early stopping (patience 20, restore the best weights, using 20% of the 200 rows as validation). Print train accuracy, test accuracy and the gap for each.</p>
+<pre><code>Xs, ys = Xtr[:200], ytr[:200]
+
+def fit(model, X, y, Xval=None, yval=None, epochs=200, lr=1e-3, wd=0.0, patience=None):
+    # TODO: AdamW(model.parameters(), lr=lr, weight_decay=wd); full-batch loop
+    # TODO: if patience: track best val loss, save a deepcopy of the best state_dict, stop when no improvement
+    # return the model in eval mode
+    ...</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import copy
+
+def fit(model, X, y, Xval=None, yval=None, epochs=200, lr=1e-3, wd=0.0, patience=None):
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=wd)
+    best, best_state, bad = float("inf"), None, 0
+    for ep in range(epochs):
+        model.train(); opt.zero_grad()
+        nn.functional.cross_entropy(model(X), y).backward(); opt.step()
+        if patience:
+            model.eval()
+            with torch.no_grad():
+                v = nn.functional.cross_entropy(model(Xval), yval).item()
+            if v &lt; best - 1e-4: best, best_state, bad = v, copy.deepcopy(model.state_dict()), 0
+            else:
+                bad += 1
+                if bad &gt;= patience: break
+    if patience and best_state is not None: model.load_state_dict(best_state)
+    return model.eval()
+
+def acc(m, X, y):
+    with torch.no_grad(): return (m(X).argmax(1) == y).float().mean().item()
+
+def report(name, m):
+    tr, te = acc(m, Xs, ys), acc(m, Xte, yte)
+    print(f"{name:28s} train {tr:.3f}  test {te:.3f}  gap {tr - te:.3f}")
+
+torch.manual_seed(0)
+m1 = fit(make_mlp(depth=3, width=256, act=nn.ReLU), Xs, ys);                         report("1 no regularization", m1)
+m2 = fit(make_mlp(depth=3, width=256, act=nn.ReLU, p=0.5), Xs, ys, wd=0.05);         report("2 dropout + weight decay", m2)
+m3 = fit(make_mlp(depth=3, width=256, act=nn.ReLU), Xs[:160], ys[:160], Xs[160:], ys[160:], patience=20)
+report("3 early stopping (160 train)", m3)</code></pre>
+<p>What to observe: model 1 reaches 100% train accuracy and a clearly lower test accuracy (a big gap). Models 2 and 3 usually shrink the gap and often improve test accuracy a bit; exact numbers vary with seed. Remember model 3 trained on fewer rows (160), so it isn't a perfect comparison: that's the real price of holding out a validation set. Try the following extension: drop the dropout rate to 0.1 and 0.8, and see under- and over-regularization.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards to <code>flashcards.md</code>, for example: "Why do gradients vanish? (product of factors ≤ 0.25 for sigmoid)", "Inverted dropout: train vs eval behaviour", "BatchNorm vs LayerNorm: what each normalizes over".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. What causes vanishing gradients, and how do you fix them?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Backpropagation multiplies one Jacobian factor per layer. If the factors are typically below 1, the product shrinks exponentially with depth. Sigmoid is the textbook cause: its derivative is at most 0.25, so ten layers give at most about 10⁻⁶ even before the weights are considered, and saturated units are worse. Early layers then barely learn. Fixes: use ReLU-type activations (derivative 1 on the active side), initialise with Xavier or He so variances are preserved, add residual connections (the gradient becomes 1 + ∂F/∂x, a direct path), use normalization layers, and in recurrent nets use gated cells like LSTM/GRU. I'd diagnose first by logging per-layer gradient norms. The opposite problem, exploding gradients, shows up as loss spikes or NaN, and is handled with gradient clipping, lower learning rates and warmup.</p></div></details></div>
+
+<div class="q"><strong>2. How does dropout regularize?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>During training, each unit is zeroed with probability p, so no unit can rely on specific others; this reduces co-adaptation and forces redundant, robust features. Equivalently it trains an ensemble of many thinned subnetworks with shared weights, and at test time the full network approximates their average. With inverted dropout, the kept activations are scaled by 1/(1 − p) during training so that the expected activation is unchanged, and at evaluation dropout is the identity, with no scaling. The bug to avoid is leaving the model in train mode at inference, which makes predictions random. It costs slower convergence, so it's usually paired with longer training, and it's less useful with large datasets or when BatchNorm is already regularizing.</p></div></details></div>
+
+<div class="q"><strong>3. BatchNorm vs LayerNorm: why do transformers use LN?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>BatchNorm normalizes each feature across the examples in the batch, and so needs batch statistics: running averages at inference, different behaviour in train and eval, and noisy estimates with small batches. LayerNorm normalizes across the features of a single example (one token's vector), so it's independent of batch size and identical in train and eval. Transformers process variable-length, padded sequences, are trained with small per-device batches, and generate one token at a time at inference, all situations where batch statistics are unreliable. LN also needs no running statistics to synchronise across devices. CNNs with large batches still use BN happily. Modern LLMs often use RMSNorm in a pre-LN position for stability and speed.</p></div></details></div>
+
+<div class="q"><strong>4. Why does BatchNorm behave differently at inference, and what bug does that create?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>At training time it uses the current batch's mean and variance; at inference it can't (a single example has no meaningful batch statistics, and the answer shouldn't depend on other requests), so it uses running averages accumulated during training. The bugs: forgetting <code>model.eval()</code> (batch stats used at test time, outputs depend on batch composition), a tiny batch size during training (noisy stats and mismatch), or fine-tuning with a different data distribution without updating or freezing BN statistics. A common practical rule when fine-tuning on small data is to freeze BN layers in eval mode.</p></div></details></div>
+
+<div class="q"><strong>5. (Project link) In Project 6 your MLP lost to XGBoost on tabular data. How do you explain that, and what would you try to close the gap?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>State your measured result with numbers, from the notebook, then the explanation: tabular features are heterogeneous and uninformative in order or locality; trees naturally fit axis-aligned splits, interactions and missing values; neural nets are sensitive to scaling, regularization and tuning.</li>
+<li>What you tried from today's page: BN, dropout, weight decay (AdamW), early stopping, and the learning-rate schedule from Day 46, and which helped.</li>
+<li>What you would try next: embeddings for categorical variables, feature engineering parity (same features as the GBM), ensembling the MLP with the GBM, and a tabular-specific architecture. Be honest that GBMs are the strong default.</li>
+<li>The decision rule: when I would still use a neural net (very large data, multimodal inputs, shared representation, need for end-to-end training).</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> The maximum sigmoid derivative is 0.25. What is the upper bound on the gradient factor contributed by 10 sigmoid layers (ignoring weights)?
+<details><summary>Answer</summary><div class="answer">0.25¹⁰ = 1/4¹⁰ = 1/1,048,576 ≈ 9.54 × 10⁻⁷, so the gradient reaching the first layer is shrunk by about a million times relative to what the activations alone would allow (the weights multiply this further). For 5 layers: 0.25⁵ ≈ 9.8 × 10⁻⁴.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Dropout p = 0.5 with inverted dropout. What is the scaling factor during training, and what is the output for x = [2, 4, 6, 8] with mask [1, 0, 1, 0]?
+<details><summary>Answer</summary><div class="answer">Scale = 1/(1 − p) = 1/0.5 = 2. Output = mask · x · 2 = [4, 0, 12, 0]. At evaluation no mask and no scaling: [2, 4, 6, 8]. Expected value check: each unit is kept with probability 0.5 and doubled when kept, so E[y] = 0.5 · 2x = x.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why does BN behave differently at inference?
+<details><summary>Answer</summary><div class="answer">In training it normalizes with the current mini-batch statistics (and updates running averages with momentum, 0.1 in PyTorch). At inference batch statistics are unavailable or unwanted (batch of one, outputs should not depend on neighbours), so it uses the stored running mean and variance. That makes the inference function deterministic. Forgetting <code>model.eval()</code> makes the model use batch stats at test time, which gives noisy, batch-dependent predictions.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Gradients explode in an LSTM. What do you do?
+<details><summary>Answer</summary><div class="answer">(1) Clip the gradient norm (<code>clip_grad_norm_(params, 1.0)</code>, between 0.5 and 5); log the pre-clip norm to see how often it triggers. (2) Lower the learning rate and add warmup. (3) Check initialisation (orthogonal recurrent weights, forget-gate bias of 1) and input scaling. (4) Add LayerNorm to the recurrent cell or between layers. (5) Truncate backpropagation through time to a shorter window. (6) Check for bad data: an outlier input or label (NaN, a huge value) can look like an explosion. Clipping treats the symptom, and the others reduce the cause.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Clipping by global norm: gradient g = [30, 40] and threshold 5. What is the clipped gradient? What if g = [1.5, 2]?
+<details><summary>Answer</summary><div class="answer">‖[30, 40]‖ = 50 &gt; 5, so multiply by 5/50 = 0.1: [3, 4] (norm 5, direction unchanged). For [1.5, 2]: ‖g‖ = 2.5 ≤ 5, so it is left unchanged.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A batch has 3 examples and 2 features: rows [1, 10], [2, 20], [3, 30]. What are the BatchNorm and LayerNorm outputs for the first row (ignore ε)?
+<details><summary>Answer</summary><div class="answer">BN uses per-feature statistics over the batch: feature 1 has mean 2 and variance 2/3 (std 0.816): (1 − 2)/0.816 = −1.225; feature 2 has mean 20 and variance 66.67 (std 8.165): (10 − 20)/8.165 = −1.225. First row: [−1.225, −1.225]. LN uses the row's own statistics: mean 5.5, variance 20.25 (std 4.5): (1 − 5.5)/4.5 = −1 and (10 − 5.5)/4.5 = +1. First row: [−1, +1].</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A layer has 128 features. How many trainable parameters do BatchNorm and LayerNorm have, and how many extra non-trainable buffers does BN keep?
+<details><summary>Answer</summary><div class="answer">Both have γ and β per feature: 2 × 128 = 256 trainable parameters. BN additionally keeps running mean and running variance buffers: 2 × 128 = 256 values (plus a batch counter), which are updated in train mode but not by the optimizer. LN has no buffers.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> SGD with weight decay: w = 1.0, learning rate 0.1, λ = 0.01, and the data gradient is exactly 0. What is w after one step and after 1,000 steps (approximately)?
+<details><summary>Answer</summary><div class="answer">w ← (1 − ηλ)w = 0.999 w. After one step 0.999. After 1,000 steps: 0.999¹⁰⁰⁰ ≈ 0.368 (about e⁻¹). Weights that receive no consistent gradient from the data are pulled to zero.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write the two lines that clip gradients in a PyTorch training step, and say where they go.
+<details><summary>Answer</summary><div class="answer"><pre><code>loss.backward()
+torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)   # after backward, before step
+optimizer.step()</code></pre>Clipping must come after <code>backward()</code> (gradients exist) and before <code>step()</code> (otherwise the update uses the unclipped gradient). With mixed-precision training and a GradScaler, call <code>scaler.unscale_(optimizer)</code> first.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Training loss keeps dropping but validation loss started rising at epoch 12. List three things you can do, in order of how cheap they are.
+<details><summary>Answer</summary><div class="answer">(1) Early stopping with patience and restore the best checkpoint (free). (2) Add or raise regularization: weight decay (AdamW), dropout 0.1–0.3, data augmentation. (3) Reduce capacity (fewer layers/units) or get more data. Also check that the gap is not caused by a distribution shift between train and validation (a leakage or split problem), rather than overfitting.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://d2l.ai/chapter_multilayer-perceptrons/numerical-stability-and-init.html">d2l.ai: Numerical Stability and Initialization</a> <span class="src">(vanishing/exploding gradients and Xavier init, with derivations)</span></li>
+<li><a href="https://d2l.ai/chapter_multilayer-perceptrons/dropout.html">d2l.ai: Dropout</a> <span class="src">(inverted dropout and the implementation from scratch)</span></li>
+<li><a href="https://d2l.ai/chapter_convolutional-modern/batch-norm.html">d2l.ai: Batch Normalization</a> <span class="src">(the formula, train vs predict mode, and the running averages)</span></li>
+<li><a href="https://arxiv.org/abs/1607.06450">Layer Normalization (Ba, Kiros, Hinton, 2016)</a> <span class="src">(Sections 1–3: why batch statistics are problematic for RNNs)</span></li>
+<li><a href="https://arxiv.org/abs/1711.05101">Decoupled Weight Decay Regularization (AdamW)</a> <span class="src">(abstract and Section 2: why L2 and weight decay differ under Adam)</span></li>
+<li><a href="https://pytorch.org/docs/stable/generated/torch.nn.utils.clip_grad_norm_.html">PyTorch: <code>clip_grad_norm_</code></a> <span class="src">(arguments and the returned total norm)</span></li>
+</ul>
+
+<div class="pager"><a href="day-46.html">← Day 46: Optimizers, learning rates, initialization</a><a href="day-48.html">Day 48: CNNs &amp; transfer learning →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 47 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

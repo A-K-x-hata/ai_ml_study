@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 62 · Fine-tuning BERT for classification</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-63.html">Day 63 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 9 · Transformers &amp; LLMs · Week 9</p>
+<h1>Day 62: Fine-tuning BERT for classification</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Colab GPU</span><span class="pill">Project 7 extension</span><span class="pill">Links to: Artemis design choices</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="62"> Mark Day 62 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: transfer learning, classification head, Trainer, learning rate, pitfalls</a></li>
+<li><a href="#practice">Hands-on practice (Colab)</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 57–61 flashcards (Q/K/V, multi-head, encoder vs decoder, decoding)</td></tr>
+<tr><td>20 min</td><td>Read the 6 sections below</td></tr>
+<tr><td>70 min</td><td>Colab: fine-tune DistilBERT on banking77, evaluate, time it, add to Project 7 README</td></tr>
+<tr><td>10 min</td><td>Interview questions</td></tr>
+<tr><td>10 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>What changes when you fine-tune compared with training a classifier on frozen embeddings.</li>
+<li>What the classification head is, what [CLS] is used for, and what the Trainer does for you.</li>
+<li>Why the learning rate is tiny (about 2e-5) and what warmup and weight decay do.</li>
+<li>Padding and truncation choices, and their risk for long emails.</li>
+<li>Overfitting and catastrophic forgetting on small datasets, and what to do with only a few labels per class.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Transfer learning in NLP</h3>
+<p>Training a language model from scratch needs billions of words and many GPU-days. <strong>Transfer learning</strong> splits the work in two: someone else <em>pretrains</em> a model on huge unlabelled text (BERT: masked-word prediction on Wikipedia and books), and you <em>fine-tune</em> it on your small labelled dataset. Analogy: hiring a graduate who already reads English well and teaching them your bank's 77 ticket categories in an afternoon, instead of teaching someone to read first.</p>
+<p>Pretraining gives the model general language knowledge (syntax, word senses, some world knowledge). Fine-tuning specializes it. This is why 10k labelled messages can reach accuracy that would need millions of examples from scratch.</p>
+<p><strong>DistilBERT</strong> (<code>distilbert-base-uncased</code>) is BERT-base compressed by knowledge distillation: 6 transformer layers instead of 12, about 40% fewer parameters (~66M vs ~110M), around 60% faster, and it keeps roughly 97% of BERT's language-understanding performance. For a 77-way intent task that fits on a free Colab T4 it is a sensible default.</p>
+
+<h3>2. The classification head and [CLS]</h3>
+<p>BERT-style encoders output one vector per input token. To classify a whole message you need one vector. BERT prepends a special <code>[CLS]</code> token to every input. Through self-attention, [CLS] can gather information from all other tokens, and pretraining nudges it to hold a sentence-level summary. For classification you:</p>
+<ol>
+<li>Take the final hidden state of the <code>[CLS]</code> token (a 768-number vector).</li>
+<li>Pass it through a small <strong>classification head</strong>: in HF's DistilBERT, a 768→768 layer with ReLU and dropout, then a linear layer 768→num_labels.</li>
+<li>Apply softmax and train with cross-entropy.</li>
+</ol>
+<div class="formula">h_CLS ∈ ℝ⁷⁶⁸  →  z = W·h_CLS + b  (W: 77×768)  →  p = softmax(z)
+loss = − log p[true class]</div>
+<p><strong>Parameter count.</strong> The final linear layer for 77 intents has 768 × 77 + 77 = <strong>59,213</strong> parameters. The whole model is about 67M. So the head is about 0.1% of the model: it is <em>randomly initialized</em>, while the other 99.9% starts from pretrained weights. That is why HF prints "Some weights of the model were not initialized from the model checkpoint" when you load it: the head is new and expected.</p>
+<p>Alternatives to [CLS] pooling: mean-pooling over all tokens (what sentence-embedding models use) often works as well or better. For decoder-only models you use the last token's state.</p>
+
+<h3>3. Fine-tuning versus frozen embeddings (feature extraction)</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>Frozen embeddings + classifier (Day 56)</th><th>Full fine-tuning</th></tr>
+<tr><td>What trains</td><td>Only a small model (LR, XGBoost) on fixed vectors</td><td>All 67M encoder weights plus the head</td></tr>
+<tr><td>Representation</td><td>Generic: not adapted to your label boundaries</td><td>Adapts to your task: pushes apart intents that need separating</td></tr>
+<tr><td>Compute</td><td>Embed once (CPU ok), train in seconds</td><td>GPU needed, minutes to hours, repeat for each experiment</td></tr>
+<tr><td>Data needed</td><td>Works with tens of examples per class</td><td>Best with hundreds+ per class; fragile with very few</td></tr>
+<tr><td>Serving</td><td>One embedding model serves many tasks</td><td>One model per task</td></tr>
+<tr><td>Typical result</td><td>Strong baseline</td><td>Usually a few points higher macro-F1 when data is adequate</td></tr>
+</table></div>
+<p>Rule of thumb: start with frozen embeddings + LR (cheap, strong). Fine-tune when the metric gap justifies the cost, and when you have enough labels. A middle path is to train only the head first, then unfreeze everything.</p>
+
+<h3>4. The Hugging Face Trainer and its knobs</h3>
+<p>The <code>Trainer</code> wraps the training loop: batching, mixed precision, gradient accumulation, evaluation, checkpointing, and logging. You provide the model, <code>TrainingArguments</code>, datasets, a tokenizer/collator, and a <code>compute_metrics</code> function.</p>
+<ul>
+<li><strong>learning_rate (~2e-5 to 5e-5).</strong> See the next section.</li>
+<li><strong>num_train_epochs (2–5).</strong> More epochs on small data = overfitting. Use evaluation each epoch and keep the best checkpoint.</li>
+<li><strong>per_device_train_batch_size (16–32).</strong> Larger batches are smoother but need more memory.</li>
+<li><strong>warmup_ratio (0.06–0.1).</strong> The learning rate ramps linearly from 0 to its peak over the first steps, then decays linearly to 0. Warmup protects the freshly initialized head and the Adam statistics from early big, noisy updates.</li>
+<li><strong>weight_decay (0.01).</strong> Decoupled L2 penalty in AdamW, mild regularization.</li>
+<li><strong>fp16 / bf16.</strong> Mixed precision: about 2× faster and less memory on a T4 (fp16) or A100 (bf16).</li>
+</ul>
+<p><strong>Tokenization: padding and truncation.</strong> A batch is a rectangular tensor, so shorter sequences are padded with <code>[PAD]</code> and an attention mask tells the model to ignore the pads. Two choices:</p>
+<ul>
+<li><strong>Dynamic padding</strong> (<code>DataCollatorWithPadding</code>): pad each batch only to its longest sequence. Faster than padding everything to a global max.</li>
+<li><strong>Truncation</strong> with <code>max_length</code>: BERT-family models have a hard limit of 512 tokens (position embeddings), and attention cost grows with the square of length, so people cap lower (64 for banking77, 128–256 for emails).</li>
+</ul>
+<div class="warn"><strong>Truncation risk for long emails.</strong> <code>truncation=True, max_length=256</code> silently cuts everything after the limit. In an email thread that may drop the actual request (at the bottom of a reply chain) and keep the quoted history and signature. Options: clean and extract the latest message first, truncate from the left or keep head+tail, chunk and aggregate predictions, or use a long-context model. Check the token-length distribution before choosing max_length.</div>
+
+<h3>5. Why the learning rate is tiny</h3>
+<p>The pretrained weights sit in a good region of parameter space, where the loss for language understanding is already low. Fine-tuning should <em>nudge</em> them. With a large learning rate such as 1e-3, early gradients (which come from a random head and are large and noisy) make big steps and push the encoder out of that region, wrecking the pretrained knowledge. This is <strong>catastrophic forgetting</strong>: the model learns your task but loses general language ability, and you end up with an unstable model that is no better than training from scratch.</p>
+<p>Adam also normalizes updates, so each weight moves by about the learning rate per step regardless of gradient scale. A step of 1e-3 on weights whose typical magnitude is ~0.03 is a ~3% relative change on every weight every step; 2e-5 is ~0.07%.</p>
+<p><strong>Schedule example.</strong> Peak LR 2e-5, 1,000 total steps, warmup 100 steps, linear decay:</p>
+<div class="formula">step 50  (warmup): 2e-5 × 50/100              = 1.0e-5
+step 100 (peak)  : 2e-5
+step 550 (decay) : 2e-5 × (1000 − 550)/(1000 − 100) = 1.0e-5
+step 1000        : 0</div>
+<p>Steps per epoch = ceil(train_examples / batch_size). For 10,003 messages with batch 32: ceil(10003/32) = 313 steps per epoch, so 5 epochs = 1,565 steps.</p>
+<p>Some practitioners use a higher LR for the new head than for the encoder (<em>discriminative learning rates</em>). It is a worthwhile experiment but not the default.</p>
+
+<h3>6. Overfitting, small data, and when fine-tuning is the wrong tool</h3>
+<ul>
+<li><strong>Overfitting on small data:</strong> 67M parameters can memorize a few hundred examples. Signs: training loss near 0, validation loss rising while accuracy flat. Mitigate with early stopping/best-checkpoint selection, fewer epochs, weight decay, dropout, data augmentation, a smaller learning rate, and multiple seeds (small-data fine-tuning is high-variance: report mean and spread across 3 seeds when it matters).</li>
+<li><strong>Very few labels (e.g., 30 per class):</strong> start with frozen sentence embeddings + logistic regression. Next try <strong>SetFit</strong> (contrastive fine-tuning of a sentence-transformer plus a head, designed for few-shot), or an LLM with few-shot prompting or retrieved examples. Plain full fine-tuning of BERT on 30/class can work but is less stable and needs careful validation.</li>
+<li><strong>Class imbalance:</strong> use stratified splits, macro-F1 for model selection, and consider class weights or oversampling for rare classes.</li>
+<li><strong>Evaluate honestly:</strong> choose the checkpoint on validation, report on test once.</li>
+</ul>
+<div class="warn"><strong>Interview trap / project connection (Artemis).</strong> "Would a fine-tuned BERT have beaten embeddings + XGBoost for Artemis? How would you test it?" A strong answer: it would probably win on accuracy if there were enough labelled data per class, since it adapts the representation to the label boundaries, at the cost of GPU training, a model per task, slower inference, and re-training on drift. To test: same split, same metrics (macro-F1, per-class recall for rare classes), a frozen-embedding + LR baseline, 3 seeds, latency and cost, and a learning-curve plot (performance vs training size) to see where fine-tuning starts to pay off. Mention that email length and noise matter: truncation strategy, and whether LLM-cleaned text improves a fine-tuned model as much as it did the frozen-embedding pipeline. You have the proxy experiment for this today.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Use <a href="https://colab.research.google.com/">Google Colab</a>: Runtime, Change runtime type, <strong>T4 GPU</strong>. Create a new notebook <code>p7_distilbert.ipynb</code>. In the first cell:</p>
+<pre><code>!pip install -q -U transformers datasets evaluate accelerate scikit-learn
+import torch; print(torch.cuda.is_available(), torch.__version__)</code></pre>
+<div class="note">This day uses recent <code>transformers</code> arguments: <code>eval_strategy</code> (older versions called it <code>evaluation_strategy</code>) and <code>processing_class</code> (older versions: <code>tokenizer</code>). If you get an "unexpected keyword argument" error, run the <code>pip install -U</code> line and restart the runtime.</div>
+
+<div class="card"><h4>Task 1: Data, tokenizer, token-length check (10 min)</h4>
+<pre><code>from datasets import load_dataset
+from transformers import AutoTokenizer
+import numpy as np
+
+ds = load_dataset("PolyAI/banking77")
+names = ds["train"].features["label"].names
+ckpt = "distilbert-base-uncased"
+tok = AutoTokenizer.from_pretrained(ckpt)
+
+# TODO 1: create a validation split from train: 10%, stratified by label, seed 42
+#         (hint: ds["train"].train_test_split(..., stratify_by_column="label"))
+# TODO 2: tokenize with truncation=True and max_length=64 (no padding here; use a collator)
+# TODO 3: print the 95th and 99th percentile token length of the training texts. Is 64 safe?</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>split = ds["train"].train_test_split(test_size=0.1, stratify_by_column="label", seed=42)
+train_ds, val_ds, test_ds = split["train"], split["test"], ds["test"]
+
+def tokenize(batch):
+    return tok(batch["text"], truncation=True, max_length=64)
+
+train_tok = train_ds.map(tokenize, batched=True)
+val_tok   = val_ds.map(tokenize, batched=True)
+test_tok  = test_ds.map(tokenize, batched=True)
+
+lens = [len(x) for x in tok(train_ds["text"])["input_ids"]]
+print(np.percentile(lens, [95, 99]), max(lens))   # roughly 25 and 40, max ~ 100+</code></pre>
+<p>Most messages are under 30 tokens, so max_length=64 truncates almost nothing (check the max: a few outliers may be cut, which is fine here). For real emails the same check will show a very different, long-tailed distribution.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Fine-tune with Trainer (25 min, mostly waiting)</h4>
+<pre><code>from transformers import (AutoModelForSequenceClassification, TrainingArguments,
+                          Trainer, DataCollatorWithPadding)
+from sklearn.metrics import f1_score, accuracy_score
+
+model = AutoModelForSequenceClassification.from_pretrained(
+    ckpt, num_labels=77,
+    id2label={i: n for i, n in enumerate(names)},
+    label2id={n: i for i, n in enumerate(names)})
+
+def compute_metrics(eval_pred):
+    ...   # TODO: return {"macro_f1": ..., "accuracy": ...}
+
+args = TrainingArguments(
+    output_dir="distilbert-banking77",
+    learning_rate=...,            # TODO: pick ~3e-5
+    per_device_train_batch_size=32, per_device_eval_batch_size=64,
+    num_train_epochs=...,         # TODO: 5
+    warmup_ratio=..., weight_decay=...,   # TODO: 0.1 and 0.01
+    eval_strategy="epoch", save_strategy="epoch",
+    load_best_model_at_end=True, metric_for_best_model="macro_f1",
+    fp16=True, seed=42, report_to="none", logging_steps=50)
+
+trainer = Trainer(model=model, args=args, train_dataset=train_tok, eval_dataset=val_tok,
+                  processing_class=tok, data_collator=DataCollatorWithPadding(tok),
+                  compute_metrics=compute_metrics)
+# TODO: train, and note the per-epoch validation macro-F1. Where does it plateau?</code></pre>
+<p>Observe: you will see the "newly initialized classifier weights" warning. Validation macro-F1 should climb steeply in epochs 1–2 (epoch 1 can be low because 77 classes need a few steps to separate) and plateau around 0.90–0.94 by epochs 4–5. Training takes about 5–10 minutes on a T4.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def compute_metrics(eval_pred):
+    logits, labels = eval_pred
+    preds = np.argmax(logits, axis=-1)
+    return {"macro_f1": f1_score(labels, preds, average="macro"),
+            "accuracy": accuracy_score(labels, preds)}
+
+args = TrainingArguments(
+    output_dir="distilbert-banking77", learning_rate=3e-5,
+    per_device_train_batch_size=32, per_device_eval_batch_size=64,
+    num_train_epochs=5, warmup_ratio=0.1, weight_decay=0.01,
+    eval_strategy="epoch", save_strategy="epoch",
+    load_best_model_at_end=True, metric_for_best_model="macro_f1",
+    fp16=True, seed=42, report_to="none", logging_steps=50)
+
+trainer = Trainer(model=model, args=args, train_dataset=train_tok, eval_dataset=val_tok,
+                  processing_class=tok, data_collator=DataCollatorWithPadding(tok),
+                  compute_metrics=compute_metrics)
+trainer.train()
+print(trainer.evaluate(test_tok))     # final test numbers, computed once</code></pre>
+<p>If <code>fp16=True</code> raises an error because you are on CPU, switch the Colab runtime to GPU. If validation macro-F1 is still rising at epoch 5, try 8 epochs. If training loss falls to ~0 while validation stalls, you are overfitting: lower epochs or LR. Because only the test set is final, do not tune against it.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Latency, cost and the Project 7 table (20 min)</h4>
+<p>Measure single-message latency on GPU and on CPU (batch size 1, 200 messages, p50 and p95), then add a row to your Day 56 comparison table.</p>
+<pre><code>import time, torch
+def latency(model, device, texts, n=200):
+    model = model.to(device).eval(); ts = []
+    for t in texts[:n]:
+        enc = tok(t, return_tensors="pt", truncation=True, max_length=64).to(device)
+        if device == "cuda": torch.cuda.synchronize()
+        t0 = time.perf_counter()
+        with torch.no_grad(): model(**enc)
+        if device == "cuda": torch.cuda.synchronize()
+        ts.append((time.perf_counter() - t0) * 1000)
+    return np.percentile(ts, [50, 95])
+
+# TODO: latency on "cuda" and on "cpu" (note: first few calls are warm-up; discard 10)
+# TODO: write the table row: model | macro-F1 | acc | p95 latency CPU | p95 latency GPU | train time | cost note</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>texts = test_ds["text"]
+_ = latency(trainer.model, "cuda", texts, n=20)           # warm-up
+print("GPU p50/p95 ms:", latency(trainer.model, "cuda", texts))
+print("CPU p50/p95 ms:", latency(trainer.model, "cpu", texts))</code></pre>
+<p>Typical: GPU batch-1 about 5–10 ms; CPU (Colab's 2 vCPUs) about 30–80 ms, so compare with your Day 56 embeddings + LR p95 (also embedding-dominated, ~10–30 ms on CPU with MiniLM, which has 6 layers and 384 dims). DistilBERT classification is a bit slower than MiniLM embedding + LR on CPU, but comparable in order of magnitude. Cost note: one-time training ≈ minutes of a free/cheap T4 (a paid T4 is typically well under a dollar per hour); serving needs a GPU or accepts higher CPU latency; model artifacts are ~270 MB in fp32.</p>
+<p>README row example: <code>| DistilBERT fine-tuned | 0.93 | 0.93 | ~50 (CPU) / ~7 (GPU) | ~6 min train on T4 | per-task model |</code>. Replace with your numbers and write 3 sentences on whether the gain over embeddings + LR justifies the cost.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Frozen encoder versus full fine-tuning (15 min)</h4>
+<p>Reload a fresh model, freeze the encoder so only the classification head trains, use a higher LR (1e-3) for 5 epochs, and compare validation macro-F1 with Task 2. This reproduces "frozen features + classifier" inside the same framework.</p>
+<pre><code># TODO: fresh model; for p in model.distilbert.parameters(): p.requires_grad = False
+# TODO: count trainable parameters (expect ~0.6M: pre_classifier 590,592 + classifier 59,213)
+# TODO: Trainer with learning_rate=1e-3, same other settings; compare macro-F1 to Task 2</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>m2 = AutoModelForSequenceClassification.from_pretrained(ckpt, num_labels=77)
+for p in m2.distilbert.parameters():
+    p.requires_grad = False
+print(sum(p.numel() for p in m2.parameters() if p.requires_grad))   # 649,805
+
+args2 = TrainingArguments(output_dir="frozen", learning_rate=1e-3,
+    per_device_train_batch_size=32, num_train_epochs=5, eval_strategy="epoch",
+    save_strategy="no", fp16=True, seed=42, report_to="none")
+t2 = Trainer(model=m2, args=args2, train_dataset=train_tok, eval_dataset=val_tok,
+             processing_class=tok, data_collator=DataCollatorWithPadding(tok),
+             compute_metrics=compute_metrics)
+t2.train(); print(t2.evaluate())</code></pre>
+<p>Trainable parameters: 590,592 + 59,213 = 649,805 (the head is a 768→768 layer plus 768→77). The frozen version trains faster, but ends clearly lower than full fine-tuning (often 0.80–0.88 macro-F1), because raw [CLS] vectors of a model pretrained with masked-LM are not tuned to separate your intents. Sentence-embedding models (MiniLM) are far better frozen features than raw DistilBERT [CLS]: they were trained so that the sentence vector is meaningful. That is a good comparison to write up.</p></div></details></div>
+
+<div class="card"><h4>Task 5 (stretch, only if time): fewer labels per class</h4>
+<p>Subsample 30 examples per class from train, then compare: embeddings + LR (from Day 56) vs full fine-tuning with the same settings. Run on 3 seeds if time allows. This is the scenario asked in the quiz.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import pandas as pd
+df = pd.DataFrame(train_ds.to_dict())
+small = df.groupby("label", group_keys=False).apply(lambda g: g.sample(min(30, len(g)), random_state=42))
+from datasets import Dataset
+small_tok = Dataset.from_pandas(small.reset_index(drop=True)).map(tokenize, batched=True)
+# retrain with train_dataset=small_tok, same args (maybe 10 epochs: fewer steps per epoch)
+# then compare test macro-F1 against emb+LR fit on the same 30/class subset</code></pre>
+<p>Typical finding: with 30 per class, embeddings + LR is competitive (roughly 0.80–0.88), and fine-tuning is higher-variance across seeds and often needs more epochs; the gap in favour of fine-tuning widens as data grows (try 100 per class). Plot macro-F1 against examples per class to get the learning curve.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: "Fine-tuning vs feature extraction: trade-offs", "Why is the fine-tuning LR ~2e-5 (forgetting, warmup)?", "What is [CLS] used for and how many parameters are in a 77-way head (768×77+77)?". Commit the notebook and the new README row to your P7 repo.</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Fine-tuning vs feature extraction?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>In feature extraction the pretrained encoder is frozen: I compute embeddings once and train a light classifier (logistic regression, XGBoost) on top. It is cheap, needs no GPU for training, works with little data, and one encoder serves many tasks. In fine-tuning I update all encoder weights together with a new classification head, so the representation adapts to my label boundaries. That typically gives higher accuracy when there is enough labelled data, at the cost of GPU training, per-task models, a risk of overfitting and forgetting on small data, and more engineering for re-training. I start with embeddings + LR as a baseline and fine-tune only if the measured gap justifies the cost. On banking77 I compared both.</p></div></details></div>
+
+<div class="q"><strong>2. Why such a small learning rate when fine-tuning?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The pretrained weights already encode useful language knowledge, so I only want small adjustments. Early in fine-tuning the head is random, producing large noisy gradients; with a big learning rate those would push the encoder far from its good region and cause catastrophic forgetting and instability. Adam moves each weight by roughly the learning rate per step, so 2e-5 is a gentle relative change on weights of size ~0.03 while 1e-3 is huge. I pair it with a short linear warmup (about 10% of steps), linear decay and weight decay. The new head can tolerate a larger learning rate than the encoder, which is why discriminative learning rates sometimes help.</p></div></details></div>
+
+<div class="q"><strong>3. What is [CLS] used for, and what are alternatives?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>[CLS] is a special token prepended to the input. Its final hidden state is used as a pooled sentence representation, fed into the classification head. Through self-attention it can aggregate the whole sequence, and fine-tuning trains it to do so for the task. Alternatives are mean pooling over token states (often better, and what sentence-embedding models use), max pooling, or for decoder-only models the last token's state. With DistilBERT there was no next-sentence pretraining, so [CLS] only becomes a good summary during fine-tuning.</p></div></details></div>
+
+<div class="q"><strong>4. (Your project) For Artemis, would fine-tuned BERT have beaten embeddings + XGBoost? How would you test it?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>A hypothesis, not a boast: fine-tuning probably wins on accuracy if the data per class is adequate, but loses on cost, latency, complexity and adaptation to drift.</li>
+<li>The test design: same stratified split, macro-F1 and per-class recall (especially rare classes), baselines (embeddings + LR as well as XGBoost), 3 seeds, a learning curve vs training size, latency and cost.</li>
+<li>Email-specific issues: truncation strategy for long threads, cleaned versus raw text, multilingual input.</li>
+<li>Your banking77 evidence from today, with its limits (clean short English, no label noise).</li>
+<li>The decision rule: adopt the fine-tuned model only if the gain on the metrics that matter to the business exceeds the added cost.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> What is the [CLS] token used for?
+<details><summary>Answer</summary><div class="answer">A special token prepended to every input whose final hidden state is used as the pooled representation of the whole sequence. It feeds the classification head. The model learns, via attention and fine-tuning, to aggregate sequence information there.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does <code>max_length</code> truncation risk for long emails?
+<details><summary>Answer</summary><div class="answer">Silently dropping everything after the limit. In an email thread the actual request may sit at the bottom of a quoted chain or after a long header/disclaimer, so the model sees boilerplate and never sees the intent. Check the token-length distribution, clean/extract the latest message, keep head and tail, or chunk and aggregate.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a <code>compute_metrics</code> function returning macro-F1 for the HF Trainer.
+<details><summary>Answer</summary><div class="answer"><pre><code>import numpy as np
+from sklearn.metrics import f1_score
+
+def compute_metrics(eval_pred):
+    logits, labels = eval_pred
+    preds = np.argmax(logits, axis=-1)
+    return {"macro_f1": f1_score(labels, preds, average="macro")}</code></pre>
+Then set <code>metric_for_best_model="macro_f1"</code> and <code>load_best_model_at_end=True</code> in TrainingArguments.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> You have only 30 labelled examples per class (77 classes). Which approach do you use?
+<details><summary>Answer</summary><div class="answer">Start with frozen sentence embeddings + logistic regression (cheap, strong, stable at low data). If more accuracy is needed, try SetFit (contrastive fine-tuning of a sentence-transformer designed for few-shot) or a few-shot LLM prompt with retrieved similar labelled examples. Plain full BERT fine-tuning is possible but high-variance at this size, so use stratified cross-validation, several seeds, early stopping and weight decay. Also invest in more labels: active learning on the least-confident messages usually beats model tinkering.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> How many parameters are in a 77-way linear classification layer on a 768-dimensional [CLS] vector, including bias?
+<details><summary>Answer</summary><div class="answer">768 × 77 = 59,136 weights + 77 biases = <strong>59,213</strong> parameters.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Peak LR 2e-5, 1,000 total steps, 100 warmup steps, linear decay to zero. What is the LR at step 50 and at step 550?
+<details><summary>Answer</summary><div class="answer">Step 50: warmup is linear, 2e-5 × 50/100 = <strong>1e-5</strong>. Step 550: 2e-5 × (1000 − 550)/(1000 − 100) = 2e-5 × 450/900 = <strong>1e-5</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 10,003 training examples, batch size 32, 5 epochs. How many optimizer steps?
+<details><summary>Answer</summary><div class="answer">ceil(10003/32) = 313 steps per epoch (the last batch is smaller). 313 × 5 = <strong>1,565</strong> steps. With <code>warmup_ratio=0.1</code> the warmup is about 157 steps.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Validation macro-F1 peaks at epoch 3 and then falls while training loss keeps dropping. What is happening, and what do you do?
+<details><summary>Answer</summary><div class="answer">Overfitting: the model is memorizing training examples. Keep the epoch-3 checkpoint (<code>load_best_model_at_end</code>), reduce epochs, lower the LR, add weight decay or dropout, augment data, or add more labels. Do not choose the checkpoint using the test set.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What is catastrophic forgetting, and how does the setup reduce it?
+<details><summary>Answer</summary><div class="answer">When fine-tuning overwrites pretrained knowledge, so the model fits the new task but loses general language ability and generalizes badly. Reduce it with a small learning rate, warmup, few epochs, weight decay, freezing lower layers or the full encoder initially, or parameter-efficient methods such as LoRA (Day 64), which leave the base weights untouched.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://huggingface.co/learn/nlp-course/chapter3/1">Hugging Face LLM/NLP Course, Ch. 3: Fine-tuning a pretrained model</a> <span class="src">(the Trainer API walkthrough and dynamic padding)</span></li>
+<li><a href="https://huggingface.co/docs/transformers/tasks/sequence_classification">Transformers docs: text classification task guide</a> <span class="src">(minimal end-to-end script)</span></li>
+<li><a href="https://huggingface.co/docs/transformers/main_classes/trainer">Transformers docs: Trainer and TrainingArguments</a> <span class="src">(reference for every argument used above)</span></li>
+<li><a href="https://arxiv.org/abs/1910.01108">DistilBERT paper (Sanh et al.)</a> <span class="src">(Sec. 3 for distillation, Table 1 for size/speed vs BERT)</span></li>
+<li><a href="https://arxiv.org/abs/1810.04805">BERT paper (Devlin et al.)</a> <span class="src">(Sec. 3 for [CLS] and fine-tuning; Appendix A.3 for fine-tuning hyperparameters)</span></li>
+<li><a href="https://huggingface.co/docs/setfit/index">SetFit docs</a> <span class="src">(few-shot classification with sentence-transformers)</span></li>
+</ul>
+
+<div class="pager"><a href="day-61.html">← Day 61: Decoding, sampling &amp; hallucination</a><a href="day-63.html">Day 63: Review + mock interview #1 →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 62 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 21 · Project 2: Credit default baseline + SQL windows</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-22.html">Day 22 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 3 · ML foundations &amp; linear models · Week 3 · Project day</p>
+<h1>Day 21: Project 2: Credit default baseline + SQL windows</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Project</span><span class="pill">SQL window functions</span><span class="pill">Uses: Days 15–20</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="21"> Mark Day 21 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#brief">Project 2 brief: goal, data, what "rigorous" means</a></li>
+<li><a href="#build">Step-by-step build (8 steps)</a></li>
+<li><a href="#deliver">Deliverables, checklist and README template</a></li>
+<li><a href="#talk">How to talk about this in an interview</a></li>
+<li><a href="#sql">SQL window functions: primer + 7 problems</a></li>
+<li><a href="#quiz">Week 3 review quiz (12 questions)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>80 min</td><td>Project 2: steps 1–8 below (about 10 minutes per step). Unfinished stretch items go in the README as "next steps".</td></tr>
+<tr><td>25 min</td><td>SQL window functions: read the primer (5 min), then solve problems 1–7 in SQLite</td></tr>
+<tr><td>15 min</td><td>Week 3 review quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you have:</strong>
+<ul>
+<li>A leakage-safe <code>Pipeline(ColumnTransformer, LogisticRegression)</code> tuned with cross-validation on German Credit.</li>
+<li>A metrics table (Dummy / L2-LR / L1-LR) with ROC-AUC, PR-AUC, F1 and 95% bootstrap confidence intervals on an untouched test set.</li>
+<li>A calibration check, a cost-based threshold recommendation, and an odds-ratio reading of the top coefficients.</li>
+<li>A README you could walk an interviewer through in 3 minutes.</li>
+<li>Fluency with ROW_NUMBER, RANK, DENSE_RANK, LAG, running totals and moving averages in SQL.</li>
+</ul></div>
+
+<h2 id="brief">Project 2 brief: credit default, a rigorous baseline</h2>
+<p>Full spec on the projects page: <a href="../pages/projects.html#p2">Projects → P2</a>.</p>
+<p><strong>Goal.</strong> Predict which loan applicants are bad credit risks, and recommend an approve/decline threshold. The point is not a high score. It's to show you can build a <em>baseline that a bank would trust</em>: no leakage, honest uncertainty, calibrated probabilities, a threshold justified by costs, and coefficients a risk team can read. Every later model (trees on Day 22, XGBoost on Day 25, the neural net on Day 49) gets compared against this one.</p>
+<p><strong>Dataset.</strong> German Credit (Statlog), 1,000 applicants, 20 features (7 numeric, 13 categorical), target "good" (700) / "bad" (300). It loads from OpenML with sklearn, so you don't need a Kaggle account. Dataset page: <a href="https://www.openml.org/d/31">openml.org/d/31</a>. The dataset documentation comes with a cost matrix: approving a bad applicant costs 5, rejecting a good one costs 1. You'll use that for the threshold.</p>
+<div class="note"><strong>Optional bigger dataset:</strong> <a href="https://www.kaggle.com/c/GiveMeSomeCredit">Give Me Some Credit (Kaggle)</a> has 150,000 borrowers, ~6.7% default, and real missing values. The same pipeline works if you swap the loader; the imputers below then matter. Stick with German Credit today for time.</div>
+<p><strong>What "rigorous" means here (the grading rubric you'll hold yourself to):</strong></p>
+<div class="table-wrap"><table>
+<tr><th>Requirement</th><th>Why a bank cares</th><th>Day</th></tr>
+<tr><td>Test set held out and used once</td><td>An honest estimate of production performance</td><td>15</td></tr>
+<tr><td>All preprocessing inside a Pipeline</td><td>No leakage; the same code trains and serves</td><td>20</td></tr>
+<tr><td>A dummy baseline in the table</td><td>"0.80 AUC" means nothing without a reference</td><td>15</td></tr>
+<tr><td>Hyperparameters chosen by stratified CV on train only</td><td>Selection doesn't contaminate the test estimate</td><td>20</td></tr>
+<tr><td>Bootstrap 95% CIs on test metrics</td><td>With 200 test rows, the noise is several AUC points</td><td>12</td></tr>
+<tr><td>Calibration check</td><td>Scores become probabilities used in pricing and expected loss</td><td>19</td></tr>
+<tr><td>Cost-based threshold, chosen on training data (out-of-fold)</td><td>The decision rule reflects business costs, not 0.5</td><td>19</td></tr>
+<tr><td>Coefficients read as odds ratios</td><td>Explainability; adverse-action reasons</td><td>18</td></tr>
+</table></div>
+<div class="note">Setup: create <code>week03/project2_credit/</code> with <code>project2.ipynb</code> and <code>README.md</code>. If <code>fetch_openml</code> fails with an SSL certificate error on macOS, run <code>export SSL_CERT_FILE=$(python3 -c "import certifi; print(certifi.where())")</code> before starting Jupyter, or run Python's "Install Certificates.command".</div>
+
+<h2 id="build">Step-by-step build</h2>
+
+<div class="card"><h4>Step 1: Load, define the target, quick EDA (8 min)</h4>
+<p>Load the data, make <code>y = 1</code> for "bad", list numeric and categorical columns, and confirm the class balance and missingness. Write 3 bullet points of EDA findings in a markdown cell (you did most of this on Day 15).</p>
+<pre><code>import numpy as np, pandas as pd, sklearn
+from sklearn.datasets import fetch_openml
+
+credit = fetch_openml("credit-g", version=1, as_frame=True)
+X = credit.data
+y = (credit.target == "bad").astype(int)
+num_cols = X.select_dtypes("number").columns.tolist()
+cat_cols = X.select_dtypes("category").columns.tolist()
+# TODO: print shape, class balance, missing values, default rate by checking_status</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>print(X.shape, y.mean())                       # (1000, 20) 0.3
+print(X.isna().sum().sum())                    # 0
+print(pd.crosstab(X["checking_status"], y, normalize="index").round(3))</code></pre>
+<p>Findings to write down: (1) 30% bad, so the dummy accuracy bar is 70%; (2) no missing values, but keep imputers so the pipeline is robust to production data; (3) checking-account status is strongly predictive (≈49% bad for overdrawn accounts vs ≈12% for "no checking"); (4) <code>personal_status</code> and <code>foreign_worker</code> are sensitive attributes; note them for the fairness discussion.</p></div></details></div>
+
+<div class="card"><h4>Step 2: Stratified train/test split (3 min)</h4>
+<p>Hold out 20% as the test set, stratified, <code>random_state=42</code>. You'll use 5-fold stratified CV on the 800 training rows instead of a separate validation split, because 1,000 rows is small.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.model_selection import train_test_split, StratifiedKFold
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.2, stratify=y, random_state=42)
+cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+print(len(X_train), len(X_test), y_train.mean(), y_test.mean())   # 800 200 0.3 0.3</code></pre></div></details></div>
+
+<div class="card"><h4>Step 3: The leakage-safe pipeline (10 min)</h4>
+<p>Numeric columns: median imputer → <code>StandardScaler</code>. Categorical: most-frequent imputer → <code>OneHotEncoder(handle_unknown="ignore")</code>. Then <code>LogisticRegression(solver="saga")</code>. Write a function <code>make_lr(l1_ratio)</code> so you can build both the L2 and L1 versions.</p>
+<div class="warn"><strong>sklearn version note.</strong> sklearn 1.8 deprecated <code>LogisticRegression(penalty=...)</code>. On 1.8+ you choose the penalty with <code>l1_ratio</code> alone (0 = L2, 1 = L1). On 1.4–1.7 you must also pass <code>penalty="elasticnet"</code> for <code>l1_ratio</code> to take effect. The snippet below handles both.</div>
+<pre><code>from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.linear_model import LogisticRegression
+
+NEW_API = tuple(int(v) for v in sklearn.__version__.split(".")[:2]) &gt;= (1, 8)
+PEN = {} if NEW_API else {"penalty": "elasticnet"}
+
+pre = ColumnTransformer([
+    ("num", ..., num_cols),     # TODO
+    ("cat", ..., cat_cols),     # TODO
+])
+
+def make_lr(l1_ratio):
+    return Pipeline([("pre", pre),
+                     ("clf", LogisticRegression(solver="saga", l1_ratio=l1_ratio, max_iter=5000, **PEN))])</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>pre = ColumnTransformer([
+    ("num", Pipeline([("impute", SimpleImputer(strategy="median")),
+                      ("scale", StandardScaler())]), num_cols),
+    ("cat", Pipeline([("impute", SimpleImputer(strategy="most_frequent")),
+                      ("onehot", OneHotEncoder(handle_unknown="ignore"))]), cat_cols),
+])</code></pre>
+<p>Because <code>pre</code> lives inside the pipeline, every CV fold fits the imputer, scaler and encoder on that fold's training part only. That's the Day 20 rule. <code>handle_unknown="ignore"</code> means a category never seen in training (common in production) becomes all zeros instead of crashing. The 20 raw columns become 61 model inputs (7 numeric + 54 one-hot).</p></div></details></div>
+
+<div class="card"><h4>Step 4: Tune C with cross-validation, for L2 and L1 (10 min)</h4>
+<p>Use <code>GridSearchCV</code> with <code>scoring="roc_auc"</code>, the <code>cv</code> object from Step 2, and C ∈ {0.01, 0.03, 0.1, 0.3, 1, 3, 10}. Do it once with <code>l1_ratio=0</code> (L2) and once with <code>l1_ratio=1</code> (L1). Report the best C, the mean CV AUC and its standard deviation across folds. Count the L1 model's non-zero coefficients.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.model_selection import GridSearchCV
+from sklearn.dummy import DummyClassifier
+
+grid = {"clf__C": [0.01, 0.03, 0.1, 0.3, 1, 3, 10]}
+searches = {}
+for name, l1 in [("LR (L2)", 0.0), ("L1-LR", 1.0)]:
+    gs = GridSearchCV(make_lr(l1), grid, scoring="roc_auc", cv=cv, n_jobs=-1).fit(X_train, y_train)
+    searches[name] = gs
+    i = gs.best_index_
+    print(name, gs.best_params_, round(gs.best_score_, 3), "±", round(gs.cv_results_["std_test_score"][i], 3))
+
+models = {"Dummy (prior)": DummyClassifier(strategy="prior").fit(X_train, y_train)}
+models.update({k: v.best_estimator_ for k, v in searches.items()})
+l1_coef = models["L1-LR"].named_steps["clf"].coef_[0]
+print("L1 non-zero:", (l1_coef != 0).sum(), "of", len(l1_coef))</code></pre>
+<p>Expected (sklearn 1.9, may differ slightly by version): L2 best C = 0.1, CV AUC ≈ 0.784 ± 0.050; L1 best C = 0.3, CV AUC ≈ 0.775 ± 0.056; L1 keeps about 29 of 61 coefficients. The fold-to-fold standard deviation (±0.05) is already larger than the gap between L1 and L2. Keep that in mind when you interpret the test table.</p></div></details></div>
+
+<div class="card"><h4>Step 5: Cost-based threshold from out-of-fold predictions (10 min)</h4>
+<p>The threshold is a hyperparameter, so choose it on training data, not the test set. Get out-of-fold probabilities for the L2 model on the training set with <code>cross_val_predict</code>. For thresholds 0.05–0.95, compute total cost with FN (approve a bad applicant) = 5 and FP (reject a good one) = 1. Find the cheapest threshold and compare it with the theoretical value for calibrated probabilities: <code>t* = C_FP / (C_FP + C_FN)</code>.</p>
+<pre><code>from sklearn.model_selection import cross_val_predict
+best = models["LR (L2)"]
+oof = cross_val_predict(best, X_train, y_train, cv=cv, method="predict_proba")[:, 1]
+
+def cost(y_true, p, t, c_fn=5, c_fp=1):
+    pred = (p &gt;= t).astype(int)
+    fn = ((pred == 0) &amp; (y_true == 1)).sum()
+    fp = ((pred == 1) &amp; (y_true == 0)).sum()
+    return c_fn * fn + c_fp * fp
+# TODO: sweep thresholds, pick the minimum</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>ths = np.round(np.arange(0.05, 0.96, 0.01), 2)
+costs = [cost(y_train.values, oof, t) for t in ths]
+t_star = ths[int(np.argmin(costs))]
+print(t_star, min(costs), "theory:", round(1 / (1 + 5), 3))    # ≈ 0.18, cost 410, theory 0.167</code></pre>
+<p>Why the theory: decline when the expected cost of approving exceeds that of declining, i.e. when p·C_FN &gt; (1 − p)·C_FP, which gives p &gt; C_FP / (C_FP + C_FN) = 1/6 ≈ 0.167. The empirical optimum (≈ 0.18) is close, which suggests the probabilities are reasonably calibrated. Because missing a bad applicant costs 5× more, the threshold is far below 0.5, and the model will decline many applicants. That's a business conversation, not a modelling bug (see Step 8).</p></div></details></div>
+
+<div class="card"><h4>Step 6: The metrics table with bootstrap CIs, on the test set, once (12 min)</h4>
+<p>For each model, compute on the test set: ROC-AUC, PR-AUC (<code>average_precision_score</code>), F1 at the chosen threshold (0.5 for the dummy), total cost, and Brier score. Add 95% bootstrap CIs for ROC-AUC and PR-AUC: resample the 200 test rows with replacement 1,000 times, recompute the metric, and take the 2.5th and 97.5th percentiles. Then do a <strong>paired</strong> bootstrap for the AUC difference between L2 and L1 (same resampled rows for both).</p>
+<pre><code>from sklearn.metrics import roc_auc_score, average_precision_score, f1_score, brier_score_loss
+rng = np.random.default_rng(0)
+
+def boot_ci(y_true, p, metric, B=1000):
+    y_true = np.asarray(y_true); vals = []
+    for _ in range(B):
+        idx = rng.integers(0, len(y_true), len(y_true))
+        if y_true[idx].min() == y_true[idx].max():   # need both classes
+            continue
+        vals.append(metric(y_true[idx], p[idx]))
+    return np.percentile(vals, [2.5, 97.5])
+# TODO: loop over models and build the table</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>rows = []
+for name, m in models.items():
+    p = m.predict_proba(X_test)[:, 1]
+    t = 0.5 if name.startswith("Dummy") else t_star
+    pred = (p &gt;= t).astype(int)
+    lo, hi = boot_ci(y_test, p, roc_auc_score)
+    alo, ahi = boot_ci(y_test, p, average_precision_score)
+    rows.append(dict(model=name,
+        roc_auc=roc_auc_score(y_test, p), auc_95ci=f"[{lo:.3f}, {hi:.3f}]",
+        pr_auc=average_precision_score(y_test, p), pr_95ci=f"[{alo:.3f}, {ahi:.3f}]",
+        f1=f1_score(y_test, pred, zero_division=0),
+        cost=cost(y_test.values, p, t), brier=brier_score_loss(y_test, p)))
+table = pd.DataFrame(rows).round(3); print(table.to_string())
+
+# paired bootstrap: is L2 really better than L1?
+p_l2 = models["LR (L2)"].predict_proba(X_test)[:, 1]
+p_l1 = models["L1-LR"].predict_proba(X_test)[:, 1]
+yt = y_test.values; diffs = []
+for _ in range(1000):
+    idx = rng.integers(0, len(yt), len(yt))
+    diffs.append(roc_auc_score(yt[idx], p_l2[idx]) - roc_auc_score(yt[idx], p_l1[idx]))
+print(np.percentile(diffs, [2.5, 97.5]))</code></pre>
+<p>Expected (exact CI bounds vary a little with the random draws):</p>
+<div class="table-wrap"><table>
+<tr><th>model</th><th>ROC-AUC</th><th>95% CI</th><th>PR-AUC</th><th>95% CI</th><th>F1</th><th>cost</th><th>Brier</th></tr>
+<tr><td>Dummy (prior)</td><td>0.500</td><td>[0.500, 0.500]</td><td>0.300</td><td>≈[0.24, 0.36]</td><td>0.000</td><td>300</td><td>0.210</td></tr>
+<tr><td>LR (L2), C = 0.1</td><td>0.810</td><td>≈[0.73, 0.88]</td><td>0.664</td><td>≈[0.54, 0.79]</td><td>0.573</td><td>107</td><td>0.155</td></tr>
+<tr><td>L1-LR, C = 0.3</td><td>0.802</td><td>≈[0.73, 0.87]</td><td>0.657</td><td>≈[0.54, 0.77]</td><td>0.565</td><td>112</td><td>0.158</td></tr>
+</table></div>
+<p><strong>How to read it.</strong> Both logistic models beat the dummy clearly (cost 107 vs 300, AUC CI far above 0.5). L2 vs L1 differ by about 0.007 AUC, and the paired-bootstrap CI for the difference (≈ [−0.006, 0.022]) contains 0: <em>no evidence</em> one is better. The CIs are wide (±0.07 AUC) because the test set has only 60 bad applicants. That's the honest statement to make in an interview. Tie-breakers: L1 uses half the features (simpler to document and monitor); L2 is slightly better calibrated. Either is defensible; pick one and say why.</p>
+<p>For comparison, two naive policies on the same 200 test applicants: approve everyone costs 5 × 60 = 300 (the dummy); decline everyone costs 1 × 140 = 140. The model at t* costs 107, so it beats both.</p></div></details></div>
+
+<div class="card"><h4>Step 7: Calibration check (7 min)</h4>
+<p>Plot a reliability diagram for the L2 model on the test set with <code>calibration_curve(y_test, p, n_bins=5, strategy="quantile")</code>. With only 200 rows, use 5 quantile bins (40 rows each), not 10 uniform ones.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.calibration import calibration_curve
+import matplotlib.pyplot as plt
+p = models["LR (L2)"].predict_proba(X_test)[:, 1]
+frac_pos, mean_pred = calibration_curve(y_test, p, n_bins=5, strategy="quantile")
+plt.plot(mean_pred, frac_pos, "o-", label="LR (L2)"); plt.plot([0, 1], [0, 1], "k--", label="perfect")
+plt.xlabel("mean predicted P(bad)"); plt.ylabel("observed bad rate"); plt.legend(); plt.show()
+print(np.round(mean_pred, 3), np.round(frac_pos, 3))</code></pre>
+<p>Expected: mean predicted ≈ [0.07, 0.15, 0.27, 0.41, 0.64] vs observed ≈ [0.08, 0.13, 0.13, 0.45, 0.73]. Roughly on the diagonal, with noise (each bin has only 40 people, so ±7 percentage points is normal). Logistic regression is usually well calibrated out of the box because it directly maximizes the likelihood. Brier 0.155 vs the dummy's 0.210 confirms the probabilities carry real information. With this much noise, don't recalibrate; note "recalibrate with Platt/isotonic on more data" as a next step.</p></div></details></div>
+
+<div class="card"><h4>Step 8: Threshold recommendation and odds ratios (12 min)</h4>
+<p>(a) Show the test confusion matrix at 0.5 and at t*, with total cost and decline rate. (b) Extract coefficients with feature names, convert to odds ratios, and list the 5 most risk-increasing and 5 most risk-reducing features. (c) Write a 4-sentence threshold recommendation.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>p = best.predict_proba(X_test)[:, 1]
+for t in [0.5, t_star]:
+    pred = (p &gt;= t).astype(int)
+    tp = ((pred == 1) &amp; (y_test == 1)).sum(); fp = ((pred == 1) &amp; (y_test == 0)).sum()
+    fn = ((pred == 0) &amp; (y_test == 1)).sum(); tn = ((pred == 0) &amp; (y_test == 0)).sum()
+    print(f"t={t}: TP={tp} FP={fp} FN={fn} TN={tn} cost={5*fn + fp} decline_rate={pred.mean():.3f}")
+
+names = best.named_steps["pre"].get_feature_names_out()
+coef = pd.Series(best.named_steps["clf"].coef_[0], index=names)
+odds = pd.DataFrame({"coef": coef, "odds_ratio": np.exp(coef)}).sort_values("coef")
+print(odds.head(5).round(3)); print(odds.tail(5).round(3))</code></pre>
+<div class="table-wrap"><table>
+<tr><th>Threshold</th><th>TP</th><th>FP</th><th>FN</th><th>TN</th><th>Cost</th><th>Decline rate</th></tr>
+<tr><td>0.50</td><td>30</td><td>12</td><td>30</td><td>128</td><td>162</td><td>21%</td></tr>
+<tr><td>t* ≈ 0.18</td><td>53</td><td>72</td><td>7</td><td>68</td><td>107</td><td>62.5%</td></tr>
+</table></div>
+<p>Top risk-increasing (odds ratio &gt; 1): <code>checking_status_&lt;0</code> (OR ≈ 1.69), <code>savings_status_&lt;100</code> (≈ 1.58), <code>purpose_education</code> (≈ 1.47), <code>purpose_new car</code> (≈ 1.38), <code>property_magnitude_no known property</code> (≈ 1.38). Top risk-reducing: <code>checking_status_no checking</code> (OR ≈ 0.49), <code>credit_history_critical/other existing credit</code> (≈ 0.59), <code>purpose_used car</code> (≈ 0.66). Read one in words: "holding everything else fixed, an applicant with an overdrawn checking account has about 1.7 times the odds of being a bad risk." Numeric features are standardized, so their odds ratios are per one standard deviation.</p>
+<p><strong>Sample recommendation:</strong> "At the default 0.5 threshold the model misses half the bad applicants (30 of 60). Using the documented 5:1 cost ratio, the cost-minimizing threshold, chosen on cross-validated training predictions, is about 0.18; on the test set it cuts total cost from 162 to 107 (−34%) and catches 53 of 60 bad applicants. The price is declining 62.5% of applicants, including 72 good ones, which is likely unacceptable commercially, so the business should confirm the true cost ratio and the acceptable approval rate before launch. A middle option is a three-band policy: approve below ~0.18, manual review in a middle band, decline above it."</p>
+<div class="warn"><strong>Two coefficient caveats to mention yourself.</strong> (1) "Critical/other existing credit" reducing risk looks backwards; it's a known oddity of this dataset (the bank's past approval selection biased who appears with that history). This is <em>reject inference</em>: we only see outcomes for applicants who were approved. (2) If <code>foreign_worker</code> or <code>personal_status</code> carry large coefficients, a real lender would remove them and test for disparate impact (Day 84).</div></div></details></div>
+
+<h2 id="deliver">Deliverables, checklist and README template</h2>
+<div class="card"><strong>Deliverable checklist</strong>
+<ul>
+<li>☐ <code>project2.ipynb</code> runs top to bottom from a fresh kernel (Restart &amp; Run All).</li>
+<li>☐ The test set is evaluated exactly once, in Step 6, after all choices were made.</li>
+<li>☐ Metrics table: Dummy / LR (L2) / L1-LR with ROC-AUC, PR-AUC, F1, cost, Brier and 95% bootstrap CIs.</li>
+<li>☐ Paired-bootstrap comparison of L2 vs L1.</li>
+<li>☐ Reliability diagram.</li>
+<li>☐ Threshold table (0.5 vs t*) and a written recommendation.</li>
+<li>☐ Top-5 / bottom-5 odds ratios, with one sentence of interpretation and the caveats.</li>
+<li>☐ One error analysis: default rate and model recall by slice (e.g., <code>purpose</code> or age band).</li>
+<li>☐ README filled in (template below); <code>requirements.txt</code> with versions.</li>
+</ul></div>
+<pre><code># Project 2: Credit default, a rigorous baseline
+
+## Problem
+Predict P(bad credit risk) for loan applicants and recommend an approve/decline
+threshold. Unit: one application. Label: "bad" in German Credit (Statlog).
+
+## Data
+German Credit (OpenML id 31): 1,000 applicants, 20 features (7 numeric, 13 categorical),
+30% bad. No missing values. Cost matrix from the dataset docs: FN (approve bad) = 5, FP = 1.
+Sensitive attributes noted: personal_status, foreign_worker.
+
+## Approach
+- Stratified 80/20 train/test split (seed 42); test used once.
+- Pipeline: ColumnTransformer(median-impute + scale | mode-impute + one-hot) -&gt; LogisticRegression.
+- C tuned by 5-fold stratified CV (ROC-AUC) for L2 and L1 penalties.
+- Threshold chosen on out-of-fold training predictions to minimize 5*FN + 1*FP.
+
+## Results (test set, n = 200, 60 bad)
+| Model | ROC-AUC [95% CI] | PR-AUC [95% CI] | F1 @ t | Cost | Brier |
+|---|---|---|---|---|---|
+| Dummy | 0.500 | 0.300 [..] | 0.00 | 300 | 0.210 |
+| LR (L2), C=__ | __ [__, __] | __ [__, __] | __ | __ | __ |
+| L1-LR, C=__ | __ [__, __] | __ [__, __] | __ | __ | __ |
+L2 vs L1 paired-bootstrap AUC difference: __ [__, __].
+
+## Threshold recommendation
+t* = __ (theory for calibrated probabilities: 1/6). Cost __ vs __ at 0.5; decline rate __%.
+Recommendation: ...
+
+## Interpretation
+Top risk drivers (odds ratios): ...
+Caveats: reject inference, sensitive attributes, small test set.
+
+## Limitations
+Small, old (1990s Germany) dataset; wide CIs; random (not time-based) split;
+outcomes only for approved applicants.
+
+## How I'd productionize it
+Time-based validation on recent vintages; monitoring of PSI on inputs and scores;
+quarterly recalibration; reason codes from coefficients for adverse-action notices;
+challenger model (GBM, Day 25) compared on the same split with paired CIs.
+
+## Next steps
+WoE binning / scorecard points; monotonic constraints; fairness audit; GBM challenger.</code></pre>
+
+<h2 id="talk">How to talk about this in an interview</h2>
+<p>Answer each out loud before opening the model answer. These are the questions this project prepares you for.</p>
+
+<div class="q"><strong>1. Walk me through your credit default project in two minutes.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>"I built a deliberately rigorous baseline for credit default on German Credit: 1,000 applicants, 30% bad. I held out a stratified 20% test set and used it once. Everything else (imputation, scaling, one-hot encoding) sat inside a sklearn Pipeline, so cross-validation couldn't leak. I tuned the regularization strength for L2 and L1 logistic regression with 5-fold stratified CV, then evaluated against a dummy baseline with bootstrap confidence intervals. Logistic regression reached about 0.81 test AUC with a 95% CI of roughly 0.73 to 0.88; L1 was statistically indistinguishable and used half the features. Calibration was good, so I chose the decision threshold from the documented 5-to-1 cost of approving a bad applicant versus rejecting a good one. The cost-optimal threshold was about 0.18, close to the theoretical 1/6, and it cut expected cost by about a third versus 0.5, at the price of a much higher decline rate, which I flagged as a business decision. I finished with odds-ratio interpretation and noted caveats: reject inference, sensitive attributes, and a small test set."</p></div></details></div>
+
+<div class="q"><strong>2. Why might a bank deploy logistic regression even if a GBM scores 2 AUC points higher?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Several reasons, and I'd weigh them against the value of the 2 points. First, explainability and regulation: credit decisions need adverse-action reasons and model-risk validation; a logistic scorecard's coefficients map directly to reason codes and points, and validators understand it. Second, stability and monotonicity: LR behaves predictably when inputs shift and you can check every coefficient's sign; a GBM can learn non-monotonic quirks unless constrained. Third, calibration and governance: LR probabilities are usually well calibrated, which matters for pricing and expected-loss provisioning. Fourth, the 2 points may not be significant: on a small test set the CI on AUC can be ±0.07, so I'd check a paired bootstrap or DeLong test first. Fifth, cost: simpler monitoring, documentation and retraining. That said, 2 AUC points on a large book can be worth a lot of money, so the modern compromise is often a GBM with monotonic constraints and SHAP-based reason codes, or using the GBM to find interactions that get added to the scorecard. The right answer is a quantified trade-off, not a dogma.</p></div></details></div>
+
+<div class="q"><strong>3. How did you choose the threshold, and why not 0.5?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>0.5 implicitly assumes the two errors cost the same. In credit, approving a bad applicant (losing principal) costs far more than rejecting a good one (losing margin). Using the dataset's 5:1 cost ratio, the expected-cost rule says decline when p·5 &gt; (1−p)·1, so p &gt; 1/6. I didn't just plug in the theory: I swept thresholds on out-of-fold predictions from the training set and picked the cheapest, about 0.18, which agreed with theory because the model was calibrated. I picked it on training data so the test set stayed untouched. I then showed the trade-off on test: cost fell about a third, recall on bad applicants went from 50% to 88%, but the decline rate rose to about 62%. In practice the threshold is also constrained by approval-rate targets and risk appetite, so I'd present a curve of cost and approval rate against threshold and let the business choose, possibly with a manual-review band.</p></div></details></div>
+
+<div class="q"><strong>4. Your test AUC is 0.81. How confident are you in that number?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Not very precise: the test set has 200 applicants and only 60 bad ones, so the bootstrap 95% CI is about 0.73–0.88. The CV estimate on training data was 0.78 ± 0.05 across folds, consistent with that. I'd say "around 0.78–0.81, plausibly anywhere in the mid-0.7s to high 0.8s". I'd also note it's a random split; on a real lending book I'd validate on a later time period, where performance is usually lower due to drift. For tighter estimates you need more data or repeated CV; for comparing two models you should use a paired test on the same rows, because the noise is shared and the difference is estimated much more precisely than either AUC alone.</p></div></details></div>
+
+<div class="q"><strong>5. How does this project connect to your Artemis work?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<p>Use your real details. A strong answer says the same rigor applies to Artemis: a baseline before XGBoost (e.g., TF-IDF + logistic regression or keyword rules), preprocessing inside the pipeline, splits that respect how emails arrive (by time or by customer/thread), confidence intervals on the 80% precision/recall, a stated averaging method (macro vs weighted), and a threshold for auto-routing chosen from the cost of a mis-route versus manual handling. If any of these weren't done at the time, say what you'd add now. Interviewers reward self-aware improvement.</p></div></details></div>
+
+<h2 id="sql">SQL window functions (25 min)</h2>
+
+<h3>Primer: what a window function does</h3>
+<p>A <code>GROUP BY</code> collapses rows: 11 transactions become 4 customer totals. A <strong>window function</strong> computes across a set of related rows but <em>keeps every row</em>. Each transaction keeps its own row and gains a column like "this customer's running total" or "previous transaction date". That's exactly what feature engineering for credit and fraud needs: "days since last transaction", "spend in the last 3 transactions", "rank of this amount for this customer".</p>
+<div class="formula">function(...) OVER (
+    PARTITION BY  customer_id          -- restart the calculation for each customer (optional)
+    ORDER BY      txn_date             -- order within the partition
+    ROWS BETWEEN 2 PRECEDING AND CURRENT ROW   -- the frame: which rows feed this row (optional)
+)</div>
+<div class="table-wrap"><table>
+<tr><th>Function</th><th>What it returns</th><th>Ties (values 100, 90, 90, 80)</th></tr>
+<tr><td><code>ROW_NUMBER()</code></td><td>1, 2, 3, … unique per row</td><td>1, 2, 3, 4 (tie order is arbitrary unless you add a tie-breaker)</td></tr>
+<tr><td><code>RANK()</code></td><td>Rank with gaps after ties</td><td>1, 2, 2, 4</td></tr>
+<tr><td><code>DENSE_RANK()</code></td><td>Rank without gaps</td><td>1, 2, 2, 3</td></tr>
+<tr><td><code>LAG(col, k)</code> / <code>LEAD(col, k)</code></td><td>The value k rows before / after (default k = 1; NULL if none)</td><td>n/a</td></tr>
+<tr><td><code>SUM / AVG / COUNT / MAX(...) OVER</code></td><td>Aggregates over the frame: running totals, moving averages</td><td>n/a</td></tr>
+<tr><td><code>NTILE(n)</code></td><td>Splits rows into n roughly equal buckets (deciles for score bands)</td><td>n/a</td></tr>
+</table></div>
+<div class="warn"><strong>Three traps interviewers test.</strong> (1) You can't use a window function in <code>WHERE</code>; compute it in a CTE or subquery, then filter. (2) With <code>ORDER BY</code> and no frame, the default frame is <code>RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code>, which includes <em>all rows tied</em> on the order key. Two transactions on the same date both get the total including both. Write <code>ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code> for a strict running total. (3) For feature engineering, a window that includes the current row (or later rows) can leak the label; for "history before this transaction" use <code>ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING</code>.</div>
+
+<h3>Setup: run this in SQLite</h3>
+<p>SQLite supports window functions since version 3.25 (2018). Easiest route in your notebook:</p>
+<pre><code>import sqlite3, pandas as pd
+con = sqlite3.connect(":memory:")
+con.executescript(SCHEMA)                    # paste the SQL below into a string SCHEMA
+pd.read_sql_query("SELECT * FROM transactions", con)</code></pre>
+<p>Or from a terminal: <code>sqlite3</code>, then paste the script. Schema and data:</p>
+<pre><code>CREATE TABLE transactions (
+  txn_id      INTEGER PRIMARY KEY,
+  customer_id TEXT    NOT NULL,
+  txn_date    TEXT    NOT NULL,   -- ISO format 'YYYY-MM-DD'
+  amount      REAL    NOT NULL    -- in rupees
+);
+INSERT INTO transactions VALUES
+ (1, 'C1', '2024-01-05', 1200),
+ (2, 'C1', '2024-01-20', 3500),
+ (3, 'C1', '2024-03-02',  800),
+ (4, 'C1', '2024-03-15', 5000),
+ (5, 'C2', '2024-01-10', 5000),
+ (6, 'C2', '2024-02-11', 5000),
+ (7, 'C2', '2024-02-25',  700),
+ (8, 'C3', '2024-01-03',  300),
+ (9, 'C3', '2024-01-04', 9200),
+ (10,'C3', '2024-04-18', 1500),
+ (11,'C4', '2024-02-01', 2500);
+
+CREATE TABLE repayments (
+  loan_id     TEXT    NOT NULL,
+  instalment  INTEGER NOT NULL,   -- 1, 2, 3, ...
+  due_date    TEXT    NOT NULL,
+  days_late   INTEGER NOT NULL,   -- 0 = paid on time
+  PRIMARY KEY (loan_id, instalment)
+);
+INSERT INTO repayments VALUES
+ ('L1', 1, '2024-01-31', 0), ('L1', 2, '2024-02-29', 12), ('L1', 3, '2024-03-31', 35),
+ ('L1', 4, '2024-04-30', 40), ('L1', 5, '2024-05-31', 0), ('L1', 6, '2024-06-30', 5),
+ ('L2', 1, '2024-01-31', 0), ('L2', 2, '2024-02-29', 0), ('L2', 3, '2024-03-31', 3),
+ ('L2', 4, '2024-04-30', 0),
+ ('L3', 1, '2024-01-31', 8), ('L3', 2, '2024-02-29', 15), ('L3', 3, '2024-03-31', 31),
+ ('L3', 4, '2024-04-30', 62), ('L3', 5, '2024-05-31', 93);</code></pre>
+
+<div class="card"><h4>Problem 1: Latest transaction per customer (ROW_NUMBER)</h4>
+<p>Return each customer's most recent transaction: <code>customer_id, txn_date, amount</code>. This "latest record per key" pattern is the most common window-function question in interviews and in real pipelines (latest balance, latest address).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>WITH ranked AS (
+  SELECT t.*,
+         ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY txn_date DESC) AS rn
+  FROM transactions t
+)
+SELECT customer_id, txn_date, amount
+FROM ranked
+WHERE rn = 1
+ORDER BY customer_id;</code></pre>
+<pre><code>C1 | 2024-03-15 | 5000
+C2 | 2024-02-25 |  700
+C3 | 2024-04-18 | 1500
+C4 | 2024-02-01 | 2500</code></pre>
+<p>The filter <code>rn = 1</code> has to happen outside the window (in the outer query) because <code>WHERE</code> runs before window functions. If two transactions could share the latest date, add a tie-breaker: <code>ORDER BY txn_date DESC, txn_id DESC</code>.</p></div></details></div>
+
+<div class="card"><h4>Problem 2: ROW_NUMBER vs RANK vs DENSE_RANK</h4>
+<p>Rank all transactions by amount (largest first) with all three functions side by side. Make ROW_NUMBER deterministic. Before running it, predict the three values for the three ₹5,000 transactions and for the ₹3,500 one.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>SELECT txn_id, customer_id, amount,
+  ROW_NUMBER() OVER (ORDER BY amount DESC, txn_id) AS row_num,
+  RANK()       OVER (ORDER BY amount DESC)         AS rnk,
+  DENSE_RANK() OVER (ORDER BY amount DESC)         AS dense_rnk
+FROM transactions
+ORDER BY row_num;</code></pre>
+<pre><code>txn_id | cust | amount | row_num | rnk | dense_rnk
+     9 | C3   |  9200  |    1    |  1  |    1
+     4 | C1   |  5000  |    2    |  2  |    2
+     5 | C2   |  5000  |    3    |  2  |    2
+     6 | C2   |  5000  |    4    |  2  |    2
+     2 | C1   |  3500  |    5    |  5  |    3
+    11 | C4   |  2500  |    6    |  6  |    4
+   ...</code></pre>
+<p>The three ties share rank 2. RANK then skips to 5 (because 4 rows come before it); DENSE_RANK continues with 3. Use DENSE_RANK for "Nth highest distinct value" (LeetCode's "Nth Highest Salary"), RANK for competition-style ranking, ROW_NUMBER when you need exactly one row per position.</p></div></details></div>
+
+<div class="card"><h4>Problem 3: Top 2 transaction amounts per customer, keeping ties</h4>
+<p>For each customer, return transactions whose amount is among that customer's top 2 <em>distinct</em> amounts. (This is the same pattern as LeetCode's <a href="https://leetcode.com/problems/department-top-three-salaries/">Department Top Three Salaries</a>.)</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>WITH r AS (
+  SELECT t.*,
+         DENSE_RANK() OVER (PARTITION BY customer_id ORDER BY amount DESC) AS dr
+  FROM transactions t
+)
+SELECT customer_id, txn_id, amount, dr
+FROM r
+WHERE dr &lt;= 2
+ORDER BY customer_id, dr, txn_id;</code></pre>
+<pre><code>C1 | 4  | 5000 | 1
+C1 | 2  | 3500 | 2
+C2 | 5  | 5000 | 1
+C2 | 6  | 5000 | 1
+C2 | 7  |  700 | 2
+C3 | 9  | 9200 | 1
+C3 | 10 | 1500 | 2
+C4 | 11 | 2500 | 1</code></pre>
+<p>C2 returns three rows because two transactions tie at ₹5,000. With ROW_NUMBER you'd drop one of them arbitrarily; with RANK, C2's ₹700 would get rank 3 and be excluded. Always ask the interviewer how ties should be handled.</p></div></details></div>
+
+<div class="card"><h4>Problem 4: Days since previous transaction (LAG), and flag gaps over 30 days</h4>
+<p>For every transaction, show the previous transaction date for the same customer, the number of days since it, the change in amount, and a <code>gap_flag</code> = 1 if more than 30 days passed. "Days since last activity" is a standard churn and fraud feature. Hint: in SQLite, <code>julianday(a) - julianday(b)</code> gives days between dates.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>WITH g AS (
+  SELECT customer_id, txn_date, amount,
+    LAG(txn_date) OVER w AS prev_date,
+    CAST(julianday(txn_date) - julianday(LAG(txn_date) OVER w) AS INTEGER) AS days_since_prev,
+    amount - LAG(amount) OVER w AS change_vs_prev
+  FROM transactions
+  WINDOW w AS (PARTITION BY customer_id ORDER BY txn_date)
+)
+SELECT *, CASE WHEN days_since_prev &gt; 30 THEN 1 ELSE 0 END AS gap_flag
+FROM g
+ORDER BY customer_id, txn_date;</code></pre>
+<pre><code>C1 | 2024-01-05 | 1200 | NULL       | NULL | NULL  | 0
+C1 | 2024-01-20 | 3500 | 2024-01-05 |   15 |  2300 | 0
+C1 | 2024-03-02 |  800 | 2024-01-20 |   42 | -2700 | 1
+C1 | 2024-03-15 | 5000 | 2024-03-02 |   13 |  4200 | 0
+C2 | 2024-01-10 | 5000 | NULL       | NULL | NULL  | 0
+C2 | 2024-02-11 | 5000 | 2024-01-10 |   32 |     0 | 1
+C2 | 2024-02-25 |  700 | 2024-02-11 |   14 | -4300 | 0
+C3 | 2024-01-03 |  300 | NULL       | NULL | NULL  | 0
+C3 | 2024-01-04 | 9200 | 2024-01-03 |    1 |  8900 | 0
+C3 | 2024-04-18 | 1500 | 2024-01-04 |  105 | -7700 | 1
+C4 | 2024-02-01 | 2500 | NULL       | NULL | NULL  | 0</code></pre>
+<p>The named <code>WINDOW w AS (...)</code> clause avoids repeating the partition (supported in SQLite, PostgreSQL and MySQL 8). Each customer's first row has NULL for LAG; <code>NULL &gt; 30</code> is not true, so the CASE gives 0. Decide explicitly how a model should treat "no previous transaction" (a separate indicator is often better than 0). Note C3: ₹300 then ₹9,200 one day later. A small "test" transaction followed by a large one is a classic card-fraud pattern, and LAG is how you'd find it. pandas equivalent: <code>df.sort_values(["customer_id", "txn_date"]).groupby("customer_id")["txn_date"].diff().dt.days</code>.</p></div></details></div>
+
+<div class="card"><h4>Problem 5: Running total, 2-transaction moving average, share of customer total</h4>
+<p>For each transaction show: the customer's running total of spend, the average of this and the previous transaction, and this transaction's percentage of the customer's total spend (one decimal).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>SELECT customer_id, txn_date, amount,
+  SUM(amount) OVER (PARTITION BY customer_id ORDER BY txn_date
+                    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_total,
+  ROUND(AVG(amount) OVER (PARTITION BY customer_id ORDER BY txn_date
+                    ROWS BETWEEN 1 PRECEDING AND CURRENT ROW), 1)     AS moving_avg_2,
+  ROUND(100.0 * amount / SUM(amount) OVER (PARTITION BY customer_id), 1) AS pct_of_customer_total
+FROM transactions
+ORDER BY customer_id, txn_date;</code></pre>
+<pre><code>C1 | 2024-01-05 | 1200 |  1200 | 1200 |  11.4
+C1 | 2024-01-20 | 3500 |  4700 | 2350 |  33.3
+C1 | 2024-03-02 |  800 |  5500 | 2150 |   7.6
+C1 | 2024-03-15 | 5000 | 10500 | 2900 |  47.6
+C2 | 2024-01-10 | 5000 |  5000 | 5000 |  46.7
+C2 | 2024-02-11 | 5000 | 10000 | 5000 |  46.7
+C2 | 2024-02-25 |  700 | 10700 | 2850 |   6.5
+C3 | 2024-01-03 |  300 |   300 |  300 |   2.7
+C3 | 2024-01-04 | 9200 |  9500 | 4750 |  83.6
+C3 | 2024-04-18 | 1500 | 11000 | 5350 |  13.6
+C4 | 2024-02-01 | 2500 |  2500 | 2500 | 100.0</code></pre>
+<p>Three different frames in one query: a growing frame (running total), a sliding 2-row frame (moving average), and the whole partition (no ORDER BY, so the total is the same on every row). Use <code>100.0</code>, not <code>100</code>, to avoid integer division in some databases. For a <em>time</em>-based window like "spend in the last 30 days", rows-based frames are wrong when activity is irregular; use a self-join on a date range, or <code>RANGE</code> frames with intervals in databases that support them (PostgreSQL).</p></div></details></div>
+
+<div class="card"><h4>Problem 6: First date each customer's cumulative spend reached ₹6,000</h4>
+<p>Return <code>customer_id, first_date_over_6000</code>. Customers who never reach ₹6,000 shouldn't appear. (Think "when did this customer cross a credit-limit utilization level?")</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>WITH c AS (
+  SELECT customer_id, txn_date,
+         SUM(amount) OVER (PARTITION BY customer_id ORDER BY txn_date
+                           ROWS UNBOUNDED PRECEDING) AS cum_spend
+  FROM transactions
+)
+SELECT customer_id, MIN(txn_date) AS first_date_over_6000
+FROM c
+WHERE cum_spend &gt;= 6000
+GROUP BY customer_id
+ORDER BY customer_id;</code></pre>
+<pre><code>C1 | 2024-03-15
+C2 | 2024-02-11
+C3 | 2024-01-04</code></pre>
+<p>C1's running total is 5,500 after 2 March and jumps to 10,500 on 15 March. C4 (₹2,500 total) never qualifies. <code>ROWS UNBOUNDED PRECEDING</code> is shorthand for <code>ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW</code>. Pattern: window function in a CTE, then ordinary filter and aggregate outside.</p></div></details></div>
+
+<div class="card"><h4>Problem 7 (stretch): Longest streak of consecutive 30+ days-late instalments per loan</h4>
+<p>Using <code>repayments</code>, find for each loan the longest run of <em>consecutive</em> instalments with <code>days_late &gt;= 30</code>. Loans with none should show 0. Consecutive delinquency ("roll rates") is a core credit-risk feature. This is the classic "gaps and islands" problem.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>WITH late AS (
+  SELECT loan_id, instalment,
+         instalment - ROW_NUMBER() OVER (PARTITION BY loan_id ORDER BY instalment) AS grp
+  FROM repayments
+  WHERE days_late &gt;= 30
+),
+streaks AS (
+  SELECT loan_id, grp, COUNT(*) AS streak_len
+  FROM late
+  GROUP BY loan_id, grp
+)
+SELECT l.loan_id, COALESCE(MAX(s.streak_len), 0) AS longest_30dpd_streak
+FROM (SELECT DISTINCT loan_id FROM repayments) AS l
+LEFT JOIN streaks AS s ON s.loan_id = l.loan_id
+GROUP BY l.loan_id
+ORDER BY l.loan_id;</code></pre>
+<pre><code>L1 | 2
+L2 | 0
+L3 | 3</code></pre>
+<p><strong>The trick:</strong> among the late rows, consecutive instalments increase by 1 and so does ROW_NUMBER, so their difference is constant within a run and changes when there's a gap. L1's late instalments are 3 and 4, with row numbers 1 and 2: differences 2 and 2, so one island of length 2. L3's are 3, 4, 5 with row numbers 1, 2, 3: one island of length 3. The LEFT JOIN from the list of all loans brings back L2 with 0. Bonus: <code>MAX(days_late) OVER (PARTITION BY loan_id ORDER BY instalment)</code> gives "worst delinquency to date", another standard feature.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "Cost-optimal threshold for calibrated probabilities?" → t* = C_FP / (C_FP + C_FN); 5:1 costs → 1/6. (2) "RANK vs DENSE_RANK on 100, 90, 90, 80?" → 1,2,2,4 vs 1,2,2,3. (3) "Why can't you filter on ROW_NUMBER in WHERE?" → WHERE runs before window functions; wrap in a CTE.</div>
+
+<h2 id="quiz">Week 3 review quiz</h2>
+<p>Mixed questions on Days 15–20 plus today's SQL. Write all answers first, then check.</p>
+
+<div class="q"><span class="tag">Concept</span> 1. Which learning paradigm is GPT pretraining, and what makes it different from supervised learning?
+<details><summary>Answer</summary><div class="answer">Self-supervised: the targets (next tokens) come from the raw text itself, with no human labelling. Mechanically it's still a prediction task with a loss; the difference is who creates the labels. Supervised fine-tuning and RLHF come afterwards.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 2. Errors are [3, −1, 0, −2]. Compute MAE and RMSE.
+<details><summary>Answer</summary><div class="answer">MAE = (3 + 1 + 0 + 2)/4 = <strong>1.5</strong>. MSE = (9 + 1 + 0 + 4)/4 = 3.5, so RMSE = √3.5 ≈ <strong>1.871</strong>. RMSE &gt; MAE because the single error of 3 is amplified by squaring.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 3. y = [3, 5, 7], predictions [4, 5, 6]. What is R²?
+<details><summary>Answer</summary><div class="answer">ȳ = 5. SS_res = 1 + 0 + 1 = 2. SS_tot = 4 + 0 + 4 = 8. R² = 1 − 2/8 = <strong>0.75</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> 4. Train accuracy 99%, validation 75%. Is that high bias or high variance? Name three remedies.
+<details><summary>Answer</summary><div class="answer">High variance (overfitting): a large train–validation gap. Remedies: stronger regularization (smaller C / larger α), a simpler model or fewer features, more training data, early stopping (for iterative models). Also check for leakage between train rows (e.g., duplicates) that makes training look unrealistically easy. More data helps variance; it doesn't fix high bias.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> 5. Why does Lasso set some coefficients exactly to zero while Ridge doesn't?
+<details><summary>Answer</summary><div class="answer">The L1 constraint region is a diamond with corners on the axes; the elliptical loss contours usually touch it first at a corner, where some coefficients are exactly 0. Algebraically, the L1 penalty's gradient has constant magnitude α near zero, so a weight whose data-gradient is weaker than α is pushed all the way to zero (soft-thresholding). The L2 penalty's gradient (2αw) vanishes as w → 0, so Ridge shrinks weights toward zero but never exactly to it.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 6. Logistic regression with w₀ = −2, w₁ = 0.5. What is P(y = 1) at x = 4? By what factor do the odds change when x increases by 1?
+<details><summary>Answer</summary><div class="answer">z = −2 + 0.5 × 4 = 0, so p = σ(0) = <strong>0.5</strong>. The odds multiply by e^0.5 ≈ <strong>1.649</strong> per unit of x (about 65% higher odds), regardless of the starting x. The probability change is not constant; only the odds ratio is.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 7. TP = 40, FP = 10, FN = 60, TN = 890. Compute accuracy, precision, recall, F1, specificity. What's the story?
+<details><summary>Answer</summary><div class="answer">Accuracy = 930/1000 = <strong>0.93</strong>. Precision = 40/50 = <strong>0.80</strong>. Recall = 40/100 = <strong>0.40</strong>. F1 = 2 × 0.8 × 0.4 / 1.2 ≈ <strong>0.533</strong>. Specificity = 890/900 ≈ <strong>0.989</strong>. Story: alerts are mostly correct, but the model misses 60% of positives. High accuracy hides that because 90% of rows are negative. Lowering the threshold would trade precision for recall.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 8. Missing a defaulter costs ₹5,000; rejecting a good applicant costs ₹1,000. With calibrated probabilities, what threshold minimizes expected cost?
+<details><summary>Answer</summary><div class="answer">Decline when p × 5,000 &gt; (1 − p) × 1,000 ⇒ p &gt; 1,000 / (1,000 + 5,000) = <strong>1/6 ≈ 0.167</strong>. Same ratio as today's project (5:1). Only the cost <em>ratio</em> matters.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> 9. The same customers have several loans each, and you used plain KFold. Validation AUC is 0.92, but it drops to 0.78 in production. What happened and what's the fix?
+<details><summary>Answer</summary><div class="answer">Customer-level leakage: loans from the same customer sit in both training and validation folds, so the model partly recognizes customers (their stable attributes) rather than generalizing to new ones. Fix: <code>GroupKFold</code> or <code>StratifiedGroupKFold</code> with <code>groups=customer_id</code>, and a group-aware (or time-based) test split. Expect the CV score to drop toward the production number, which is the point.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> 10. Find the bug and fix it:
+<pre><code>X_scaled = StandardScaler().fit_transform(X)
+scores = cross_val_score(LogisticRegression(), X_scaled, y, cv=5)</code></pre>
+<details><summary>Answer</summary><div class="answer">The scaler is fitted on all rows, including each fold's validation rows, before CV: leakage (small for scaling, large for imputation by target, feature selection, or target encoding). Fix:
+<pre><code>pipe = make_pipeline(StandardScaler(), LogisticRegression())
+scores = cross_val_score(pipe, X, y, cv=StratifiedKFold(5, shuffle=True, random_state=0), scoring="roc_auc")</code></pre>
+Now the scaler is refitted inside each training fold.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 11. GridSearchCV over 3 values of C × 4 values of l1_ratio with 5-fold CV and <code>refit=True</code>. How many model fits?
+<details><summary>Answer</summary><div class="answer">3 × 4 = 12 configurations × 5 folds = 60 fits, plus 1 refit of the best configuration on the full training set = <strong>61</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> 12. (SQL) Scores are 100, 90, 90, 80. Give ROW_NUMBER, RANK and DENSE_RANK in descending order. Which one do you use for "second-highest distinct score"?
+<details><summary>Answer</summary><div class="answer">ROW_NUMBER: 1, 2, 3, 4 (tie order arbitrary). RANK: 1, 2, 2, 4. DENSE_RANK: 1, 2, 2, 3. For the second-highest <em>distinct</em> value use DENSE_RANK = 2 (→ 90). With RANK there's no rank-3 row, and ROW_NUMBER = 2 might return a duplicate 90 for the wrong question. Classic problem: <a href="https://leetcode.com/problems/second-highest-salary/">LeetCode: Second Highest Salary</a>.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/modules/compose.html">scikit-learn: Pipelines and composite estimators</a> <span class="src">(ColumnTransformer section; what you built in Step 3)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/classification_threshold.html">scikit-learn: Tuning the decision threshold</a> <span class="src">(TunedThresholdClassifierCV automates Step 5 with a cost scorer)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/calibration.html">scikit-learn: Probability calibration</a> <span class="src">(reliability diagrams, Platt vs isotonic)</span></li>
+<li><a href="https://www.sqlite.org/windowfunctions.html">SQLite: Window functions</a> <span class="src">(sections 2–3: frame specifications and the built-in functions)</span></li>
+<li><a href="https://www.postgresql.org/docs/current/tutorial-window.html">PostgreSQL tutorial: Window functions</a> <span class="src">(short, clear explanation of partitions and frames)</span></li>
+<li><a href="https://leetcode.com/problems/rank-scores/">LeetCode: Rank Scores</a> <span class="src">(DENSE_RANK practice; restated in quiz question 12)</span></li>
+</ul>
+
+<div class="pager"><a href="day-20.html">← Day 20: Cross-validation, tuning &amp; pipelines</a><a href="day-22.html">Day 22: Decision trees →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 21 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

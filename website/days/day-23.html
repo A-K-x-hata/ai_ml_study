@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 23 · Bagging &amp; random forests</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-24.html">Day 24 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 4 · Trees &amp; boosting · Week 4</p>
+<h1>Day 23: Bagging &amp; random forests</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Ensembles</span><span class="pill">Links to: feature importance questions on any tree model</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="23"> Mark Day 23 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: bootstrap, bagging, random forests, OOB, feature importance, extra trees</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 22 flashcards (Gini, gain, pruning)</td></tr>
+<tr><td>35 min</td><td>Read the 6 sections below. Work the variance formula with two values of ρ.</td></tr>
+<tr><td>45 min</td><td>Practice tasks 1–4 (RF, OOB vs CV, importance with a fake ID column)</td></tr>
+<tr><td>15 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>What a bootstrap sample is and why it contains about 63.2% of the unique rows.</li>
+<li>Why averaging many trees reduces variance, and why <em>decorrelating</em> them (random feature subsets) matters as much as the number of trees.</li>
+<li>What out-of-bag (OOB) error is and when to trust it.</li>
+<li>Why impurity-based feature importance is biased toward high-cardinality features, and why permutation importance is safer.</li>
+<li>How extra trees differ from random forests.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The bootstrap: fake new datasets from the one you have</h3>
+<p>You'd love to train a tree on 100 independent datasets and average them. You only have one. The <strong>bootstrap</strong> fakes it: draw n rows <em>with replacement</em> from your n rows. Some rows appear twice or three times, others not at all. Each bootstrap sample is a plausible "other dataset you might have collected".</p>
+<p><strong>How many unique rows does a bootstrap sample contain?</strong> The chance that a specific row is never picked in n draws is:</p>
+<div class="formula">P(row left out) = (1 − 1/n)ⁿ  →  e⁻¹ ≈ 0.368   as n → ∞
+P(row included) ≈ 1 − 0.368 = 0.632</div>
+<p>Check with small n: n = 5 gives 1 − 0.8⁵ = 0.672; n = 10 gives 1 − 0.9¹⁰ = 0.651; n = 1,000 gives 0.632. So each tree sees about 63% of the distinct rows, and roughly 37% are <strong>out-of-bag</strong> (OOB) for that tree. Those OOB rows become a free validation set (section 4).</p>
+<div class="note">You met the bootstrap on Day 12 for confidence intervals. Same tool, different job: there you resampled to measure the variability of a statistic; here you resample to <em>create</em> variability among models so it can be averaged away.</div>
+
+<h3>2. Bagging: average away the variance</h3>
+<p><strong>Bagging</strong> = <strong>B</strong>ootstrap <strong>agg</strong>regat<strong>ing</strong> (Breiman, 1996):</p>
+<ol>
+<li>Draw B bootstrap samples.</li>
+<li>Train one deep, unpruned tree on each (low bias, high variance, on purpose).</li>
+<li>Predict by averaging (regression) or by voting / averaging probabilities (classification).</li>
+</ol>
+<p><strong>Why it works: the wisdom of crowds.</strong> Ask one person to guess the weight of an ox and they may be far off. Average 800 independent guesses and the error shrinks dramatically. The individual errors cancel, as long as they aren't all wrong in the same direction.</p>
+<p><strong>The math.</strong> Suppose each tree's prediction has variance σ², and any two trees' predictions have correlation ρ. The variance of the average of B trees is:</p>
+<div class="formula">Var( (1/B) Σ Tᵦ ) = ρ σ²  +  (1 − ρ) σ² / B</div>
+<p>Read the two terms carefully:</p>
+<ul>
+<li>The second term shrinks to zero as B grows. More trees always help, with diminishing returns.</li>
+<li>The first term, ρσ², <strong>does not shrink with B</strong>. It is a floor set by how correlated the trees are.</li>
+</ul>
+<div class="table-wrap"><table>
+<tr><th>ρ (tree correlation)</th><th>B = 1</th><th>B = 10</th><th>B = 100</th><th>B = 1000</th></tr>
+<tr><td>0 (independent)</td><td>1.00σ²</td><td>0.10σ²</td><td>0.01σ²</td><td>0.001σ²</td></tr>
+<tr><td>0.3</td><td>1.00σ²</td><td>0.37σ²</td><td>0.307σ²</td><td>0.3007σ²</td></tr>
+<tr><td>0.6</td><td>1.00σ²</td><td>0.64σ²</td><td>0.604σ²</td><td>0.6004σ²</td></tr>
+</table></div>
+<p>Going from 100 to 1,000 trees barely matters. Going from ρ = 0.6 to ρ = 0.3 halves the variance. <strong>Decorrelation is the lever.</strong> Bagged trees on the same data are highly correlated because they all pick the same strong feature at the root. That's the problem random forests solve.</p>
+<p><strong>Voting example.</strong> If 5 classifiers are each 70% accurate and make <em>independent</em> errors, the majority vote is right whenever at least 3 are right: P = 0.837. With 25 such classifiers, 0.983. Real trees are not independent, so real gains are smaller, which is the ρσ² floor again.</p>
+<p><strong>What bagging does not fix:</strong> bias. Averaging many copies of a biased model gives the same bias. That's why bagging uses deep (low-bias) trees, and why boosting (tomorrow) attacks bias instead.</p>
+
+<h3>3. Random forests: bagging + random feature subsets</h3>
+<p>A <strong>random forest</strong> (Breiman, 2001) adds one twist: <em>at every split</em>, the tree may only consider a random subset of <code>max_features</code> features. If <code>checking_status</code> is the strongest feature, many trees won't even be allowed to use it at the root, so they discover other structure. Trees become different from each other, ρ falls, and the average gets better even though each individual tree gets slightly worse.</p>
+<div class="table-wrap"><table>
+<tr><th>Hyperparameter (sklearn)</th><th>Effect</th><th>Typical</th></tr>
+<tr><td><code>n_estimators</code></td><td>Number of trees. More = lower variance, more compute. Does <strong>not</strong> cause overfitting.</td><td>300–1000</td></tr>
+<tr><td><code>max_features</code></td><td>Features tried per split. Lower = more decorrelation, more bias per tree.</td><td>Classifier default <code>"sqrt"</code>; regressor default 1.0 (all features, i.e. plain bagging); √d or d/3 are common.</td></tr>
+<tr><td><code>min_samples_leaf</code></td><td>Smooths leaves; helps probability quality and noisy data</td><td>1–20</td></tr>
+<tr><td><code>max_depth</code></td><td>Usually left at None; limit to save memory or on noisy data</td><td>None</td></tr>
+<tr><td><code>max_samples</code></td><td>Bootstrap size per tree (fraction). Smaller = faster, more diverse</td><td>None (=n) or 0.5–0.8</td></tr>
+<tr><td><code>class_weight</code></td><td>Imbalance handling (Day 27); <code>"balanced_subsample"</code> recomputes per bootstrap</td><td>None or balanced</td></tr>
+</table></div>
+<p><strong>"Does increasing n_estimators overfit?"</strong> No. Each added tree is just another sample from the same distribution of trees; the average converges to a limit. Test error flattens, it doesn't turn back up. (Contrast with boosting, where more trees <em>can</em> overfit.) The only cost is compute and memory. Individual trees, though, can overfit; if your forest overfits, increase <code>min_samples_leaf</code> or decrease <code>max_features</code>.</p>
+<div class="tip"><strong>Banking use.</strong> Random forests are a robust "first non-linear model": almost no tuning, no scaling, hard to break. In credit risk and fraud they're often a strong benchmark against the logistic scorecard. In practice GBMs usually beat them by a little on tabular data, at the cost of more tuning.</div>
+
+<h3>4. Out-of-bag (OOB) error: validation for free</h3>
+<p>Each row is OOB for about 37% of the trees. To get an OOB prediction for row i, average only the trees that never saw it. Compare those predictions with the true labels and you have an honest estimate of generalization error, without a separate validation split or a CV loop.</p>
+<div class="formula">OOB prediction for row i = average of Tᵦ(xᵢ) over trees b where i ∉ bootstrap sample b
+OOB error = error( y, OOB predictions )</div>
+<p>With B = 500 trees, each row gets an OOB prediction from about 0.368 × 500 ≈ 184 trees, plenty for a stable average.</p>
+<p><strong>When to trust it:</strong></p>
+<ul>
+<li>It's roughly equivalent to CV and much cheaper, because training happens once.</li>
+<li>With few trees it's pessimistic (each OOB prediction averages only a small subset of trees).</li>
+<li>It is <strong>only</strong> honest if rows are independent. With repeated customers or time ordering, a customer's other loans are in-bag, so OOB leaks just like a random split. Use GroupKFold or a time split instead (Day 20).</li>
+<li>Preprocessing fitted on the whole training set (e.g. target encoding) leaks into OOB too, because OOB happens <em>inside</em> the forest, after preprocessing.</li>
+</ul>
+
+<h3>5. Feature importance: impurity vs permutation</h3>
+<p><strong>Impurity-based importance (MDI, mean decrease in impurity)</strong> is what <code>rf.feature_importances_</code> returns. For each feature, sum the weighted impurity decrease of every split on it, across all trees, then normalize to sum to 1. It's free (computed during training).</p>
+<p>Its pitfalls are serious:</p>
+<ul>
+<li><strong>Bias toward high-cardinality and continuous features.</strong> A feature with 1,000 unique values offers 999 thresholds; one of them will reduce impurity on training noise by chance. A random customer ID can rank near the top. You'll see exactly this in Task 3: on German Credit a random ID ranked 3rd of 21 by impurity importance.</li>
+<li><strong>Computed on training data</strong>, so it rewards features the model used to overfit.</li>
+<li><strong>Correlated features split the credit.</strong> If income and salary are near-duplicates, each gets about half the importance, and both can look unimportant.</li>
+</ul>
+<p><strong>Permutation importance</strong>: take a fitted model and a <em>held-out</em> set. Shuffle one column, which breaks its link with the target while keeping its distribution. Measure how much the score drops. Repeat several times and average.</p>
+<div class="formula">PI(j) = score(model, X_val) − mean over repeats of score(model, X_val with column j shuffled)</div>
+<p>Worked example: validation AUC is 0.81. Shuffling <code>checking_status</code> drops it to 0.67: PI = 0.14. Shuffling <code>random_id</code> gives 0.809: PI ≈ 0.001, i.e. useless, correctly.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Impurity (MDI)</th><th>Permutation</th></tr>
+<tr><td>Data used</td><td>Training</td><td>Held-out (recommended)</td></tr>
+<tr><td>Cost</td><td>Free</td><td>n_features × n_repeats predictions</td></tr>
+<tr><td>High-cardinality bias</td><td>Yes, strong</td><td>No</td></tr>
+<tr><td>Correlated features</td><td>Split credit</td><td>Both look unimportant (the model uses the twin)</td></tr>
+<tr><td>Model-agnostic</td><td>Trees only</td><td>Any model</td></tr>
+</table></div>
+<div class="warn"><strong>Importance ≠ causation, and ≠ direction.</strong> Neither tells you whether a feature raises or lowers risk, or what happens if you intervene on it. For per-prediction explanations with direction (reason codes for declined loans), you'll use SHAP on Day 34. For correlated groups, permute the group together or drop one and re-check.</div>
+<div class="warn"><strong>Interview trap / project connection (Artemis).</strong> "Which features mattered most in your XGBoost model?" If you quote XGBoost's default importance (gain, weight or cover), expect the follow-up "isn't that biased?". A strong answer: you know gain-based importance has the same training-data and cardinality bias as MDI; you'd confirm with permutation importance on a validation set or with SHAP; and with embedding inputs, individual dimensions aren't human-meaningful, so you'd explain at the level of feature groups (embedding block vs metadata features) by permuting each group.</div>
+
+<h3>6. Extra trees: even more randomness</h3>
+<p><strong>Extremely Randomized Trees</strong> (<code>ExtraTreesClassifier</code>) push decorrelation further. At each split, for each candidate feature, they draw a <em>random</em> threshold instead of searching for the best one, then keep the best of those random splits. By default they also train on the full data rather than bootstrap samples.</p>
+<ul>
+<li>Each tree is weaker (more bias) but trees are less correlated (less variance), and training is faster (no threshold search).</li>
+<li>Decision surfaces are smoother, because thresholds don't snap to the same points.</li>
+<li>Often matches RF; sometimes better on noisy data, sometimes worse when precise thresholds matter. Try both, it's one line.</li>
+</ul>
+<div class="table-wrap"><table>
+<tr><th></th><th>Bagged trees</th><th>Random forest</th><th>Extra trees</th></tr>
+<tr><td>Row sampling</td><td>Bootstrap</td><td>Bootstrap</td><td>None by default</td></tr>
+<tr><td>Features per split</td><td>All</td><td>Random subset</td><td>Random subset</td></tr>
+<tr><td>Threshold</td><td>Best</td><td>Best</td><td>Random</td></tr>
+<tr><td>Tree correlation</td><td>High</td><td>Medium</td><td>Low</td></tr>
+</table></div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Notebook: <code>week04/day23_rf.ipynb</code>. Same German Credit setup as Day 22, plus a fake ID column.</p>
+
+<div class="card"><h4>Task 1: Setup with a random ID column (5 min)</h4>
+<pre><code>import numpy as np, pandas as pd
+from sklearn.datasets import fetch_openml
+from sklearn.model_selection import train_test_split, cross_val_score, StratifiedKFold
+from sklearn.compose import ColumnTransformer, make_column_selector as sel
+from sklearn.preprocessing import OrdinalEncoder
+from sklearn.pipeline import make_pipeline
+from sklearn.ensemble import RandomForestClassifier, ExtraTreesClassifier
+from sklearn.inspection import permutation_importance
+from sklearn.metrics import roc_auc_score
+
+data = fetch_openml("credit-g", version=1, as_frame=True)
+X, y = data.data.copy(), (data.target == "bad").astype(int)
+X["random_id"] = np.random.default_rng(0).permutation(len(X))   # pure noise, 1,000 unique values
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, stratify=y, random_state=42)
+
+pre = ColumnTransformer(
+    [("cat", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1),
+      sel(dtype_include="category"))],
+    remainder="passthrough", verbose_feature_names_out=False)
+pre.set_output(transform="pandas")     # keeps column names for importances
+cv = StratifiedKFold(5, shuffle=True, random_state=0)</code></pre></div>
+
+<div class="card"><h4>Task 2: OOB score vs CV score (15 min)</h4>
+<p>Fit a 500-tree RF with <code>oob_score=True</code>. Compare (a) OOB accuracy with 5-fold CV accuracy, and (b) OOB AUC (from <code>oob_decision_function_</code>) with CV AUC. Also compute a single tree's CV AUC for contrast. Then print OOB accuracy for 25, 50, 100, 200, 500 trees.</p>
+<p><strong>Observe:</strong> OOB and CV agree within about 0.01. The forest's AUC (≈0.77) is far above a single tree (≈0.62). OOB accuracy rises with more trees and flattens; it never turns back down.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.tree import DecisionTreeClassifier
+rf = make_pipeline(pre, RandomForestClassifier(n_estimators=500, oob_score=True,
+                                               n_jobs=-1, random_state=0)).fit(X_tr, y_tr)
+print("OOB acc:", rf[-1].oob_score_)
+print("CV  acc:", cross_val_score(rf, X_tr, y_tr, cv=cv, scoring="accuracy").mean())
+print("OOB AUC:", roc_auc_score(y_tr, rf[-1].oob_decision_function_[:, 1]))
+print("CV  AUC:", cross_val_score(rf, X_tr, y_tr, cv=cv, scoring="roc_auc").mean())
+tree = make_pipeline(pre, DecisionTreeClassifier(random_state=0))
+print("tree CV AUC:", cross_val_score(tree, X_tr, y_tr, cv=cv, scoring="roc_auc").mean())
+for n in [25, 50, 100, 200, 500]:
+    m = make_pipeline(pre, RandomForestClassifier(n_estimators=n, oob_score=True,
+                                                  n_jobs=-1, random_state=0)).fit(X_tr, y_tr)
+    print(n, round(m[-1].oob_score_, 4))</code></pre>
+<p>Reference run: OOB acc 0.744 vs CV acc 0.743; OOB AUC 0.763 vs CV AUC 0.771; tree CV AUC 0.616.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Impurity vs permutation importance (15 min)</h4>
+<p>Print the top 8 features by <code>feature_importances_</code>. Then compute permutation importance on the <strong>test</strong> set with ROC-AUC, 10 repeats. Where does <code>random_id</code> rank in each?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>imp = pd.Series(rf[-1].feature_importances_, index=rf[-1].feature_names_in_).sort_values(ascending=False)
+perm = permutation_importance(rf, X_te, y_te, scoring="roc_auc", n_repeats=10,
+                              random_state=0, n_jobs=-1)
+pi = pd.Series(perm.importances_mean, index=X_te.columns).sort_values(ascending=False)
+print(imp.head(8)); print(pi.head(8))
+print("random_id rank: impurity", list(imp.index).index("random_id") + 1,
+      "| permutation", list(pi.index).index("random_id") + 1)</code></pre>
+<p>Reference run: <code>random_id</code> is <strong>3rd</strong> by impurity importance (0.104, above <code>age</code> and <code>duration</code>) and 16th by permutation importance (≈0.001). That's the high-cardinality bias in one picture.</p></div></details></div>
+
+<div class="card"><h4>Task 4: max_features and extra trees (10 min)</h4>
+<p>Compare CV AUC for <code>max_features</code> in {"sqrt", 0.5, 1.0} (1.0 = plain bagging), and an <code>ExtraTreesClassifier(n_estimators=500, min_samples_leaf=3)</code>.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>for mf in ["sqrt", 0.5, 1.0]:
+    m = make_pipeline(pre, RandomForestClassifier(n_estimators=300, max_features=mf,
+                                                  n_jobs=-1, random_state=0))
+    print(mf, cross_val_score(m, X_tr, y_tr, cv=cv, scoring="roc_auc").mean().round(3))
+et = make_pipeline(pre, ExtraTreesClassifier(n_estimators=500, min_samples_leaf=3,
+                                             n_jobs=-1, random_state=0))
+print("extra trees", cross_val_score(et, X_tr, y_tr, cv=cv, scoring="roc_auc").mean().round(3))</code></pre>
+<p>Reference: sqrt 0.773, 0.5 → 0.756, 1.0 (bagging) → 0.748, extra trees 0.768. Fewer features per split = more decorrelation = better here.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "Bootstrap unique fraction → 1 − 1/e ≈ 0.632", "Variance of averaged trees = ρσ² + (1−ρ)σ²/B", "Why impurity importance misleads (training data, high-cardinality bias, correlated features split credit)".</div>
+
+<h2 id="interview">Interview questions</h2>
+
+<div class="q"><strong>1. How does a random forest reduce overfitting compared with one tree?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A single deep tree has low bias but high variance: it changes a lot with the training sample. A random forest trains many deep trees on bootstrap samples and averages them. Averaging reduces variance: for B trees with variance σ² and pairwise correlation ρ, the average has variance ρσ² + (1−ρ)σ²/B. The second term vanishes as B grows, but the first is a floor set by correlation, so RF also decorrelates the trees by letting each split consider only a random subset of features. Bias stays roughly that of a single deep tree, variance drops a lot, and test error falls. It doesn't remove overfitting entirely: on noisy data, larger min_samples_leaf or smaller max_features still help.</p></div></details></div>
+
+<div class="q"><strong>2. What is OOB error?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Each tree is trained on a bootstrap sample containing about 63% of the unique rows; the remaining ~37% are out-of-bag for that tree. For each row, I average the predictions of only the trees that didn't see it, and compute the error of those predictions. It's a nearly free estimate of generalization error, close to cross-validation, without retraining. Caveats: with few trees it's noisy and pessimistic; it assumes rows are independent, so with repeated customers or temporal data it leaks just like a random split; and any preprocessing fitted on all training rows leaks into it.</p></div></details></div>
+
+<div class="q"><strong>3. Why can feature importance be misleading?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Impurity-based importance is computed on training data and sums impurity decreases. Features with many unique values have more candidate splits and can reduce impurity by chance, so IDs, timestamps and continuous noise get inflated. It also rewards features the model used to overfit. Correlated features split the credit, so a truly important pair can each look minor. And no importance measure gives direction or causation. Better practice: permutation importance on held-out data (model-agnostic, no cardinality bias, but correlated features can both look unimportant, so permute groups), SHAP for direction and per-prediction explanations, and a sanity check with a random-noise feature: anything ranking below the noise column is not meaningfully important.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) Bagging vs random forest vs extra trees: when would you pick extra trees?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>All three average many trees. Bagging uses all features at each split, so trees are correlated. RF samples features per split, which decorrelates them. Extra trees also randomize the threshold and skip bootstrapping, which further reduces variance and speeds training at the cost of some bias. I'd try extra trees when data are noisy, when training speed matters, or when RF still overfits. I'd stick with RF when precise thresholds carry signal. It's cheap to compare both with CV.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+
+<div class="q"><span class="tag">Numerical</span> What fraction of unique rows does a bootstrap sample contain when n is large? Show the derivation.
+<details><summary>Answer</summary><div class="answer">P(a given row is never drawn in n draws) = (1 − 1/n)ⁿ → e⁻¹ ≈ 0.368. So the fraction included ≈ 1 − 0.368 = <strong>0.632</strong>. (n = 1,000 gives 0.632 to three decimals.)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Does increasing <code>n_estimators</code> cause overfitting in a random forest?
+<details><summary>Answer</summary><div class="answer">No. Adding trees reduces the (1−ρ)σ²/B variance term; test error converges to a plateau. It costs compute and memory but doesn't overfit. This is different from boosting, where each new tree fits the residuals of the training data and too many trees can overfit.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does <code>max_features</code> control?
+<details><summary>Answer</summary><div class="answer">How many randomly chosen features each split may consider. Lower values make trees more different from each other (lower ρ, lower ensemble variance) but each tree weaker (higher bias). <code>max_features=1.0</code> (all features) is plain bagging. sklearn's classifier default is "sqrt"; the regressor default is 1.0.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Trees have variance σ² = 4 and pairwise correlation ρ = 0.25. What is the variance of the average of 100 trees? Of infinitely many?
+<details><summary>Answer</summary><div class="answer">ρσ² + (1 − ρ)σ²/B = 0.25·4 + 0.75·4/100 = 1 + 0.03 = <strong>1.03</strong>. With B → ∞: 1.0. The floor is ρσ² = 1.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Compute permutation importance for a fitted pipeline <code>model</code> on a validation set, using PR-AUC.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from sklearn.inspection import permutation_importance
+r = permutation_importance(model, X_val, y_val, scoring="average_precision",
+                           n_repeats=10, random_state=0, n_jobs=-1)
+pd.Series(r.importances_mean, index=X_val.columns).sort_values(ascending=False)</code></pre>
+Passing the whole pipeline permutes raw columns, so importances are per original feature, not per encoded column.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> RF and logistic regression have equal AUC on a credit dataset. Which do you deploy for a bank, and why?
+<details><summary>Answer</summary><div class="answer">Usually logistic regression. At equal performance, it wins on interpretability (coefficients/odds ratios, scorecard points), regulatory explainability and adverse-action reason codes, monotonic and stable behaviour, simpler model-risk validation (e.g. SR 11-7-style review), easier monitoring, tiny latency and footprint, and often better calibration. I'd still check equal AUC across slices and in calibration, and keep RF as a challenger model. If RF had a material, stable lift, it could be justified with SHAP explanations and monotone constraints, but "equal" means simplicity wins.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your RF's OOB score is 0.92, but on next month's data it scores 0.78. Name two likely causes.
+<details><summary>Answer</summary><div class="answer">(1) Non-independent rows: the same customers or near-duplicate records were both in-bag and OOB, so OOB was optimistic; use GroupKFold or a time-based split. (2) Temporal drift: OOB is an in-time estimate, and next month's distribution differs; validate out-of-time. Also possible: a leaky feature (e.g. something computed after the outcome) or target encoding fitted on all training data.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/modules/ensemble.html">scikit-learn User Guide: Ensembles</a> <span class="src">(sections on bagging, random forests and extremely randomized trees, and the parameter tips)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/permutation_importance.html">scikit-learn: Permutation feature importance</a> <span class="src">(the whole page, especially "Relation to impurity-based importance in trees" and the correlated-features caveat)</span></li>
+<li><a href="https://scikit-learn.org/stable/auto_examples/inspection/plot_permutation_importance.html">scikit-learn example: Permutation importance vs MDI</a> <span class="src">(they add random columns, same trick as Task 3)</span></li>
+<li><a href="https://www.statlearning.com/">An Introduction to Statistical Learning (free PDF)</a> <span class="src">(Chapter 8.2.1–8.2.2: bagging, OOB, random forests)</span></li>
+<li><a href="https://mlu-explain.github.io/random-forest/">MLU-Explain: Random Forest</a> <span class="src">(interactive view of bootstrap and voting)</span></li>
+</ul>
+
+<div class="pager"><a href="day-22.html">← Day 22: Decision trees</a><a href="day-24.html">Day 24: Boosting &amp; gradient boosting →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 23 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

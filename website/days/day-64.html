@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 64 · LoRA, QLoRA &amp; quantization</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-65.html">Day 65 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 10 · Fine-tuning, evaluation, retrieval · Week 10</p>
+<h1>Day 64: LoRA, QLoRA &amp; quantization</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">LLM fine-tuning</span><span class="pill">PEFT · LoRA · quantization</span><span class="pill">Links to: Rate Card / AdaptFiles, Project 8</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="64"> Mark Day 64 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: memory cost of fine-tuning, PEFT, LoRA maths, quantization, QLoRA, fine-tune vs RAG vs prompt</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards plus three from Day 62 (BERT fine-tuning, learning rate, catastrophic forgetting)</td></tr>
+<tr><td>50 min</td><td>Read the 8 sections below. Do the memory maths and the LoRA parameter counts on paper.</td></tr>
+<tr><td>30 min</td><td>Practice tasks 1–4: inspect a <code>peft</code> config on Qwen2.5-0.5B and count trainable parameters (CPU is fine)</td></tr>
+<tr><td>15 min</td><td>Interview questions out loud, then the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Why full fine-tuning with Adam costs about 16 bytes per parameter, and what each of those bytes is for.</li>
+<li>LoRA mathematically: W′ = W + (α/r)·BA, which matrices train, how many parameters that is, and why it works.</li>
+<li>What <code>r</code>, <code>lora_alpha</code> and <code>target_modules</code> control, and what "merging an adapter" means.</li>
+<li>How quantization works (scale, round, store), what NF4 is, GPTQ/AWQ at a high level, and what quality you give up.</li>
+<li>How QLoRA lets a 7B model be fine-tuned on one 16–24 GB GPU.</li>
+<li>A defensible decision rule for prompt engineering vs RAG vs fine-tuning, applied to the Rate Card conversion.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Why full fine-tuning is expensive</h3>
+<p>On Day 62 you fine-tuned BERT-base (110M parameters) and it fit comfortably on a Colab GPU. Try the same with a 7-billion-parameter LLM and it won't fit on any single consumer or Colab GPU. The reason is that training needs far more memory than just storing the weights.</p>
+<p><strong>Intuition.</strong> Think of each parameter as a small business that needs several ledgers. Inference only needs the current balance (the weight). Training also needs today's change (the gradient), plus two running averages Adam keeps for every parameter (momentum and the squared-gradient average), plus, in mixed precision, a high-precision master copy of the balance so that tiny updates aren't rounded away.</p>
+<p><strong>The accounting</strong> for standard mixed-precision training with Adam/AdamW:</p>
+<div class="formula">fp16/bf16 weights (used in forward/backward)     2 bytes
+fp16/bf16 gradients                              2 bytes
+fp32 master copy of weights                      4 bytes
+Adam first moment m (fp32)                       4 bytes
+Adam second moment v (fp32)                      4 bytes
+─────────────────────────────────────────────────────────
+Total                                          ≈ 16 bytes / parameter   (plus activations)</div>
+<p><strong>Worked example: 7B model.</strong></p>
+<div class="formula">Inference, fp16 weights only:  7×10⁹ × 2  bytes = 14 GB
+Full fine-tune with Adam:      7×10⁹ × 16 bytes = 112 GB   (before activations)</div>
+<p>112 GB is more than an 80 GB A100. In practice teams shard the states across several GPUs (DeepSpeed ZeRO, FSDP). On top of this come <strong>activations</strong>: the intermediate outputs stored during the forward pass so the backward pass can compute gradients. They grow with batch size × sequence length × hidden size × layers. Gradient checkpointing trades extra compute for less activation memory by recomputing some of them in the backward pass.</p>
+<p>There are also non-memory costs:</p>
+<ul>
+<li><strong>Storage and serving.</strong> Every fine-tuned variant is a full 14 GB copy. Ten customer-specific models means 140 GB of checkpoints and ten separate deployments.</li>
+<li><strong>Catastrophic forgetting.</strong> Updating every weight on a narrow dataset can damage general abilities (Day 62).</li>
+<li><strong>Data hunger.</strong> Billions of free parameters can overfit a few thousand examples.</li>
+</ul>
+<div class="note"><strong>Where 16 comes from varies a little.</strong> Pure fp32 training without a separate master copy is 4 + 4 + 8 = 16 bytes too. 8-bit Adam cuts the optimizer to about 2 bytes per parameter. Interviewers want the breakdown (weights, gradients, optimizer states, activations), not a precise constant.</div>
+
+<h3>2. The PEFT family: train a tiny add-on, freeze the giant</h3>
+<p><strong>Parameter-Efficient Fine-Tuning (PEFT)</strong> freezes the pretrained weights and trains a small number of new or selected parameters. Gradients and optimizer states are only needed for the trainable part, so the 16-bytes-per-parameter bill applies to maybe 0.1–2% of the model. The frozen base only needs its 2 bytes per parameter (or less, if quantized).</p>
+<p>The analogy: instead of rewriting a 1,000-page manual for a new department, you hand over the original manual plus a 5-page insert. The insert is cheap to write and store, and you can keep several inserts for different departments.</p>
+<div class="table-wrap"><table>
+<tr><th>Method</th><th>What it trains</th><th>Inference cost</th><th>Notes</th></tr>
+<tr><td><strong>Adapters</strong> (Houlsby et al., 2019)</td><td>Small bottleneck MLPs (down-project → non-linearity → up-project) inserted inside each transformer block</td><td>Extra layers on every forward pass: small added latency</td><td>The original PEFT idea. Can't be merged away.</td></tr>
+<tr><td><strong>Prefix tuning / prompt tuning</strong></td><td>A few learned "virtual token" vectors prepended to the input (prompt tuning) or to the keys/values of every layer (prefix tuning)</td><td>Uses up some context length</td><td>Very few parameters. Works well at large scale, less stable on small models.</td></tr>
+<tr><td><strong>LoRA</strong> (Hu et al., 2021)</td><td>A low-rank update BA added to chosen weight matrices</td><td><strong>Zero</strong> after merging</td><td>The de-facto standard. Strong quality, simple, mergeable.</td></tr>
+<tr><td><strong>QLoRA</strong> (Dettmers et al., 2023)</td><td>LoRA on top of a 4-bit quantized frozen base</td><td>Base runs in 4-bit (or merged back to 16-bit)</td><td>Makes 7B–70B fine-tuning possible on one GPU.</td></tr>
+<tr><td>Others: IA³, DoRA, BitFit</td><td>Scaling vectors (IA³), magnitude+direction split (DoRA), only biases (BitFit)</td><td>Varies</td><td>Good to recognise by name. DoRA is a <code>use_dora=True</code> flag in <code>peft</code>.</td></tr>
+</table></div>
+
+<h3>3. LoRA: the maths</h3>
+<p><strong>The hypothesis.</strong> When you fine-tune a big pretrained model on a narrow task, the <em>change</em> in each weight matrix, ΔW, has low "intrinsic rank". The model already knows language; you're nudging it in a few directions (output format, domain vocabulary), not relearning everything. A low-rank matrix is exactly a matrix that only acts along a few directions.</p>
+<p><strong>The formula.</strong> For a frozen weight W of shape d × k (e.g. the query projection), LoRA learns two small matrices:</p>
+<div class="formula">W′ = W + ΔW = W + (α / r) · B A
+
+W : d × k   frozen
+B : d × r   trainable, initialised to ZERO
+A : r × k   trainable, initialised randomly (small Gaussian / Kaiming)
+r ≪ min(d, k)      e.g. r = 8 while d = k = 4096
+
+Forward pass:  h = W x + (α / r) · B (A x)</div>
+<p>Read the forward pass right to left: A squeezes the input x from k dimensions down to r, B expands it back up to d, and the result is added to the normal output. Nothing about W changes.</p>
+<p><strong>Why B starts at zero.</strong> At step 0, BA = 0, so W′ = W and the model behaves exactly like the pretrained one. Training starts from a known-good point instead of a randomly damaged one. (If both were zero, the gradients of both would be zero and nothing would train. So one is random and one is zero.)</p>
+<p><strong>Parameter count, worked.</strong> A 4096 × 4096 attention projection with r = 8:</p>
+<div class="formula">Full ΔW:    4096 × 4096           = 16,777,216 parameters
+LoRA:      r·(d + k) = 8 × (4096 + 4096) = 65,536 parameters
+Ratio:     65,536 / 16,777,216   = 0.390625 %   (256× fewer)</div>
+<p>A rank-r matrix BA can still change all 16.7M entries of W. It just can't change them independently: every column of ΔW is a combination of the same r column vectors of B.</p>
+<p><strong>Tiny numeric picture.</strong> With d = k = 3 and r = 1, B = [1, 2, 0]ᵀ and A = [1, 0, −1]:</p>
+<div class="formula">BA = [ 1  0 -1 ]
+     [ 2  0 -2 ]
+     [ 0  0  0 ]          9 entries changed, from only 3 + 3 = 6 numbers, rank 1</div>
+<p><strong>Why LoRA saves memory.</strong> Only A and B get gradients and Adam states. For a 7B model with LoRA on the attention projections, trainable parameters are typically 4–40 million (0.1–0.6%). The 16-bytes-per-parameter bill applies only to those, so the memory for gradients, master weights and Adam states drops from ~98 GB (14 bytes × 7B) to well under 1 GB. You still need the frozen base in memory (14 GB in fp16) and activations, so LoRA on a 7B model fits on a single 24–40 GB GPU.</p>
+<div class="warn"><strong>Common misconception:</strong> "LoRA makes training faster because there are fewer parameters." Only partly true. The forward and backward passes still go through the whole frozen model, so compute per step is roughly the same as full fine-tuning (minus the weight-gradient computation for frozen layers). The big win is <em>memory</em> and <em>storage</em>, not FLOPs.</div>
+
+<h3>4. The knobs: r, lora_alpha, target_modules, dropout</h3>
+<div class="table-wrap"><table>
+<tr><th>Knob</th><th>What it does</th><th>Typical values</th></tr>
+<tr><td><code>r</code> (rank)</td><td>Capacity of the update. Higher r = more directions the update can move in = more parameters.</td><td>8 or 16 for format/style tasks; 32–64 for harder domain shifts. Returns diminish quickly.</td></tr>
+<tr><td><code>lora_alpha</code> (α)</td><td>Scales the update by α/r. It acts like a learning-rate multiplier for the adapter, and lets you change r without re-tuning the learning rate.</td><td>Common rule of thumb: α = r or α = 2r (e.g. r = 16, α = 32 → scale 2).</td></tr>
+<tr><td><code>target_modules</code></td><td>Which weight matrices get adapters.</td><td>The original paper used q and v projections. Modern practice often uses <code>"all-linear"</code> (q, k, v, o, gate, up, down), which usually helps quality for a modest parameter increase.</td></tr>
+<tr><td><code>lora_dropout</code></td><td>Dropout on the adapter's input path, for regularisation.</td><td>0.05–0.1 on small datasets; 0 on large ones.</td></tr>
+<tr><td>learning rate</td><td>Adapters tolerate higher LRs than full fine-tuning.</td><td>1e-4 to 2e-4 (vs ~2e-5 for full fine-tuning).</td></tr>
+</table></div>
+<p><strong>Why α/r?</strong> If you double r with a fixed α, the scale α/r halves. This roughly compensates for the update BA getting "bigger" as you add more rank directions, so the same learning rate still works. Worked: r = 8, α = 16 → scale 2.0. r = 16, α = 32 → scale 2.0. Same effective strength, different capacity. A variant called rsLoRA uses α/√r instead (<code>use_rslora=True</code>) and is more stable at high ranks.</p>
+<p><strong>Module names differ by architecture.</strong> In Llama/Qwen/Mistral they're <code>q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj</code>. In GPT-2 the attention is one fused <code>c_attn</code>. Print <code>model</code> to see the names before writing a config.</p>
+<div class="formula">Qwen2.5-0.5B: hidden 896, 24 layers, 14 query heads, 2 key/value heads (GQA), head dim 64
+q_proj: 896 → 896      v_proj: 896 → 128   (only 2 KV heads × 64)
+
+LoRA r=8 on q and v, per layer:  8·(896+896) + 8·(896+128) = 14,336 + 8,192 = 22,528
+× 24 layers = 540,672 trainable  →  540,672 / (494,032,768 + 540,672) ≈ 0.109 %</div>
+<p>You'll confirm this number with <code>print_trainable_parameters()</code> in Task 1.</p>
+
+<h3>5. Merging adapters and serving many of them</h3>
+<p>After training you have two options:</p>
+<ul>
+<li><strong>Keep the adapter separate.</strong> The adapter file is tiny (a 540k-parameter adapter is ~2 MB in fp32; a typical 7B adapter is 10–100 MB). You can load one base model and hot-swap adapters per request or per customer. Serving engines such as vLLM support many LoRA adapters on one base ("multi-LoRA serving").</li>
+<li><strong>Merge it.</strong> Compute W_merged = W + (α/r)·BA once and replace W. Now the model is a normal model with no extra matrices, so inference latency is identical to the base model. In <code>peft</code>: <code>model = model.merge_and_unload()</code>.</li>
+</ul>
+<div class="warn"><strong>Pitfall: merging into a quantized base.</strong> If you trained QLoRA on a 4-bit base, adding a 16-bit BA into 4-bit weights loses precision. The usual recipe is to reload the base in fp16/bf16, merge the adapter there, and then (optionally) re-quantize the merged model for serving. Always re-run your evaluation on the exact artifact you deploy.</div>
+
+<h3>6. Quantization: storing numbers with fewer bits</h3>
+<p><strong>Intuition.</strong> A weight stored in fp32 uses 32 bits to say something like 0.0137254. Most of that precision doesn't matter for the model's output. Quantization maps each weight onto a small grid of allowed values, like rounding prices to the nearest rupee instead of the nearest paisa. Fewer bits per weight means less memory and less memory bandwidth, and LLM inference is usually limited by memory bandwidth, so it is often faster too.</p>
+<div class="table-wrap"><table>
+<tr><th>Format</th><th>Bits</th><th>Bytes for 7B</th><th>Notes</th></tr>
+<tr><td>fp32</td><td>32</td><td>28 GB</td><td>Training master weights; rarely used for LLM inference.</td></tr>
+<tr><td>fp16</td><td>16</td><td>14 GB</td><td>5 exponent bits: limited range, can overflow. Supported on T4.</td></tr>
+<tr><td>bf16</td><td>16</td><td>14 GB</td><td>8 exponent bits (same range as fp32), fewer mantissa bits. Preferred for training on Ampere+ (A100, L4, H100). <strong>Not supported on T4.</strong></td></tr>
+<tr><td>int8</td><td>8</td><td>7 GB</td><td>Near-lossless for most LLMs with outlier handling (LLM.int8()).</td></tr>
+<tr><td>4-bit (NF4, GPTQ, AWQ)</td><td>4</td><td>3.5 GB (+ small overhead for scales)</td><td>Usually a small quality drop; larger on maths/reasoning and small models.</td></tr>
+</table></div>
+<p><strong>The basic recipe: absmax (symmetric) quantization to int8.</strong></p>
+<div class="formula">scale  s = 127 / max|x|
+quantize:    q = round(x · s)       (integers in −127…127)
+dequantize:  x̂ = q / s</div>
+<p><strong>Worked example.</strong> x = [0.5, −1.2, 3.0, 0.1]. max|x| = 3.0, so s = 127/3 ≈ 42.33.</p>
+<div class="formula">x·s   = [21.17, −50.8, 127, 4.23]
+q     = [21, −51, 127, 4]
+x̂    = [0.496, −1.205, 3.000, 0.094]      max error ≈ 0.0055</div>
+<p><strong>The outlier problem.</strong> Add one outlier, 30.0, to the same block. Now s = 127/30 ≈ 4.23 and q = [2, −5, 13, 0, 127]. Dequantized: [0.472, −1.181, 3.071, <strong>0.000</strong>, 30.0]. The value 0.1 has been rounded to zero, and the others lost precision, all because one large value stretched the grid. LLM activations and some weights do have such outliers. That's why practical schemes quantize in small <strong>blocks</strong> (e.g. 64 weights per block, each with its own scale) and treat outliers specially.</p>
+<p><strong>NF4 (4-bit NormalFloat)</strong>, used by QLoRA. Pretrained weights are roughly normally distributed around zero. A uniform 16-level grid wastes levels in the tails where few weights live. NF4 places its 16 levels at the quantiles of a normal distribution, so each level is used about equally often. That's information-theoretically better for normal data. Each block of 64 weights gets an absmax scale. <strong>Double quantization</strong> then quantizes those scales themselves (8-bit, in blocks of 256), cutting the overhead from 0.5 to about 0.127 bits per parameter.</p>
+<div class="formula">NF4 + double quant ≈ 4 + 8/64 + 32/(64·256) ≈ 4.127 bits/param
+7B × 4.127 / 8 ≈ 3.61 GB of weights</div>
+<p><strong>Post-training quantization (PTQ) methods for inference:</strong></p>
+<ul>
+<li><strong>bitsandbytes (LLM.int8(), NF4):</strong> quantize on the fly at load time, no calibration data. Easy, and what QLoRA uses. Inference is not always faster.</li>
+<li><strong>GPTQ:</strong> quantizes layer by layer using a small calibration set, choosing rounded values that minimise the layer's output error (using second-order information). Fast inference kernels.</li>
+<li><strong>AWQ (Activation-aware Weight Quantization):</strong> observes that ~1% of weight channels matter most (those that see large activations) and scales them to protect them before quantizing. Also uses calibration data.</li>
+</ul>
+<p><strong>What you lose.</strong> Typically a small perplexity increase at 8-bit (often negligible) and a larger one at 4-bit, with bigger drops on small models, long-chain reasoning, arithmetic and rare-language tasks. The only honest answer is to run <em>your</em> task evaluation on the quantized model (Day 66). Quantization-aware training (QAT) simulates quantization during training to recover quality, but is more work.</p>
+
+<h3>7. QLoRA: 4-bit frozen base + LoRA adapters</h3>
+<p>QLoRA combines sections 3 and 6:</p>
+<ol>
+<li>Load the base model with weights in <strong>4-bit NF4</strong> (double-quantized). The base is frozen.</li>
+<li>Add LoRA adapters in 16-bit (bf16/fp16). These are the only trainable weights.</li>
+<li>In each forward pass, the 4-bit weights are <em>dequantized on the fly</em> to the compute dtype for the matrix multiply. Gradients flow <em>through</em> the frozen quantized weights to the adapters but never update the 4-bit weights.</li>
+<li><strong>Paged optimizers</strong> move optimizer state to CPU RAM when GPU memory spikes, which avoids out-of-memory crashes on long sequences.</li>
+</ol>
+<p><strong>Memory for 7B, worked:</strong></p>
+<div class="table-wrap"><table>
+<tr><th>Setup</th><th>Weights</th><th>Grad + optimizer</th><th>Rough total (before activations)</th><th>Fits on</th></tr>
+<tr><td>Full FT, mixed precision Adam</td><td>14 GB (fp16) + 28 GB fp32 master</td><td>14 GB grads + 56 GB Adam</td><td>≈ 112 GB</td><td>Multi-GPU (ZeRO/FSDP)</td></tr>
+<tr><td>LoRA (fp16 base), ~20M trainable</td><td>14 GB</td><td>20M × 16 B ≈ 0.32 GB</td><td>≈ 14.3 GB</td><td>One 24–40 GB GPU</td></tr>
+<tr><td>QLoRA (NF4 base), ~20M trainable</td><td>≈ 3.6 GB</td><td>≈ 0.32 GB</td><td>≈ 4 GB</td><td>One 16 GB GPU (T4) with short sequences; comfortably on 24 GB</td></tr>
+</table></div>
+<p>The QLoRA paper fine-tuned a 65B model on a single 48 GB GPU and matched 16-bit fine-tuning quality on their benchmarks. The cost is speed: on-the-fly dequantization makes each step slower than fp16 LoRA.</p>
+<pre><code>import torch
+from transformers import AutoModelForCausalLM, BitsAndBytesConfig
+
+bnb = BitsAndBytesConfig(
+    load_in_4bit=True,
+    bnb_4bit_quant_type="nf4",
+    bnb_4bit_use_double_quant=True,
+    bnb_4bit_compute_dtype=torch.float16,   # bfloat16 on A100/L4; float16 on T4
+)
+model = AutoModelForCausalLM.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct",
+                                             quantization_config=bnb, device_map="auto")
+print(model.get_memory_footprint() / 1e9, "GB")</code></pre>
+
+<h3>8. When to fine-tune vs prompt vs RAG</h3>
+<p>This is the most-asked question of the day, because it's a judgement question. The key idea: <strong>fine-tuning changes behaviour (format, style, task skill); RAG supplies knowledge (facts that change or must be cited); prompting is the cheapest way to try either.</strong></p>
+<div class="table-wrap"><table>
+<tr><th>Need</th><th>Best first tool</th><th>Why</th></tr>
+<tr><td>Facts that change weekly (policies, rates, product terms)</td><td>RAG</td><td>Update the index, not the model. Answers can cite sources. Fine-tuning "bakes in" facts that go stale and can't be audited.</td></tr>
+<tr><td>Strict output format, domain shorthand, consistent style</td><td>Fine-tuning (after prompting + structured output fails)</td><td>The behaviour is learned from examples rather than re-explained in every prompt.</td></tr>
+<tr><td>Narrow task at very high volume, latency or cost pressure</td><td>Fine-tune a <em>small</em> model</td><td>A 0.5–8B fine-tuned model can match a large prompted model on a narrow task at a fraction of the cost per call.</td></tr>
+<tr><td>Little labelled data, task still changing</td><td>Prompting (+ few-shot, + structured output)</td><td>Fast to iterate. No training pipeline to maintain.</td></tr>
+<tr><td>Data can't leave the bank</td><td>Self-hosted open model; maybe fine-tuned</td><td>Governance can override everything else.</td></tr>
+</table></div>
+<p><strong>A decision rule you can say in an interview:</strong></p>
+<ol>
+<li>Start with a strong prompt + structured output (JSON schema) + a validator. Build an evaluation set first.</li>
+<li>If failures are "the model doesn't know X", add retrieval (RAG), including retrieving similar historical examples as few-shot demonstrations.</li>
+<li>If failures are "the model knows but won't consistently do it the way we want", or the cost/latency per call is too high at volume, and you have hundreds to thousands of good examples, fine-tune (usually LoRA/QLoRA).</li>
+<li>Combine them when needed: a fine-tuned model can still use RAG.</li>
+</ol>
+<div class="warn"><strong>Interview trap / project connection: Rate Card / AdaptFiles.</strong> Your resume says the conversion "leveraged historical examples". Expect: "Did you fine-tune? Why not?" A strong answer:
+<ul>
+<li>States what you actually did (e.g. few-shot prompting with historical examples, possibly retrieved by similarity) and why it was the right first step (speed, no training infrastructure, examples changing).</li>
+<li>Names the conditions under which you'd fine-tune: a stable target schema, enough clean input→output pairs (hundreds to a few thousand), high volume, and a measured gap on field-level accuracy or cost that prompting couldn't close.</li>
+<li>Mentions that fine-tuning doesn't remove the need for schema validation and human review on low-confidence rows.</li>
+<li>Points to evidence: "I tested this on a public analogue: a 0.5B LoRA model vs few-shot prompting on synthetic rate lines (Project 8, tomorrow)."</li>
+</ul></div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Create <code>week10/day64_lora.ipynb</code>. Tasks 1–3 run on CPU (the 0.5B model is ~1 GB to download). Task 5 needs a Colab GPU and is optional today.</p>
+<pre><code>pip install -U "transformers&gt;=4.56" "peft&gt;=0.13" accelerate torch</code></pre>
+
+<div class="card"><h4>Task 1: Wrap Qwen2.5-0.5B in a LoRA config and count trainable parameters (10 min)</h4>
+<pre><code>import torch
+from transformers import AutoModelForCausalLM
+from peft import LoraConfig, get_peft_model
+
+model_id = "Qwen/Qwen2.5-0.5B"
+model = AutoModelForCausalLM.from_pretrained(model_id, dtype=torch.float32)
+print(model)                      # find the names of the linear layers
+
+total = sum(p.numel() for p in model.parameters())
+print(f"total params: {total:,}")  # expect 494,032,768
+
+config = LoraConfig(r=8, lora_alpha=16, lora_dropout=0.05,
+                    target_modules=[...],       # TODO: query and value projections
+                    task_type="CAUSAL_LM")
+peft_model = ...                                # TODO
+peft_model.print_trainable_parameters()</code></pre>
+<p><strong>Expect:</strong> trainable ≈ 540,672, about 0.109% of all parameters.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>config = LoraConfig(r=8, lora_alpha=16, lora_dropout=0.05,
+                    target_modules=["q_proj", "v_proj"], task_type="CAUSAL_LM")
+peft_model = get_peft_model(model, config)
+peft_model.print_trainable_parameters()
+# trainable params: 540,672 || all params: 494,573,440 || trainable%: 0.1093</code></pre>
+<p>If your <code>transformers</code> is older than 4.56, use <code>torch_dtype=</code> instead of <code>dtype=</code>.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Predict the count by hand, then check it (10 min)</h4>
+<p>Write a function that computes LoRA's trainable parameters from the model's actual <code>nn.Linear</code> shapes, for any list of target names and any r. Compare with <code>print_trainable_parameters()</code> for: (a) q,v with r = 8, (b) <code>"all-linear"</code> with r = 16.</p>
+<pre><code>def lora_param_count(model, targets, r):
+    n = 0
+    for name, module in model.named_modules():
+        if isinstance(module, torch.nn.Linear) and ...:   # TODO
+            ...
+    return n</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def lora_param_count(model, targets, r):
+    n = 0
+    for name, module in model.named_modules():
+        if isinstance(module, torch.nn.Linear) and name.split(".")[-1] in targets:
+            n += r * (module.in_features + module.out_features)
+    return n
+
+base = AutoModelForCausalLM.from_pretrained(model_id, dtype=torch.float32)
+print(lora_param_count(base, {"q_proj", "v_proj"}, 8))          # 540,672
+all_lin = {"q_proj","k_proj","v_proj","o_proj","gate_proj","up_proj","down_proj"}
+print(lora_param_count(base, all_lin, 16))                       # 8,798,208 (~1.75 %)</code></pre>
+<p>Note <code>"all-linear"</code> in <code>peft</code> excludes the output head (<code>lm_head</code>), so it matches the seven projection names above. Each A has shape r × in_features and each B has out_features × r.</p></div></details></div>
+
+<div class="card"><h4>Task 3: A memory calculator for full FT vs LoRA vs QLoRA (5 min)</h4>
+<p>Write <code>train_memory_gb(n_params, method, trainable_frac)</code> that returns weight + gradient + optimizer memory (ignore activations) using: full = 16 B/param; LoRA = 2 B/param frozen + 16 B/trainable; QLoRA = 0.516 B/param frozen (4.127 bits) + 16 B/trainable. Print a table for 0.5B, 7B and 70B with trainable_frac = 0.3%.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def train_memory_gb(n, method, frac=0.003):
+    t = n * frac
+    if method == "full":  return n * 16 / 1e9
+    if method == "lora":  return (n * 2 + t * 16) / 1e9
+    if method == "qlora": return (n * 4.127 / 8 + t * 16) / 1e9
+
+for n in [0.5e9, 7e9, 70e9]:
+    print(f"{n/1e9:&gt;5.1f}B", *(f"{m}: {train_memory_gb(n, m):7.1f} GB" for m in ["full", "lora", "qlora"]))
+#   0.5B full:     8.0 GB lora:     1.0 GB qlora:     0.3 GB
+#   7.0B full:   112.0 GB lora:    14.3 GB qlora:     3.9 GB
+#  70.0B full:  1120.0 GB lora:   143.4 GB qlora:    39.5 GB</code></pre>
+<p>Observe: QLoRA on 70B (~40 GB + activations) is why the paper could use a single 48 GB GPU for 65B.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Prove that merging changes nothing at step 0, and something after (5 min)</h4>
+<p>B is initialised to zero, so a fresh adapter shouldn't change the outputs. Verify this, then set B to random values, merge, and check that merged outputs equal the un-merged adapter outputs.</p>
+<pre><code>from transformers import AutoTokenizer
+tok = AutoTokenizer.from_pretrained(model_id)
+x = tok("Rate: USD 1,250 per 40ft container", return_tensors="pt")
+
+with torch.no_grad():
+    base_logits = model(**x).logits    # careful: get_peft_model modified `model` in place
+# TODO: compare base vs peft_model logits; then randomise lora_B, compare peft vs merged</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>fresh = AutoModelForCausalLM.from_pretrained(model_id, dtype=torch.float32).eval()
+with torch.no_grad():
+    base_logits = fresh(**x).logits
+    peft_model.eval()
+    print(torch.allclose(base_logits, peft_model(**x).logits, atol=1e-5))  # True: B = 0
+
+    for name, p in peft_model.named_parameters():
+        if "lora_B" in name:
+            p.normal_(0, 0.01)
+    adapter_logits = peft_model(**x).logits
+    merged = peft_model.merge_and_unload()
+    print(torch.allclose(adapter_logits, merged(**x).logits, atol=1e-4))   # True
+    print(torch.allclose(base_logits, adapter_logits, atol=1e-5))          # False</code></pre>
+<p>This is the whole story of merging: W + (α/r)BA computed once gives the same function as computing the two paths separately.</p></div></details></div>
+
+<div class="card"><h4>Task 5 (optional, Colab T4): Load the instruct model in 4-bit</h4>
+<p>Run the <code>BitsAndBytesConfig</code> snippet from section 7 (<code>pip install bitsandbytes</code>). Compare <code>get_memory_footprint()</code> with the fp16 load (<code>dtype=torch.float16</code>). Expect roughly 1.0 GB in fp16 and roughly 0.4–0.5 GB in 4-bit. It doesn't shrink by the full 4× because the embedding matrix (136M of the 494M parameters) and the output head aren't quantized by default.</p></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "16 bytes/param: what's in it?" · "LoRA forward pass and why B = 0 at init" · "NF4: why normal quantiles, and what double quantization saves".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Explain LoRA.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>LoRA is a parameter-efficient fine-tuning method. It freezes the pretrained weights and, for selected weight matrices W (typically the attention and MLP projections), learns a low-rank update ΔW = BA, where B is d×r and A is r×k with r much smaller than d, for example 8 or 16. The forward pass becomes Wx + (α/r)·BAx. B is initialised to zero so training starts exactly from the pretrained model.</p>
+<p>The idea is that the change needed to adapt a large model to a narrow task has low intrinsic rank. For a 4096×4096 matrix with r = 8, you train 65k parameters instead of 16.7M, about 0.4%. Gradients and Adam states exist only for those, so memory drops dramatically, the adapter checkpoint is megabytes, and you can keep many adapters per base model. After training you can merge BA into W, so there's zero extra inference latency. The trade-offs: compute per step is still roughly that of the full model, the rank limits how far you can move the model, and you have hyperparameters to tune: r, alpha, target modules and a learning rate around 1e-4 to 2e-4.</p></div></details></div>
+
+<div class="q"><strong>2. What is quantization, and what do you lose?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Quantization stores weights (and sometimes activations) with fewer bits, e.g. fp16 → int8 → 4-bit. You pick a scale per block of weights, map each value to the nearest point on a small grid, and dequantize for compute. A 7B model goes from 14 GB in fp16 to about 7 GB in int8 and 3.5 GB in 4-bit, which also speeds up memory-bound inference.</p>
+<p>What you lose is precision: rounding error, especially when outliers stretch the scale, which is why methods use small blocks, NF4's normal-quantile grid, or outlier-aware tricks like LLM.int8() and AWQ. In practice 8-bit is near-lossless and 4-bit causes a small but task-dependent drop, larger on small models, arithmetic, reasoning and rare languages. Some 4-bit kernels are also not faster than fp16 at small batch sizes. So the answer is always: quantize, then rerun your own task evaluation on the exact artifact you'll deploy, and compare cost and latency against the quality drop.</p></div></details></div>
+
+<div class="q"><strong>3. When should you fine-tune vs use RAG vs prompt engineering?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I start with prompting plus structured output and an evaluation set, because it's the fastest to iterate and needs no training infrastructure. If the failures are about missing or changing knowledge, like policies, rates or product terms, I add RAG: facts stay up to date by updating an index, and answers can cite sources, which matters for audit in a bank. If the failures are about behaviour, like a consistent output format, domain shorthand, or a narrow task where I need a small cheap model at high volume, and I have hundreds to thousands of quality examples, I fine-tune, usually with LoRA or QLoRA. They aren't exclusive: a fine-tuned model can still use retrieved context.</p>
+<p>The anti-patterns: fine-tuning to inject facts (they go stale, can't be cited, and the model may hallucinate around them), and fine-tuning before you have an eval set, because then you can't tell whether it helped.</p></div></details></div>
+
+<div class="q"><strong>4. How does QLoRA fit a 7B (or 65B) model onto one GPU?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Three tricks. First, the frozen base is stored in 4-bit NF4 with double quantization, about 4.13 bits per parameter, so 7B weights take about 3.6 GB instead of 14 GB. Second, only LoRA adapters are trained, so gradients and Adam states exist for maybe 0.1–1% of parameters, a few hundred MB. Third, paged optimizers spill optimizer state to CPU memory during spikes so long sequences don't crash the run. The 4-bit weights are dequantized on the fly to bf16/fp16 for each matmul; gradients pass through them to the adapters. The cost is slower steps than 16-bit LoRA, and a quality check is needed, though the paper showed parity with 16-bit fine-tuning on their benchmarks.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) For the Rate Card conversion, why didn't you fine-tune a model?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<p>Use your real details. A strong answer covers:</p>
+<ul>
+<li>What you did instead, and what that gave you (speed to production, no GPU or training pipeline, easy to update examples).</li>
+<li>What evidence would change your mind: a measured field-level accuracy gap, very high volume making per-call cost matter, or latency limits.</li>
+<li>The prerequisites you'd need: a stable output schema and a clean set of historical input→output pairs.</li>
+<li>That schema validation, retries, and human review of low-confidence rows stay in place either way.</li>
+<li>A reference to Project 8 as your experiment on public synthetic data.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> A 4096×4096 weight gets LoRA with r = 8. How many trainable parameters vs full? What % of full?
+<details><summary>Answer</summary><div class="answer">Full: 4096 × 4096 = 16,777,216. LoRA: r(d + k) = 8 × 8192 = 65,536 (A is 8×4096, B is 4096×8). Ratio 65,536 / 16,777,216 = 0.390625%, i.e. 256× fewer.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A 7B model: approximate weight memory in fp16 vs 4-bit? And for full fine-tuning with Adam?
+<details><summary>Answer</summary><div class="answer">fp16: 7×10⁹ × 2 B = 14 GB (≈13.0 GiB). 4-bit: 7×10⁹ × 0.5 B = 3.5 GB (≈3.6 GB with NF4 double-quant overhead of ~0.127 bits/param). Full fine-tuning with mixed-precision Adam: ≈16 B/param = 112 GB before activations.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does <code>lora_alpha</code> do?
+<details><summary>Answer</summary><div class="answer">It scales the adapter's contribution: the update is (α/r)·BA. It behaves like a learning-rate multiplier for the adapter path. Keeping α/r fixed (e.g. α = 2r) means you can change the rank without re-tuning the learning rate. Too large a scale can make training unstable; too small makes the adapter learn slowly.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> The rate-card extractor needs a consistent JSON format and domain vocabulary, and you have 2,000 historical examples. Recommend an approach.
+<details><summary>Answer</summary><div class="answer">
+<p>First build an eval set (hold out ~200 of the 2,000, stratified by carrier/file type) with field-level metrics. Baseline: a strong model with structured output (JSON schema) + few-shot examples retrieved by similarity from the historical set + a validator with retries. If that hits the accuracy target at acceptable cost, ship it. If not, or if volume makes per-call cost matter, the task is a textbook LoRA case: consistent format and vocabulary is <em>behaviour</em>, not changing facts, and 2,000 examples is plenty for LoRA on a 1–8B open model (QLoRA if GPU-limited). Keep schema validation, confidence flags and human review for low-confidence rows. Compare base vs few-shot vs LoRA on JSON validity and field-level exact match (exactly Project 8). RAG for facts (e.g. current currency codes, port lists) can be added either way.</p></div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Qwen2.5-0.5B has hidden size 896, 24 layers, and v_proj maps 896 → 128. With LoRA r = 8 on q_proj (896→896) and v_proj, how many trainable parameters?
+<details><summary>Answer</summary><div class="answer">Per layer: q: 8×(896+896) = 14,336; v: 8×(896+128) = 8,192; sum 22,528. × 24 = 540,672. Out of 494,032,768 base parameters, that's about 0.109%.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Quantize x = [0.5, −1.2, 3.0, 0.1] to int8 with absmax scaling. What are q and the dequantized values?
+<details><summary>Answer</summary><div class="answer">s = 127/3.0 ≈ 42.33. x·s = [21.17, −50.8, 127, 4.23] → q = [21, −51, 127, 4]. Dequantized q/s = [0.496, −1.205, 3.000, 0.094]. Maximum absolute error ≈ 0.0055. If one value were 30.0, the scale would drop to 4.23 and 0.1 would round to 0: that's the outlier problem block-wise quantization addresses.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a <code>LoraConfig</code> for a Llama-style model that adapts all attention and MLP projections with rank 16, scale 2, and 5% dropout.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05,
+           target_modules=["q_proj","k_proj","v_proj","o_proj","gate_proj","up_proj","down_proj"],
+           task_type="CAUSAL_LM")
+# or target_modules="all-linear"</code></pre>
+Scale = α/r = 32/16 = 2.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why is B initialised to zero and A randomly, rather than both randomly or both zero?
+<details><summary>Answer</summary><div class="answer">With B = 0, BA = 0 so the model starts as exactly the pretrained model (no random damage). A must be non-zero: the gradient of B depends on A (∂L/∂B ∝ (Ax)ᵀ), so if A were also zero, B would get zero gradient, and A's gradient depends on B, so neither would ever move.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://arxiv.org/abs/2106.09685">LoRA: Low-Rank Adaptation of Large Language Models (Hu et al., 2021)</a> <span class="src">(Sections 4.1 and 7: the method and the "intrinsic rank" analysis)</span></li>
+<li><a href="https://arxiv.org/abs/2305.14314">QLoRA: Efficient Finetuning of Quantized LLMs (Dettmers et al., 2023)</a> <span class="src">(Section 3: NF4, double quantization, paged optimizers)</span></li>
+<li><a href="https://huggingface.co/docs/peft/main/en/developer_guides/lora">Hugging Face PEFT: LoRA developer guide</a> <span class="src">(initialisation options, merging, rsLoRA and DoRA flags)</span></li>
+<li><a href="https://huggingface.co/docs/transformers/main/en/quantization/overview">Transformers: quantization overview</a> <span class="src">(the comparison table of bitsandbytes, GPTQ, AWQ and others)</span></li>
+<li><a href="https://huggingface.co/blog/4bit-transformers-bitsandbytes">HF blog: Making LLMs even more accessible with bitsandbytes, 4-bit quantization and QLoRA</a> <span class="src">(practical walk-through of 4-bit loading)</span></li>
+<li><a href="https://arxiv.org/abs/2306.00978">AWQ: Activation-aware Weight Quantization (Lin et al., 2023)</a> <span class="src">(Section 3.1: why 1% of salient channels matter)</span></li>
+</ul>
+
+<div class="pager"><a href="day-63.html">← Day 63: Review + mock interview #1</a><a href="day-65.html">Day 65: Project 8: LoRA fine-tune for extraction →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 64 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

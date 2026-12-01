@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 32 · PCA &amp; dimensionality reduction</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-33.html">Day 33 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 5 · More algorithms, features, explainability · Week 5</p>
+<h1>Day 32: PCA &amp; dimensionality reduction</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Unsupervised learning</span><span class="pill">Links to: Day 4 eigenvectors, Artemis embeddings (dimensionality question)</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="32"> Mark Day 32 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: PCA two ways, explained variance, SVD, whitening, t-SNE and UMAP, selection vs extraction, PCA in practice</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards (K-Means, silhouette, Isolation Forest)</td></tr>
+<tr><td>35 min</td><td>Read the 7 sections below. Redo the 4-point PCA example by hand.</td></tr>
+<tr><td>50 min</td><td>Practice tasks 1–4 in <code>week05/day32_pca.ipynb</code></td></tr>
+<tr><td>10 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>PCA end to end: centre, covariance, eigenvectors, project; and why "maximum variance" and "minimum reconstruction error" give the same answer.</li>
+<li>How to read an explained-variance plot and pick the number of components.</li>
+<li>How PCA is computed with SVD in practice, and what whitening does.</li>
+<li>Why t-SNE and UMAP are for visualization, and why distances between t-SNE clusters mean little.</li>
+<li>Feature selection vs feature extraction, and when reducing dimensions is worth it (e.g. embedding storage).</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+<p>On Day 4 you met eigenvectors of the covariance matrix and a first look at PCA. Today you'll use it properly: as a compression tool, a pre-processing step, a visualization tool, and something you'll be asked to defend ("did you reduce the embedding dimensions in Artemis?").</p>
+
+<h3>1. PCA as variance maximization</h3>
+<p><strong>Intuition.</strong> Imagine a cloud of customers in 2-D: monthly income and monthly spend. The cloud is a tilted ellipse, because the two are correlated. If you could keep only one number per customer, which direction should you measure along? The long axis of the ellipse: it separates customers the most. That direction is the <strong>first principal component</strong> (PC1). The second PC is perpendicular to it and captures what's left.</p>
+<p>Formally, for centred data X (n × d) with covariance matrix C = XᵀX/(n − 1):</p>
+<div class="formula">PC1 = the unit vector v that maximizes the variance of the projections Xv
+Var(Xv) = vᵀ C v,   subject to ‖v‖ = 1
+Solution: v = the eigenvector of C with the largest eigenvalue λ₁, and Var(Xv) = λ₁
+PCk = the k-th eigenvector (orthogonal to all earlier PCs);  its variance = λₖ</div>
+<p><strong>The algorithm:</strong></p>
+<ol>
+<li><strong>Centre</strong> each feature (subtract its mean). Usually also <strong>standardize</strong>, unless features share the same units (like pixels).</li>
+<li>Compute the covariance matrix C (d × d).</li>
+<li>Find its eigenvectors and eigenvalues; sort by eigenvalue, largest first.</li>
+<li><strong>Project</strong>: Z = X·V_k, where V_k holds the top-k eigenvectors as columns. Z is n × k.</li>
+</ol>
+<p><strong>Fully worked example.</strong> Four centred points: (−2, −2), (−1, 1), (1, −1), (2, 2).</p>
+<div class="formula">Var(x₁) = (4 + 1 + 1 + 4)/3 = 3.333     Var(x₂) = 3.333
+Cov(x₁, x₂) = (4 − 1 − 1 + 4)/3 = 2.0
+C = [[3.333, 2.0],
+     [2.0,   3.333]]
+Eigenvalues: λ₁ = 3.333 + 2 = 5.333,  λ₂ = 3.333 − 2 = 1.333
+Eigenvectors: v₁ = (1, 1)/√2,  v₂ = (1, −1)/√2
+Explained variance ratio: PC1 = 5.333 / 6.667 = 0.80,  PC2 = 0.20</div>
+<p>(For a 2×2 matrix [[a, b], [b, a]], the eigenvalues are a ± b with eigenvectors along (1, 1) and (1, −1). Quick to check by hand.)</p>
+<div class="formula">Projections onto PC1 (z = x · v₁):
+  (−2,−2) → −2.828    (−1, 1) → 0    (1,−1) → 0    (2, 2) → 2.828</div>
+<p>Two of the points sit on the PC2 axis only, so PC1 sees them both as 0. With one component you keep 80% of the variance, and those two points lose all their information.</p>
+
+<h3>2. PCA as minimum reconstruction error</h3>
+<p>A second view gives the same answer. Project each point onto k directions, then map it back: x̂ = V_k V_kᵀ x. PCA chooses the k directions that make the reconstructions as close as possible to the originals:</p>
+<div class="formula">minimize  Σᵢ ‖xᵢ − x̂ᵢ‖²   over orthonormal V_k
+At the optimum:  Σᵢ ‖xᵢ − x̂ᵢ‖² = (n − 1) · (λ_{k+1} + … + λ_d)   (the discarded eigenvalues)</div>
+<p>Why are both views the same? For each point, Pythagoras gives ‖x‖² = ‖projection‖² + ‖residual‖². The total ‖x‖² is fixed, so maximizing the projected variance is the same as minimizing the residual. <strong>Check with the example:</strong> keeping PC1, the points (−1, 1) and (1, −1) reconstruct to (0, 0), each with squared error 2; the other two reconstruct perfectly. Total = 4 = (n − 1)·λ₂ = 3 × 1.333. ✓</p>
+<p>The reconstruction view is what makes PCA useful for <strong>compression</strong> and <strong>anomaly detection</strong>: a transaction that reconstructs badly from the top components doesn't follow the normal correlation structure.</p>
+
+<h3>3. Explained variance: choosing k</h3>
+<div class="formula">explained variance ratio of PCk = λₖ / Σⱼ λⱼ
+cumulative ratio for k components = (λ₁ + … + λₖ) / Σⱼ λⱼ</div>
+<p><strong>Example (quiz 1).</strong> Eigenvalues [5, 3, 1, 1]: total 10. The first two PCs explain (5 + 3)/10 = <strong>80%</strong>.</p>
+<p>Ways to choose k:</p>
+<ul>
+<li><strong>Variance threshold:</strong> smallest k with cumulative ratio ≥ 90%, 95% or 99%. In sklearn, <code>PCA(n_components=0.95)</code> does exactly this.</li>
+<li><strong>Scree plot elbow:</strong> plot λₖ against k and look for the bend.</li>
+<li><strong>Downstream performance:</strong> if PCA feeds a model, treat k as a hyperparameter and pick it by cross-validation. This is the right answer when prediction is the goal.</li>
+<li><strong>Hard constraints:</strong> 2 or 3 for plots; a storage or latency budget for embeddings.</li>
+</ul>
+<div class="warn"><strong>Standardize or not?</strong> PCA finds directions of large variance, and variance depends on units. Unscaled, a ₹ income column with variance 10⁸ <em>is</em> PC1, whatever the other features do. Standardize mixed-unit tabular data first (PCA on the correlation matrix). Don't standardize when all features share a unit and their scale differences are meaningful (pixels, or embedding dimensions).</div>
+
+<h3>4. PCA via SVD, and whitening</h3>
+<p>In practice nobody forms the covariance matrix. Libraries compute the <strong>singular value decomposition</strong> of the centred data matrix directly, which is faster and more numerically stable:</p>
+<div class="formula">X = U Σ Vᵀ          (X centred, n × d)
+columns of V       = principal directions (eigenvectors of XᵀX)
+eigenvalues        λₖ = σₖ² / (n − 1)
+projected data     Z = X V_k = U_k Σ_k</div>
+<p>Why it holds: XᵀX = V Σ Uᵀ U Σ Vᵀ = V Σ² Vᵀ, which is exactly an eigendecomposition with eigenvalues σ². For large data, sklearn uses <strong>randomized SVD</strong> (<code>svd_solver="randomized"</code>) to get the top k components without the full decomposition, and <code>IncrementalPCA</code> processes data in batches that fit in memory.</p>
+<p><strong>Whitening</strong> rescales each component to unit variance: zₖ / √λₖ (<code>PCA(whiten=True)</code>). The output features are uncorrelated <em>and</em> have equal variance. It helps some downstream models that assume isotropic inputs (older uses: before ICA, some K-Means and SVM pipelines). The cost: it amplifies the low-variance components, which are often mostly noise, so combine it with dropping those components.</p>
+<div class="note"><strong>Sign ambiguity.</strong> If v is an eigenvector, so is −v. Different libraries or runs can flip the sign of a component, so never hard-code "positive PC1 means high income" without checking the loadings.</div>
+
+<h3>5. t-SNE and UMAP: non-linear maps for looking, not for features</h3>
+<p>PCA is linear: it can only rotate and drop axes. Data on a curved surface (a "Swiss roll", or 10 handwritten digit classes in 784 pixel dimensions) doesn't separate well in 2 linear components. Non-linear methods try to keep <em>neighbourhoods</em> intact when squeezing data into 2-D.</p>
+<p><strong>t-SNE</strong> (t-distributed Stochastic Neighbour Embedding): for each point, turn distances to other points into probabilities of being neighbours (a Gaussian around each point, with width set by <em>perplexity</em>, roughly "how many neighbours to care about", typically 5–50). Then place the points in 2-D so that neighbour probabilities there (using a heavy-tailed Student-t) match, by minimizing the KL divergence. The heavy tail lets moderately distant points spread out, which is why t-SNE gives such clean, separated islands.</p>
+<p><strong>UMAP</strong> builds a weighted k-nearest-neighbour graph in high dimensions and optimizes a low-dimensional layout with a similar fuzzy graph. Key parameters: <code>n_neighbors</code> (local vs global structure) and <code>min_dist</code> (how tightly points pack). It's much faster than t-SNE, scales to millions of points, keeps somewhat more global structure, and has a <code>transform</code> for new points.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>PCA</th><th>t-SNE</th><th>UMAP</th></tr>
+<tr><td>Linear?</td><td>Yes</td><td>No</td><td>No</td></tr>
+<tr><td>Preserves</td><td>Global variance; distances in the kept subspace</td><td>Local neighbourhoods only</td><td>Local neighbourhoods; some global structure</td></tr>
+<tr><td>Deterministic?</td><td>Yes (up to sign)</td><td>No (seed-dependent)</td><td>No (seed-dependent)</td></tr>
+<tr><td>Transform new points?</td><td>Yes</td><td>No (sklearn's TSNE has no <code>transform</code>)</td><td>Yes (approximately)</td></tr>
+<tr><td>Speed at 1M points</td><td>Fast</td><td>Very slow</td><td>OK</td></tr>
+<tr><td>Interpretable axes?</td><td>Yes (loadings)</td><td>No</td><td>No</td></tr>
+<tr><td>Use for</td><td>Compression, de-correlation, model features, quick plots</td><td>Visualization</td><td>Visualization; sometimes as pre-clustering for embeddings</td></tr>
+</table></div>
+<p><strong>What t-SNE plots don't tell you:</strong></p>
+<ul>
+<li><strong>Distances between clusters</strong> are not meaningful. Two islands far apart may be as similar as two islands close together.</li>
+<li><strong>Cluster sizes</strong> are not meaningful. t-SNE expands dense clusters and shrinks sparse ones.</li>
+<li>It can show <strong>apparent clusters in pure noise</strong> at low perplexity.</li>
+<li>Layouts change with perplexity and seed. Always try a few settings before concluding anything.</li>
+</ul>
+<div class="warn"><strong>Don't use t-SNE/UMAP coordinates as model features</strong> (as a default). t-SNE can't transform new data; both are stochastic, sensitive to hyperparameters, and fitting them on all data before a train/test split leaks information. UMAP-then-cluster (e.g. UMAP → HDBSCAN for topic discovery in BERTopic) is a legitimate pattern, but treat it as exploratory and validate it.</div>
+
+<h3>6. Feature selection vs feature extraction</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>Feature selection</th><th>Feature extraction</th></tr>
+<tr><td>What it does</td><td>Keeps a subset of the original columns</td><td>Builds new columns as combinations of the originals</td></tr>
+<tr><td>Examples</td><td>Mutual information filter, RFE, L1 / Lasso, tree importance (Day 33)</td><td>PCA, autoencoders, embeddings, t-SNE/UMAP</td></tr>
+<tr><td>Interpretability</td><td>Preserved: "utilization ratio" still means utilization ratio</td><td>Lost: "PC3 = 0.4·income − 0.3·age + …" means little to a regulator</td></tr>
+<tr><td>Handles correlated features by</td><td>Picking one (sometimes arbitrarily)</td><td>Combining them</td></tr>
+<tr><td>Uses the label?</td><td>Often (supervised filters, RFE)</td><td>PCA: no. LDA, supervised autoencoders: yes</td></tr>
+</table></div>
+<p><strong>PCA is unsupervised</strong>: it never looks at y. The directions of greatest variance may carry no class information, while a low-variance direction carries all of it. Picture two classes of loan applicants with the same income spread, separated only by a small, consistent gap in debt-to-income: the big-variance income direction becomes PC1, and dropping "minor" components can drop the signal. That's the main risk of PCA before classification. If you need a supervised linear projection, Linear Discriminant Analysis (LDA) maximizes class separation instead.</p>
+
+<h3>7. When dimensionality reduction pays off in practice</h3>
+<ul>
+<li><strong>Embedding storage and search cost.</strong> One 1536-dim float32 vector is 1536 × 4 = 6,144 bytes. For 10 million documents that's 61.4 GB of raw vectors. Reduced to 256 dims: 10.2 GB, and every similarity computation is 6× cheaper. Check retrieval quality (recall@k on a labelled query set) before and after. Some embedding models are trained so that a prefix of the vector works on its own ("Matryoshka" embeddings; OpenAI's text-embedding-3 models accept a <code>dimensions</code> parameter), which often beats PCA on the full vector.</li>
+<li><strong>Many highly correlated features</strong> (hundreds of sensor readings, or yield-curve tenors in treasury, where 3 PCs famously capture level, slope and curvature).</li>
+<li><strong>Distance-based models</strong> (KNN, K-Means, DBSCAN) suffering from the curse of dimensionality (Day 29).</li>
+<li><strong>Speed</strong> for slow models on wide data.</li>
+<li><strong>Visualization</strong> and exploratory analysis.</li>
+</ul>
+<p><strong>When not to bother:</strong> GBMs on tabular data handle hundreds of features and pick useful ones themselves; PCA there usually costs accuracy and always costs interpretability. In credit risk, regulators and model validators want features with business meaning, so prefer feature selection, grouped aggregates, or monotonic constraints over PCA.</p>
+<div class="warn"><strong>Artemis connection (question 4 of your defense sheet).</strong> "Which embedding model? Dimensionality? Did you reduce dimensions?" A strong answer covers:
+<ul>
+<li>The model name and its output dimension (from your real project).</li>
+<li>Whether you fed raw embeddings to XGBoost, and why. Trees split on one dimension at a time, and individual embedding dimensions have no meaning, so tree models on raw embeddings can need many splits; a linear model on embeddings is a strong comparison point.</li>
+<li>How you <em>would</em> decide on reduction: cross-validate XGBoost with full vs PCA-128/256 inputs, fitting PCA inside the CV pipeline, and compare macro-F1, training time, and inference latency.</li>
+<li>That PCA doesn't use labels, so it can discard rare-class signal. Check per-class recall for rare classes, not just the average.</li>
+</ul></div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week05/day32_pca.ipynb</code>. For Task 4: <code>pip install umap-learn sentence-transformers datasets</code>.</p>
+
+<div class="card"><h4>Task 1: PCA by hand vs sklearn (10 min)</h4>
+<pre><code>import numpy as np
+from sklearn.decomposition import PCA
+X = np.array([[-2, -2], [-1, 1], [1, -1], [2, 2]], dtype=float)
+# TODO 1: covariance with np.cov(X.T); eigen-decompose with np.linalg.eigh; sort descending
+# TODO 2: compare with PCA().fit(X): explained_variance_, explained_variance_ratio_, components_
+# TODO 3: verify the SVD route: U, S, Vt = np.linalg.svd(X - X.mean(0)); S**2 / (n-1) == eigenvalues
+# TODO 4: reconstruct with 1 component and confirm total squared error = (n-1) * λ₂ = 4</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>C = np.cov(X.T)
+vals, vecs = np.linalg.eigh(C)                 # ascending order
+order = np.argsort(vals)[::-1]; vals, vecs = vals[order], vecs[:, order]
+print(vals, vecs)                              # [5.333 1.333], columns ±(0.707, 0.707), ±(0.707, -0.707)
+
+p = PCA().fit(X)
+print(p.explained_variance_, p.explained_variance_ratio_)   # [5.333 1.333] [0.8 0.2]
+
+U, S, Vt = np.linalg.svd(X - X.mean(0), full_matrices=False)
+print(S**2 / (len(X) - 1))                     # [5.333 1.333]
+
+p1 = PCA(1).fit(X)
+R = p1.inverse_transform(p1.transform(X))
+print(R, ((X - R)**2).sum())                   # (-1,1) and (1,-1) → (0,0); total error 4.0</code></pre></div></details></div>
+
+<div class="card"><h4>Task 2: PCA on MNIST: how many components for 95%? (15 min)</h4>
+<pre><code>import matplotlib.pyplot as plt
+from sklearn.datasets import fetch_openml
+
+X, y = fetch_openml("mnist_784", version=1, as_frame=False, return_X_y=True)   # 70,000 × 784; the first download can take a few minutes
+X = X[:10000] / 255.0; y = y[:10000]          # a 10k subset keeps everything fast
+# TODO 1: fit PCA() with all components; plot the cumulative explained variance
+# TODO 2: how many components for 80%, 90%, 95%, 99%? Confirm with PCA(n_components=0.95).n_components_
+# TODO 3: what share of variance do 10, 50 and 150 components keep?</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>p = PCA().fit(X)
+cum = np.cumsum(p.explained_variance_ratio_)
+plt.plot(np.arange(1, 785), cum); plt.axhline(0.95, ls="--"); plt.xlabel("components"); plt.ylabel("cumulative EVR"); plt.show()
+for t in [0.80, 0.90, 0.95, 0.99]:
+    print(t, np.searchsorted(cum, t) + 1)
+print(PCA(n_components=0.95).fit(X).n_components_)
+for k in [10, 50, 150]:
+    print(k, cum[k - 1].round(3))</code></pre>
+<p>On the first 10,000 training digits: 80% → 43 components, 90% → 85, <strong>95% → 150</strong>, 99% → 326. 10 components keep 49.4% of the variance, 50 keep 82.8%, 150 keep 95.0%. Most of the 784 pixels are redundant (border pixels are almost always 0, and neighbouring pixels are highly correlated).</p></div></details></div>
+
+<div class="card"><h4>Task 3: Reconstructions at 10, 50 and 150 components (10 min)</h4>
+<pre><code># TODO: for k in [10, 50, 150]: fit PCA(k), reconstruct with inverse_transform, print the mean squared
+#       error, and plot the first 5 digits: original row + one row per k (reshape to 28×28)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>fig, axes = plt.subplots(4, 5, figsize=(8, 7))
+for j in range(5):
+    axes[0, j].imshow(X[j].reshape(28, 28), cmap="gray"); axes[0, j].axis("off")
+for i, k in enumerate([10, 50, 150], start=1):
+    pk = PCA(k).fit(X)
+    R = pk.inverse_transform(pk.transform(X))
+    print(k, "MSE", ((X - R)**2).mean().round(5))
+    for j in range(5):
+        axes[i, j].imshow(R[j].reshape(28, 28), cmap="gray"); axes[i, j].axis("off")
+    axes[i, 0].set_title(f"k={k}", loc="left")
+plt.tight_layout(); plt.show()</code></pre>
+<p>Per-pixel MSE (pixels scaled to 0–1): k = 10 → 0.0340, k = 50 → 0.0116, k = 150 → 0.0034.</p>
+<p>At k = 10 the digits are blurry blobs (you can often still tell the class); at 50 they're clearly readable; at 150 they're nearly identical to the originals. That's a 784 → 150 compression (about 5×) with almost no visible loss.</p></div></details></div>
+
+<div class="card"><h4>Task 4: PCA vs UMAP of sentence embeddings (15 min)</h4>
+<pre><code>from datasets import load_dataset
+from sentence_transformers import SentenceTransformer
+import umap
+
+ds = load_dataset("PolyAI/banking77", split="train").to_pandas()
+names = load_dataset("PolyAI/banking77", split="train").features["label"].names
+keep = ds.label.value_counts().index[:8]                       # 8 intents
+sub = ds[ds.label.isin(keep)].groupby("label").head(60)        # 60 queries each → 480 rows
+E = SentenceTransformer("all-MiniLM-L6-v2").encode(sub.text.tolist(), normalize_embeddings=True)
+# TODO 1: 2-D PCA of E, scatter coloured by label; print explained_variance_ratio_.sum()
+# TODO 2: umap.UMAP(n_neighbors=15, min_dist=0.1, metric="cosine", random_state=42).fit_transform(E); scatter
+# TODO 3: rerun UMAP with n_neighbors=5 and 50. What changes? What doesn't?</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>fig, ax = plt.subplots(1, 2, figsize=(12, 5))
+p2 = PCA(2).fit(E); Z = p2.transform(E)
+print("PCA-2 keeps", p2.explained_variance_ratio_.sum().round(3))
+ax[0].scatter(Z[:, 0], Z[:, 1], c=sub.label.astype("category").cat.codes, cmap="tab10", s=8); ax[0].set_title("PCA")
+U = umap.UMAP(n_neighbors=15, min_dist=0.1, metric="cosine", random_state=42).fit_transform(E)
+sc = ax[1].scatter(U[:, 0], U[:, 1], c=sub.label.astype("category").cat.codes, cmap="tab10", s=8); ax[1].set_title("UMAP")
+plt.show()
+for c in keep: print(c, names[c])</code></pre>
+<p>Expect PCA-2 to keep only a small share of the variance (well under half for 384-dim embeddings) and show overlapping classes. UMAP shows much cleaner groups. Intents that share vocabulary (e.g. card-related intents) sit next to each other or overlap: useful to discover confusable classes. With n_neighbors = 5 you get more, smaller fragments; with 50, smoother and more globally arranged blobs. The class grouping persists; the layout and the gaps between groups change, which is exactly why you shouldn't read meaning into inter-cluster distances.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: "PCA two views (max variance = min reconstruction error), and why", "λₖ = σₖ²/(n−1): link between SVD and PCA", "3 things a t-SNE plot does NOT tell you".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Explain PCA in 60 seconds.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>PCA finds a new set of orthogonal axes for the data, ordered by how much variance they capture. You centre (and usually standardize) the features, then take the eigenvectors of the covariance matrix, or equivalently the right singular vectors from an SVD of the data; each eigenvalue is the variance along its direction. Keeping the top k components gives the best possible k-dimensional linear approximation of the data, in the sense of minimum squared reconstruction error. You pick k from the cumulative explained-variance curve or by cross-validating a downstream model. It's used for compression, de-correlating features, speeding up distance-based models and quick visualization. Its limits: it's linear, it's unsupervised so it can drop label-relevant low-variance directions, it's sensitive to scaling, and the components are hard to interpret.</p></div></details></div>
+
+<div class="q"><strong>2. PCA vs t-SNE vs UMAP?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>PCA is linear, deterministic, fast, preserves global variance structure, can transform new points and has interpretable loadings; I use it for compression and as a model input. t-SNE is non-linear and preserves local neighbourhoods by matching neighbour probabilities with a heavy-tailed distribution in 2-D; it makes beautiful cluster plots, but distances between clusters and cluster sizes are not meaningful, results depend on perplexity and seed, it's slow, and it can't embed new points. UMAP is also neighbourhood-based, but faster, keeps more global structure and supports transform. I use t-SNE or UMAP to <em>look</em> at embeddings, for example to find confusable intents, and PCA (or nothing) for features that go into a production model.</p></div></details></div>
+
+<div class="q"><strong>3. Would you reduce 1536-dim embeddings before XGBoost? How would you decide?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I'd decide empirically. Set up a cross-validated comparison with PCA inside the pipeline (fit only on training folds) at, say, 64, 128, 256 dims and the full 1536, plus a logistic-regression baseline on the full embeddings. Compare macro-F1 and per-class recall for rare classes, training time, and inference latency. Reasons reduction might help: XGBoost training time scales with the number of features, individual embedding dimensions are noisy and meaningless so trees waste splits on them, and fewer dimensions reduce overfitting with limited labels. Reasons it might hurt: PCA is unsupervised and can drop low-variance directions that separate rare classes. If the embedding model supports shortened Matryoshka-style outputs, I'd test those too. I'd pick the smallest dimension within noise of the best score.</p></div></details></div>
+
+<div class="q"><strong>4. A teammate shows a t-SNE plot where fraud and legitimate transactions form separate islands and says "the classes are easy to separate". What do you say?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>It's encouraging but not evidence. t-SNE exaggerates separation: it emphasizes local neighbourhoods and can create visually distinct islands even in weakly structured or noisy data, especially at low perplexity. Island distances and sizes aren't meaningful, and the result changes with seed and perplexity. Also check whether t-SNE was run on features that leak the label. The real test is a properly validated classifier: time-based split, PR-AUC on the held-out period. I'd also check the plot's stability across several perplexities and seeds.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> Eigenvalues of the covariance matrix are [5, 3, 1, 1]. What share of variance do the first 2 PCs explain? How many PCs for at least 90%?
+<details><summary>Answer</summary><div class="answer">Total = 10. First 2: (5 + 3)/10 = <strong>80%</strong>. First 3: 9/10 = 90%, so <strong>3 PCs</strong> reach 90%.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Is PCA supervised? What's the risk when you use it before a classifier?
+<details><summary>Answer</summary><div class="answer">No: it only uses X, never y. Its components maximize variance, not class separation. If the class signal lives in a low-variance direction, keeping only the "top" components throws it away and the classifier gets worse. Mitigations: choose k by cross-validated downstream performance (not just a 95% rule), compare against no PCA, or use a supervised method (LDA, feature selection).</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Pick the number of components that keeps 95% of variance, without leaking test data.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.decomposition import PCA
+
+pipe = make_pipeline(StandardScaler(), PCA(n_components=0.95, svd_solver="full"))
+Z_train = pipe.fit_transform(X_train)
+Z_test = pipe.transform(X_test)
+print(pipe[-1].n_components_)
+# or manually:
+# cum = np.cumsum(PCA().fit(X_train_scaled).explained_variance_ratio_)
+# k = np.searchsorted(cum, 0.95) + 1</code></pre>
+A float between 0 and 1 for <code>n_components</code> means "enough components to explain this share of variance". Fit on training data only; inside CV, keep PCA in the pipeline.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> PCA features hurt the interpretability of a credit model. What are the alternatives?
+<details><summary>Answer</summary><div class="answer">Use feature <em>selection</em> instead of extraction: L1-regularized logistic regression, mutual-information filters, RFE, or removing one of each highly correlated pair (VIF / correlation threshold). Build meaningful aggregate features from domain knowledge (utilization ratio, debt-to-income) instead of abstract components. Use WoE binning for a scorecard. Or keep the original features in a GBM with monotonic constraints and explain it with SHAP reason codes (Day 34). Each keeps features a credit officer and a model validator can understand.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A centred data matrix with n = 101 rows has singular values σ = [20, 10, 5]. What are the PCA eigenvalues and the explained variance ratio of PC1?
+<details><summary>Answer</summary><div class="answer">λ = σ²/(n − 1) = [400, 100, 25]/100 = <strong>[4.0, 1.0, 0.25]</strong>. EVR of PC1 = 4/5.25 ≈ <strong>0.762</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> You store 10M document embeddings of 1536 float32 dimensions. How much memory do the raw vectors take, and how much at 256 dims?
+<details><summary>Answer</summary><div class="answer">1536 × 4 bytes = 6,144 bytes per vector; × 10⁷ = <strong>61.44 GB</strong>. At 256 dims: 1,024 bytes × 10⁷ = <strong>10.24 GB</strong>, a 6× saving. (Before switching, measure recall@k on a labelled query set.)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> In a t-SNE plot, cluster A is twice the size of cluster B and far from cluster C. What can you conclude?
+<details><summary>Answer</summary><div class="answer">Almost nothing from those two facts. t-SNE doesn't preserve cluster sizes (it equalizes density) or distances between clusters. You can say points within a cluster are probably neighbours in the original space. Check sizes by counting, and similarity between clusters with distances in the original space.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/modules/decomposition.html">scikit-learn user guide: Decomposing signals (PCA)</a> <span class="src">(§2.5.1: exact, incremental and randomized PCA)</span></li>
+<li><a href="https://distill.pub/2016/misread-tsne/">Wattenberg, Viégas &amp; Johnson: How to Use t-SNE Effectively (Distill)</a> <span class="src">(the whole article; interactive examples of every pitfall listed above)</span></li>
+<li><a href="https://umap-learn.readthedocs.io/en/latest/how_umap_works.html">UMAP docs: How UMAP works</a> <span class="src">(intuition sections; skip the topology if short on time)</span></li>
+<li><a href="https://mml-book.github.io/">Mathematics for Machine Learning (free book)</a> <span class="src">(Ch. 10: PCA from both the variance and the projection perspective)</span></li>
+<li><a href="https://arxiv.org/abs/1404.1100">Shlens: A Tutorial on Principal Component Analysis</a> <span class="src">(sections 4–6: the derivation and the SVD connection)</span></li>
+</ul>
+
+<div class="pager"><a href="day-31.html">← Day 31: Clustering &amp; anomaly detection</a><a href="day-33.html">Day 33: Feature engineering &amp; selection →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 32 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

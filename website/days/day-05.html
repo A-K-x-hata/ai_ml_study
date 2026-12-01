@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 5 · Derivatives, gradients &amp; the chain rule</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-06.html">Day 6 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 1 · Math foundations · Week 1</p>
+<h1>Day 5: Derivatives, gradients &amp; the chain rule</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Calculus</span><span class="pill">Links to: backprop, autograd, XGBoost gradients</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="5"> Mark Day 5 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: derivatives, partials, gradient, chain rule, computational graphs, sigmoid/MSE/log-loss derivatives</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards. Why is the eigenvalue the variance along its PC?</td></tr>
+<tr><td>45 min</td><td>Read the 6 sections below <strong>with pen and paper</strong>. Redo every derivation yourself.</td></tr>
+<tr><td>35 min</td><td>Practice tasks 1–4: hand gradients, finite differences, autograd</td></tr>
+<tr><td>15 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>A derivative as a slope and as a sensitivity ("if I nudge this input, how much does the output move?").</li>
+<li>Why the gradient points in the direction of steepest ascent, so we step the opposite way to reduce loss.</li>
+<li>How the chain rule lets backpropagation push gradients through many layers.</li>
+<li>The derivatives of sigmoid, MSE, and log loss, and why sigmoid causes vanishing gradients.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The derivative: slope and sensitivity</h3>
+<p><strong>Picture:</strong> zoom in on any smooth curve far enough and it looks like a straight line. The derivative is the slope of that line at the point you zoomed in on.</p>
+<div class="formula">f'(x) = lim_{h→0} [f(x + h) − f(x)] / h</div>
+<p><strong>The ML reading of a derivative is sensitivity:</strong> f'(x) tells you how much the output changes per unit nudge of the input. If the loss has derivative +6 with respect to a weight, increasing that weight by a tiny 0.001 raises the loss by about 0.006. That's all you need to know to improve a model: nudge each weight in whichever direction lowers the loss.</p>
+<div class="formula">f(x + h) ≈ f(x) + f'(x)·h        (the linear approximation, for small h)</div>
+<p><strong>Worked example.</strong> f(x) = x². The rule gives f'(x) = 2x, so f'(3) = 6. Check with numbers:</p>
+<div class="formula">forward difference:  (3.001² − 3²) / 0.001     = 6.001
+central difference:  (3.001² − 2.999²) / 0.002 = 6.000   (more accurate)</div>
+<p>Rules you'll use constantly:</p>
+<div class="table-wrap"><table>
+<tr><th>Function</th><th>Derivative</th><th>Where it appears</th></tr>
+<tr><td>c (constant)</td><td>0</td><td>bias terms that don't depend on the variable</td></tr>
+<tr><td>xⁿ</td><td>n·xⁿ⁻¹</td><td>squared error</td></tr>
+<tr><td>eˣ</td><td>eˣ</td><td>softmax, sigmoid</td></tr>
+<tr><td>ln x</td><td>1/x</td><td>log loss, log-likelihood</td></tr>
+<tr><td>f + g</td><td>f' + g'</td><td>loss = sum over examples</td></tr>
+<tr><td>f · g</td><td>f'g + fg'</td><td>product rule</td></tr>
+<tr><td>f(g(x))</td><td>f'(g(x)) · g'(x)</td><td>the chain rule: everything in deep learning</td></tr>
+<tr><td>max(0, x) (ReLU)</td><td>1 if x &gt; 0, else 0</td><td>neural-net activations</td></tr>
+</table></div>
+
+<h3>2. Partial derivatives and the gradient</h3>
+<p>A loss depends on many weights at once. A <strong>partial derivative</strong> ∂f/∂x asks: if I nudge only x and hold every other variable fixed, how fast does f change? You compute it by treating the other variables as constants.</p>
+<p><strong>Worked example.</strong> f(x, y) = x²y + 3y.</p>
+<div class="formula">∂f/∂x = 2xy                (y is a constant; 3y has no x, so it vanishes)
+∂f/∂y = x² + 3             (x² is a constant multiplier of y)
+
+At (1, 2):  ∂f/∂x = 2·1·2 = 4,   ∂f/∂y = 1 + 3 = 4
+∇f(1, 2) = [4, 4]</div>
+<p>The <strong>gradient</strong> ∇f stacks all the partials into a vector, one entry per input. For a model with 10 million weights, the gradient of the loss is a vector of 10 million numbers, each saying how sensitive the loss is to that weight.</p>
+<p><strong>Why the gradient points uphill.</strong> For a small step in a unit direction u, the change in f is about ∇f · u (the multivariable linear approximation). On Day 1 you learned a · b = ‖a‖‖b‖cos θ. With ‖u‖ = 1, the change is ‖∇f‖ cos θ, which is largest when θ = 0: when u points the same way as ∇f. So:</p>
+<ul>
+<li><strong>∇f is the direction of steepest ascent</strong>, and ‖∇f‖ is how steep it is.</li>
+<li><strong>−∇f is the direction of steepest descent</strong>. Gradient descent (tomorrow) steps that way.</li>
+<li>Moving perpendicular to ∇f (cos θ = 0) doesn't change f at first: that's walking along a contour line.</li>
+</ul>
+<p><strong>Picture:</strong> you're on a foggy hillside and can only feel the slope under your feet. The gradient is the arrow pointing straight uphill. To get to the valley, walk against it.</p>
+
+<h3>3. The chain rule</h3>
+<p>If y depends on u and u depends on x, the sensitivities multiply:</p>
+<div class="formula">dy/dx = (dy/du) · (du/dx)</div>
+<p><strong>Intuition:</strong> if a gear u turns 3× as fast as x, and y turns 2× as fast as u, then y turns 6× as fast as x. A neural net is a long chain of functions (layer → activation → layer → … → loss), so the derivative of the loss with respect to an early weight is a product of many local derivatives.</p>
+<p><strong>Fully worked example: one neuron with squared error.</strong> Input x = 2, weight w = 0.5, bias b = 0, target t = 1.</p>
+<div class="formula">Forward:
+  z = w·x + b       = 1.0
+  p = σ(z)          = 1/(1 + e⁻¹) = 0.7311
+  L = (p − t)²      = (−0.2689)² = 0.0723
+
+Backward (chain rule, from the loss back to w):
+  dL/dp = 2(p − t)        = −0.5379
+  dp/dz = σ(z)(1 − σ(z))  = 0.7311 × 0.2689 = 0.1966
+  dz/dw = x               = 2
+
+  dL/dw = −0.5379 × 0.1966 × 2 = −0.2115</div>
+<p>The gradient is negative, so increasing w lowers the loss. Makes sense: we want p closer to 1, and a larger w pushes z and p up. You'll verify −0.2115 with PyTorch in Task 3.</p>
+<p><strong>The multivariable chain rule.</strong> If a variable affects the output through several paths, add up the contributions from each path:</p>
+<div class="formula">if f depends on x through u and v:   ∂f/∂x = (∂f/∂u)(∂u/∂x) + (∂f/∂v)(∂v/∂x)</div>
+
+<h3>4. Computational graphs and backpropagation</h3>
+<p>A <strong>computational graph</strong> breaks a formula into small operations, each a node. Take f(x, y) = x²y + 3y:</p>
+<div class="formula">a = x²        (node 1)
+b = a · y     (node 2)
+c = 3 · y     (node 3)
+f = b + c     (node 4)</div>
+<p><strong>Forward pass</strong> at (x, y) = (1, 2): a = 1, b = 2, c = 6, f = 8.</p>
+<p><strong>Backward pass:</strong> start with ∂f/∂f = 1 and walk backwards, multiplying by each node's local derivative:</p>
+<div class="formula">∂f/∂b = 1,  ∂f/∂c = 1                          (addition passes the gradient through)
+∂f/∂a = ∂f/∂b · ∂b/∂a = 1 · y = 2
+∂f/∂x = ∂f/∂a · ∂a/∂x = 2 · 2x = 4               ✓ matches 2xy
+∂f/∂y = ∂f/∂b · ∂b/∂y + ∂f/∂c · ∂c/∂y
+      = 1 · a + 1 · 3 = 1 + 3 = 4               ✓ matches x² + 3  (y has two paths: summed)</div>
+<p>This is <strong>backpropagation</strong>: reverse-mode automatic differentiation on the computational graph. Each node only needs to know its own local derivative. The algorithm reuses the upstream gradient at each step, so computing the gradient for <em>all</em> parameters costs about the same as one or two forward passes, no matter how many parameters there are. That efficiency is why we can train models with billions of weights.</p>
+<p><strong>Autograd</strong> in PyTorch builds this graph as your code runs (tensors with <code>requires_grad=True</code> record the operations), and <code>loss.backward()</code> runs the backward pass, storing each gradient in <code>.grad</code>.</p>
+<div class="table-wrap"><table>
+<tr><th>Method</th><th>How</th><th>Cost for d parameters</th><th>Use</th></tr>
+<tr><td>Symbolic (by hand)</td><td>Apply rules to the formula</td><td>Your time</td><td>Understanding, interviews</td></tr>
+<tr><td>Finite differences</td><td>(f(x+h) − f(x−h)) / 2h per parameter</td><td>2d function evaluations; approximate</td><td>Checking gradients ("gradient check")</td></tr>
+<tr><td>Reverse-mode autodiff</td><td>Backprop through the graph</td><td>≈ one forward + one backward pass; exact</td><td>All of deep learning</td></tr>
+</table></div>
+
+<h3>5. Three derivatives every ML engineer should know by heart</h3>
+<p><strong>(a) Sigmoid.</strong> σ(z) = 1 / (1 + e⁻ᶻ). Derivation:</p>
+<div class="formula">σ(z) = (1 + e⁻ᶻ)⁻¹
+σ'(z) = −(1 + e⁻ᶻ)⁻² · (−e⁻ᶻ) = e⁻ᶻ / (1 + e⁻ᶻ)²
+      = [1/(1 + e⁻ᶻ)] · [e⁻ᶻ/(1 + e⁻ᶻ)]
+      = σ(z) · (1 − σ(z))        since 1 − σ(z) = e⁻ᶻ/(1 + e⁻ᶻ)</div>
+<p>Maximum at z = 0: 0.5 × 0.5 = <strong>0.25</strong>. At z = 5: σ ≈ 0.9933, so σ' ≈ 0.0066. When the neuron is saturated (|z| large), its gradient is almost zero.</p>
+<p><strong>(b) Mean squared error</strong> for a linear model ŷ = Xw:</p>
+<div class="formula">L(w) = (1/n) Σᵢ (xᵢ·w − yᵢ)² = (1/n) ‖Xw − y‖²
+∂L/∂w = (2/n) Xᵀ(Xw − y)              shape (d,): one entry per weight</div>
+<p>Read it as: "error on each example (Xw − y), sent back to each weight through the features that produced it (Xᵀ)". Tomorrow you'll implement exactly this.</p>
+<p><strong>(c) Log loss (binary cross-entropy) with a sigmoid.</strong> For one example with p = σ(z):</p>
+<div class="formula">L = −[y·ln p + (1 − y)·ln(1 − p)]
+dL/dp = −y/p + (1 − y)/(1 − p) = (p − y) / [p(1 − p)]
+dL/dz = dL/dp · dp/dz = (p − y)/[p(1 − p)] · p(1 − p) = p − y</div>
+<p>The σ(1 − σ) factor cancels. The gradient is just <strong>prediction minus label</strong>. With z = w·x + b, dL/dw = (p − y)·x. For our neuron above (p = 0.7311, y = 1, x = 2): dL/dz = −0.2689 and dL/dw = −0.5379, more than twice the MSE gradient of −0.2115, because there's no shrinking σ' factor. This is one reason classification uses cross-entropy, not MSE: when a sigmoid output is confidently wrong, MSE's gradient gets multiplied by a tiny σ' and learning stalls, while cross-entropy's stays large.</p>
+<div class="note"><strong>Where this shows up in banking ML:</strong> XGBoost and LightGBM (Days 24–26) build each new tree to fit the <em>gradient</em> (and second derivative, the Hessian) of the loss with respect to the current predictions. For binary log loss these are g = p − y and h = p(1 − p), exactly the formulas above. Custom objectives in XGBoost (e.g., a cost-weighted fraud loss) require you to supply g and h yourself.</div>
+<div class="warn"><strong>Interview trap / project connection (Artemis).</strong> "Your XGBoost model was multi-class. What loss did it optimize, and what's its gradient?" A strong answer: multi-class softmax cross-entropy (<code>multi:softprob</code>); its gradient with respect to class-k's raw score is pₖ − yₖ, the multi-class version of today's p − y. If you used class weights for imbalance, the gradient for each example is multiplied by its weight.</div>
+
+<h3>6. Vanishing gradients, and points where the gradient is zero</h3>
+<p><strong>Vanishing gradients.</strong> Backprop multiplies one local derivative per layer. With sigmoid activations, each σ' is at most 0.25. Through 10 sigmoid layers, even in the best case the factor is 0.25¹⁰ ≈ <strong>9.5 × 10⁻⁷</strong>. The early layers get gradients a million times smaller than the last layer and barely learn. Saturation (large |z|) makes it far worse. (Weights also enter the product; if they're large, gradients can instead <em>explode</em>.)</p>
+<p>Fixes you'll meet on Days 43–47: ReLU activations (derivative 1 for positive inputs), careful initialization (He/Xavier), batch/layer normalization, residual connections (gradients flow through the identity path), and gating in LSTMs. Sigmoid is still fine at the <em>output</em> of a binary classifier, paired with log loss so the σ' cancels.</p>
+<p><strong>Zero gradient.</strong> ∇f = 0 at a <strong>stationary point</strong>. There are three kinds (plus flat regions):</p>
+<div class="table-wrap"><table>
+<tr><th>Type</th><th>Example</th><th>Meaning for training</th></tr>
+<tr><td>Local/global minimum</td><td>f = x² + y² at (0, 0)</td><td>What we want; in convex problems the only kind</td></tr>
+<tr><td>Local maximum</td><td>f = −x² − y² at (0, 0)</td><td>Unstable; GD moves away from it</td></tr>
+<tr><td>Saddle point</td><td>f = x² − y² at (0, 0): min along x, max along y</td><td>Common in high-dimensional neural nets; slows training</td></tr>
+<tr><td>Plateau</td><td>a dead ReLU, a saturated sigmoid</td><td>Gradient ≈ 0 over a region; training stalls</td></tr>
+</table></div>
+<p>The gradient alone can't tell these apart. The second derivatives (the Hessian matrix) can: all positive curvature means a minimum, all negative means a maximum, mixed means a saddle.</p>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week01/day05_gradients.ipynb</code>. Task 1 is on paper.</p>
+
+<div class="card"><h4>Task 1: Gradients by hand (10 min, paper)</h4>
+<ol>
+<li>f(x, y) = x²y + 3y. Find ∇f in general and at (1, 2).</li>
+<li>Derive dσ/dz = σ(1 − σ) without looking at the reading.</li>
+<li>g(w) = (σ(2w) − 1)². Find dg/dw at w = 0.5 using the chain rule.</li>
+</ol>
+<details><summary>Show solution</summary><div class="answer">
+<p>1. ∇f = [2xy, x² + 3]; at (1, 2): [4, 4]. 2. See section 5(a). 3. This is the worked neuron with x = 2: 2(σ(1) − 1) · σ(1)(1 − σ(1)) · 2 = −0.5379 × 0.1966 × 2 ≈ −0.2115.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Numerical gradient (10 min)</h4>
+<p>Write <code>numerical_grad(f, x, eps=1e-5)</code> that returns the gradient of a scalar function f at a NumPy vector x using central differences. Check it against your hand gradient.</p>
+<pre><code>import numpy as np
+def f(v):
+    x, y = v
+    return x**2 * y + 3 * y
+
+def numerical_grad(f, x, eps=1e-5):
+    ...
+
+print(numerical_grad(f, np.array([1.0, 2.0])))   # expect [4. 4.]</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def numerical_grad(f, x, eps=1e-5):
+    x = np.asarray(x, dtype=float)
+    g = np.zeros_like(x)
+    for i in range(x.size):
+        e = np.zeros_like(x); e.flat[i] = eps
+        g.flat[i] = (f(x + e) - f(x - e)) / (2 * eps)
+    return g
+
+print(numerical_grad(f, np.array([1.0, 2.0])))   # [4. 4.]</code></pre>
+<p>Use float64 and eps around 1e-5 to 1e-6. Too large an eps gives approximation error; too small gives floating-point cancellation error. Central differences have error O(eps²), forward differences O(eps).</p></div></details></div>
+
+<div class="card"><h4>Task 3: Same gradients with <code>torch.autograd</code> (10 min)</h4>
+<pre><code>import torch
+x = torch.tensor(1.0, requires_grad=True)
+y = torch.tensor(2.0, requires_grad=True)
+f = x**2 * y + 3 * y
+f.backward()
+print(x.grad, y.grad)        # tensor(4.) tensor(4.)
+
+# Now the neuron: x=2, w=0.5, b=0, target 1. Compute dL/dw for MSE and for log loss.</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>w = torch.tensor(0.5, requires_grad=True)
+p = torch.sigmoid(w * 2.0)
+L = (p - 1.0)**2
+L.backward()
+print(p.item(), L.item(), w.grad.item())    # 0.7311  0.0723  -0.2115
+
+w = torch.tensor(0.5, requires_grad=True)
+p = torch.sigmoid(w * 2.0)
+L = torch.nn.functional.binary_cross_entropy(p, torch.tensor(1.0))
+L.backward()
+print(L.item(), w.grad.item())              # 0.3133  -0.5379   == (p - y) * x</code></pre>
+<p>Gradients accumulate in <code>.grad</code>, which is why training loops call <code>optimizer.zero_grad()</code> each step. In real code use <code>binary_cross_entropy_with_logits(z, y)</code> on the raw score z; it's numerically stabler than applying sigmoid first.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Gradient check a vectorized MSE gradient and see vanishing gradients (10 min)</h4>
+<p>(a) Implement <code>mse_grad(w, X, y) = (2/n) Xᵀ(Xw − y)</code> and check it against <code>numerical_grad</code> on random data. (b) Plot σ'(z) for z in [−10, 10] and print 0.25**10.</p>
+<pre><code>rng = np.random.default_rng(0)
+X = rng.normal(size=(50, 3)); y = rng.normal(size=50); w = rng.normal(size=3)
+mse = lambda w: np.mean((X @ w - y)**2)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def mse_grad(w, X, y):
+    return 2 / len(y) * X.T @ (X @ w - y)
+
+print(np.allclose(mse_grad(w, X, y), numerical_grad(mse, w), atol=1e-6))   # True
+
+import matplotlib.pyplot as plt
+z = np.linspace(-10, 10, 400)
+s = 1 / (1 + np.exp(-z))
+plt.plot(z, s * (1 - s)); plt.title("sigmoid derivative (max 0.25 at z=0)"); plt.show()
+print(0.25**10)      # 9.5367431640625e-07</code></pre>
+<p>Gradient checking like this is how you'd debug a hand-written gradient (e.g., a custom XGBoost objective).</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "σ'(z) = ?" → σ(1 − σ), max 0.25. "dL/dz for sigmoid + log loss?" → p − y. "Why does the gradient point uphill?" → change ≈ ∇f·u = ‖∇f‖cos θ, maximized when u ∥ ∇f.</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. What does the gradient represent?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The gradient of a scalar function is the vector of its partial derivatives, one per input. Each entry is the sensitivity of the output to a small change in that input, holding the others fixed. Geometrically it points in the direction of steepest increase, and its length is the rate of increase in that direction. That follows from the linear approximation: the change for a small unit step u is ∇f·u, which is maximized when u is aligned with ∇f. In training, the gradient of the loss with respect to the weights tells us how to change every weight at once; we step in the negative gradient direction to reduce the loss.</p></div></details></div>
+
+<div class="q"><strong>2. Explain the chain rule with an example from neural nets.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The chain rule says that for composed functions the derivatives multiply: dL/dw = dL/dp · dp/dz · dz/dw. Take a single neuron: z = wx + b, p = σ(z), loss L. To get dL/dw, multiply the loss's sensitivity to p, the sigmoid's local slope σ(z)(1 − σ(z)), and dz/dw = x. In a deep network, backprop applies this layer by layer from the loss backwards. Each layer receives the gradient from above, multiplies by its local Jacobian, passes the result down, and also computes the gradient for its own weights. When a variable feeds into several places, you sum the gradients from each path. Because it reuses intermediate results, backprop gets gradients for all parameters for roughly the cost of one extra forward pass.</p></div></details></div>
+
+<div class="q"><strong>3. Why does the sigmoid's derivative cause vanishing gradients?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>σ'(z) = σ(z)(1 − σ(z)) is at most 0.25, at z = 0, and goes to nearly zero when the neuron saturates (|z| greater than about 5). Backprop multiplies one such factor per layer, so through 10 sigmoid layers the gradient is scaled by at most 0.25¹⁰ ≈ 10⁻⁶, and much less if units are saturated. Early layers barely update. That's why hidden layers use ReLU-family activations (slope 1 for positive inputs), together with good initialization, normalization layers, and residual connections. At the output of a binary classifier, sigmoid is fine when paired with cross-entropy, because the σ' factor cancels and the gradient becomes p − y.</p></div></details></div>
+
+<div class="q"><strong>4. How would you verify that a hand-written gradient (e.g., a custom XGBoost objective) is correct?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Gradient checking: compare the analytic gradient with central finite differences, (f(x + h) − f(x − h)) / 2h, on a handful of random inputs, in float64, with h around 1e-5. Use a relative error like ‖g_analytic − g_numeric‖ / (‖g_analytic‖ + ‖g_numeric‖) and expect something below about 1e-6. Check edge cases (predictions near 0 or 1 for log loss, where numerical issues appear). For a custom XGBoost objective I'd also check the Hessian the same way, since XGBoost uses both, and confirm that training with my custom version of a standard loss reproduces the built-in objective's results.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> f = x²y + 3y. Find ∇f at (1, 2).
+<details><summary>Answer</summary><div class="answer">∂f/∂x = 2xy = 2·1·2 = 4. ∂f/∂y = x² + 3 = 1 + 3 = 4. <strong>∇f(1, 2) = [4, 4]</strong>. Interpretation: near (1, 2), nudging x or y by 0.01 raises f by about 0.04 each.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Find d/dw of σ(wx). Then evaluate it at w = 0.5, x = 2.
+<details><summary>Answer</summary><div class="answer">Chain rule with z = wx: d/dw σ(wx) = σ'(z) · dz/dw = <strong>σ(wx)(1 − σ(wx)) · x</strong>. At w = 0.5, x = 2: z = 1, σ(1) = 0.7311, so 0.7311 × 0.2689 × 2 ≈ <strong>0.3932</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write <code>numerical_grad(f, x, eps)</code>.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>def numerical_grad(f, x, eps=1e-5):
+    x = np.asarray(x, dtype=float)
+    g = np.zeros_like(x)
+    for i in range(x.size):
+        e = np.zeros_like(x); e.flat[i] = eps
+        g.flat[i] = (f(x + e) - f(x - e)) / (2 * eps)
+    return g</code></pre>
+Central differences (error O(eps²)); one pair of function calls per dimension, so it's for checking, not for training.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does it mean when the gradient is zero? Name 3 kinds of point where that happens.
+<details><summary>Answer</summary><div class="answer">The function is locally flat to first order: no direction gives an immediate increase or decrease, so gradient descent stops moving. It happens at (1) a <strong>minimum</strong> (local or global), (2) a <strong>maximum</strong>, and (3) a <strong>saddle point</strong> (up in some directions, down in others, e.g. x² − y² at the origin). Also on flat plateaus (saturated sigmoids, dead ReLUs). Second derivatives (the Hessian) distinguish them. For convex losses like linear/logistic regression, any zero-gradient point is the global minimum.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> For one example with sigmoid output p = 0.8 and label y = 0, what's dL/dz for log loss? And for MSE (L = (p − y)²)?
+<details><summary>Answer</summary><div class="answer">Log loss: dL/dz = p − y = <strong>0.8</strong>. MSE: dL/dz = 2(p − y) · p(1 − p) = 2 × 0.8 × 0.16 = <strong>0.256</strong>. Cross-entropy pushes about 3× harder on this confident wrong prediction; the gap grows as p → 1.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why does backprop compute all gradients in roughly the cost of one forward pass, while finite differences need two forward passes per parameter?
+<details><summary>Answer</summary><div class="answer">Backprop (reverse-mode autodiff) starts from the single scalar loss and walks the graph once in reverse, reusing each node's upstream gradient for every parameter that feeds into it. Finite differences treat the model as a black box and must perturb each of d parameters separately: 2d forward passes. For a million-parameter model, that's two million forward passes versus about one backward pass.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://www.3blue1brown.com/topics/calculus">3Blue1Brown: Essence of Calculus</a> <span class="src">(chapters on derivatives and the chain rule; visual)</span></li>
+<li><a href="https://www.3blue1brown.com/topics/neural-networks">3Blue1Brown: Neural networks</a> <span class="src">(the backpropagation and "backpropagation calculus" lessons)</span></li>
+<li><a href="https://d2l.ai/chapter_preliminaries/calculus.html">Dive into Deep Learning §2.4: Calculus</a> <span class="src">(partial derivatives, gradients, chain rule)</span></li>
+<li><a href="https://d2l.ai/chapter_preliminaries/autograd.html">Dive into Deep Learning §2.5: Automatic differentiation</a> <span class="src">(how autograd tracks the graph)</span></li>
+<li><a href="https://pytorch.org/tutorials/beginner/basics/autogradqs_tutorial.html">PyTorch tutorial: Automatic differentiation with torch.autograd</a></li>
+<li><a href="https://colah.github.io/posts/2015-08-Backprop/">Chris Olah: Calculus on Computational Graphs: Backpropagation</a> <span class="src">(why reverse mode is efficient; short and clear)</span></li>
+</ul>
+
+<div class="pager"><a href="day-04.html">← Day 4: Eigenvectors, covariance &amp; intro to PCA</a><a href="day-06.html">Day 6: Gradient descent &amp; optimization →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 5 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

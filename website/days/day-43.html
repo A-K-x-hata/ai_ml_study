@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 43 · Neural network fundamentals</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-44.html">Day 44 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 7 · Deep learning · Week 7</p>
+<h1>Day 43: Neural network fundamentals</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Deep learning</span><span class="pill">Links to: Artemis classifier head, embeddings, Day 44 backprop</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="43"> Mark Day 43 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: neuron, layers, forward pass, non-linearity, activations, universal approximation, output layers</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: flashcards from Week 6 (forecasting, LP, duals)</td></tr>
+<tr><td>45 min</td><td>Read the 6 sections below. Do the by-hand forward pass in section 2 with pen and paper before you look at the numbers.</td></tr>
+<tr><td>35 min</td><td>Practice tasks 1–4: NumPy forward pass on a batch, activation plots, stable softmax</td></tr>
+<tr><td>15 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>What a single neuron computes, and how a layer is just many neurons sharing the same input.</li>
+<li>A forward pass by hand, and the same pass in matrix form for a whole batch.</li>
+<li>Why stacking linear layers without activations is still one linear layer.</li>
+<li>The trade-offs of sigmoid, tanh, ReLU, Leaky ReLU, GELU and softmax, and why ReLU is the default for hidden layers.</li>
+<li>Which output activation and loss to use for regression, binary, and multi-class problems.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. From the perceptron to the modern neuron</h3>
+<p>Picture a credit officer with a checklist. Each item (income, existing debt, missed payments) gets a weight that says how much it matters, and whether it pushes towards "approve" or "reject". The officer adds the weighted items, adds a fixed adjustment for their own strictness, and compares the total with a cut-off. That is a <strong>perceptron</strong>, the 1958 ancestor of every neural network:</p>
+<div class="formula">z = w₁x₁ + w₂x₂ + … + wₙxₙ + b = w · x + b
+output = 1 if z &gt; 0 else 0          (a hard step)</div>
+<p>The <strong>weights</strong> <code>w</code> say how much each input matters. The <strong>bias</strong> <code>b</code> shifts the cut-off, so the decision boundary doesn't have to pass through the origin. Geometrically, <code>w · x + b = 0</code> is a straight line (a hyperplane in higher dimensions), and the perceptron says which side of it a point falls on. You've already met this: it's the same linear score as logistic regression (Day 18).</p>
+<p>The step function has one fatal problem for learning: its slope is zero everywhere (and undefined at 0). Gradient descent needs a slope to know which way to move the weights. So the modern <strong>neuron</strong> replaces the step with a smooth or piecewise-linear <strong>activation function</strong> <code>g</code>:</p>
+<div class="formula">a = g(w · x + b)          (pre-activation z, then activation a)</div>
+<p><strong>Worked example.</strong> w = [0.5, −1], b = 0.2, x = [2, 1].</p>
+<div class="formula">z = 0.5·2 + (−1)·1 + 0.2 = 1 − 1 + 0.2 = 0.2
+ReLU(z)    = max(0, 0.2) = 0.2
+sigmoid(z) = 1 / (1 + e^(−0.2)) ≈ 0.5498</div>
+<div class="note">A neuron with a sigmoid activation and a log-loss <em>is</em> logistic regression. A neural network is what you get when you feed the outputs of many such units into more units.</div>
+
+<h3>2. Layers and forward propagation in matrix form</h3>
+<p><strong>Intuition.</strong> One neuron draws one line. A <strong>layer</strong> is many neurons looking at the same input at the same time, each drawing its own line, each producing one number. The next layer treats those numbers as new features. So a hidden layer is a <em>learned feature extractor</em>: instead of you hand-crafting "debt-to-income ratio", the network can learn combinations like that if they help the loss.</p>
+<ul>
+<li><strong>Input layer:</strong> just the features. No weights, no computation.</li>
+<li><strong>Hidden layers:</strong> weights, bias, activation. "Hidden" because you never see a target for them.</li>
+<li><strong>Output layer:</strong> produces the prediction. Its activation is chosen by the task (section 6).</li>
+</ul>
+<p>Stack the weight vectors of the neurons in a layer as the <em>rows</em> of a matrix. Then the whole layer is one matrix-vector product:</p>
+<div class="formula">Layer l:   z⁽ˡ⁾ = W⁽ˡ⁾ a⁽ˡ⁻¹⁾ + b⁽ˡ⁾          a⁽ˡ⁾ = g(z⁽ˡ⁾)
+Shapes:    W⁽ˡ⁾ is (units in layer l) × (units in layer l−1)
+           a⁽⁰⁾ = x (the input)</div>
+<p><strong>Fully worked forward pass.</strong> A network with 2 inputs, 2 hidden ReLU units, and 1 sigmoid output (a binary classifier).</p>
+<div class="formula">x  = [1, 2]
+W1 = [[ 0.1, 0.2],      b1 = [0.0, 0.1]
+      [−0.5, 0.1]]
+W2 = [0.7, −0.6]        b2 = 0.05
+
+Hidden pre-activations:
+  z1₁ = 0.1·1 + 0.2·2 + 0.0  =  0.5
+  z1₂ = −0.5·1 + 0.1·2 + 0.1 = −0.2
+Hidden activations (ReLU):
+  h = [max(0, 0.5), max(0, −0.2)] = [0.5, 0]
+Output:
+  z2 = 0.7·0.5 + (−0.6)·0 + 0.05 = 0.40
+  p  = σ(0.40) ≈ 0.5987      → "59.9% probability of class 1"</div>
+<p>Notice the second hidden unit output 0. ReLU switched it off for this input, so its weight in the output layer (−0.6) had no effect. For a different input it might be on. That on/off pattern per input is what lets a ReLU network carve the input space into many linear pieces.</p>
+<p><strong>Batches.</strong> In practice you push many rows through at once. Put the rows of a batch in a matrix <code>X</code> of shape (batch, features). Then:</p>
+<div class="formula">Z1 = X W1ᵀ + b1          shape (batch, hidden)    (b1 broadcast to each row)
+H  = ReLU(Z1)
+Z2 = H W2ᵀ + b2          shape (batch, outputs)</div>
+<p>With the same weights and the batch X = [[1, 2], [0, 1], [−1, 0.5], [2, −1]] you get Z1 rows [0.5, −0.2], [0.2, 0.2], [0, 0.65], [0, −1]; outputs z2 = [0.40, 0.07, −0.34, 0.05] and probabilities ≈ [0.599, 0.517, 0.416, 0.512]. You'll reproduce these in Task 1. The GPU's whole job is to do these matrix multiplications fast, which is why deep learning scaled once GPUs arrived.</p>
+<p><strong>Counting parameters.</strong> A dense layer from n inputs to m outputs has <code>n·m</code> weights plus <code>m</code> biases. A 4 → 3 → 2 network has (4·3 + 3) + (3·2 + 2) = 15 + 8 = 23 parameters. Counting parameters is a common interview warm-up (Day 45 does it for PyTorch layers).</p>
+<div class="warn"><strong>Pitfall: row vs column conventions.</strong> Papers often write <code>Wx</code> with x as a column. PyTorch's <code>nn.Linear</code> stores <code>weight</code> with shape (out, in) and computes <code>x @ weight.T + bias</code> on row-batches. If your shapes don't line up, write the shape of every array next to it. That fixes 90% of bugs.</div>
+
+<h3>3. Why non-linearity is needed</h3>
+<p><strong>Intuition.</strong> A linear function can only stretch, rotate, and shift space. Doing that twice is still just a stretch, rotate, and shift. So if you stack linear layers with no activation between them, the whole network can only draw one straight decision boundary, no matter how deep it is. It can't learn XOR, can't learn "risky if utilization is very low <em>or</em> very high", can't learn a circle.</p>
+<p><strong>The algebra.</strong> Two linear layers in a row:</p>
+<div class="formula">y = W2 (W1 x + b1) + b2 = (W2 W1) x + (W2 b1 + b2) = W' x + b'</div>
+<p>That's a single linear layer with <code>W' = W2W1</code> and <code>b' = W2b1 + b2</code>.</p>
+<p><strong>Numeric check.</strong> W1 = [[1, 2], [0, 1]], b1 = [1, 0], W2 = [[1, −1]], b2 = [2], x = [3, 1].</p>
+<div class="formula">Two layers:  W1x + b1 = [3+2+1, 0+1+0] = [6, 1]
+             W2·[6, 1] + 2 = 6 − 1 + 2 = 7
+Collapsed:   W' = W2W1 = [[1·1 + (−1)·0, 1·2 + (−1)·1]] = [[1, 1]]
+             b' = W2b1 + b2 = (1 − 0) + 2 = 3
+             W'x + b' = 3 + 1 + 3 = 7   ✓ same answer</div>
+<p>So depth only buys you something if there is a non-linearity between the layers. The quiz question "one hidden layer of 1 neuron with linear activation" is this idea at its extreme: the whole network is just <code>w'·x + b'</code>, i.e. linear regression (or, with a sigmoid output, logistic regression), with a 1-dimensional bottleneck.</p>
+<div class="tip"><strong>One subtle exception.</strong> A linear bottleneck layer (e.g. 1000 → 50 → 1000 with no activation) still constrains the rank of the product to at most 50. That's what linear autoencoders and LoRA (Day 64) exploit. It's still linear, just low-rank.</div>
+
+<h3>4. Activation functions and their trade-offs</h3>
+<p>Each activation is a choice about two things: what shape of function the unit can express, and how gradients flow backward through it (Day 44). The derivative matters as much as the function, because backprop multiplies derivatives layer after layer.</p>
+
+<p><strong>Sigmoid</strong>: σ(z) = 1 / (1 + e^(−z)), range (0, 1), derivative σ'(z) = σ(z)(1 − σ(z)).</p>
+<ul>
+<li>Max derivative is 0.25 (at z = 0). At z = 5, σ'(5) ≈ 0.0066. When the unit saturates (|z| large), almost no gradient passes through. Stack 10 sigmoid layers and the gradient factor is at most 0.25¹⁰ ≈ 9.5 × 10⁻⁷ (Day 47).</li>
+<li>Outputs are always positive (not zero-centred), which makes gradient updates for the next layer's weights all share a sign within a step, giving zig-zag optimization.</li>
+<li><strong>Where it's still right:</strong> the output of a binary classifier (a probability), and inside gates (LSTM gates on Day 50, attention gating).</li>
+</ul>
+
+<p><strong>Tanh</strong>: tanh(z) = (e^z − e^(−z)) / (e^z + e^(−z)), range (−1, 1), derivative 1 − tanh²(z).</p>
+<ul>
+<li>Zero-centred, and max derivative 1 at z = 0, so it's better than sigmoid for hidden layers.</li>
+<li>Still saturates: tanh(2) ≈ 0.964, derivative ≈ 0.071.</li>
+<li>Used in RNN/LSTM cell updates. Note tanh(z) = 2σ(2z) − 1, a rescaled sigmoid.</li>
+</ul>
+
+<p><strong>ReLU</strong>: ReLU(z) = max(0, z), derivative 1 if z &gt; 0, else 0.</p>
+<ul>
+<li>No saturation for positive inputs: the gradient passes through unchanged. This is the main reason deep networks became trainable around 2010–2012.</li>
+<li>Very cheap: a comparison, no exponentials.</li>
+<li>Sparse activations: for a given input, many units output exactly 0, which acts like feature selection.</li>
+<li><strong>Dying ReLU:</strong> if a unit's pre-activation is negative for <em>every</em> training input (e.g., after a large update pushed its bias very negative), its gradient is always 0 and it never recovers. You'll see this happen live in Day 44's worked example when the learning rate is too large.</li>
+</ul>
+
+<p><strong>Leaky ReLU</strong>: max(αz, z) with small α like 0.01. LeakyReLU(−3) = −0.03. The small negative slope keeps a trickle of gradient, so units can't die permanently. PReLU learns α. In practice it helps less often than you'd expect; try it when you see many dead units.</p>
+
+<p><strong>GELU</strong>: GELU(z) = z · Φ(z), where Φ is the standard normal CDF. Think of it as "keep the input with probability Φ(z)": large positive z passes through almost unchanged, large negative z goes to about 0, and around zero the curve is smooth and dips slightly negative.</p>
+<div class="formula">GELU(1)  = 1 · Φ(1)   ≈ 1 · 0.8413 ≈  0.841
+GELU(−1) = −1 · Φ(−1) ≈ −1 · 0.1587 ≈ −0.159
+GELU(−3) ≈ −0.004</div>
+<ul>
+<li>Smooth everywhere (no kink at 0), so its gradient is better behaved than ReLU's.</li>
+<li>The default in transformers (BERT, GPT-2 onward). Many newer LLMs use SwiGLU, a gated cousin.</li>
+<li>A bit more expensive than ReLU, which doesn't matter next to attention.</li>
+</ul>
+
+<p><strong>Softmax</strong> (output layers only, for multi-class): turns a vector of K scores (<strong>logits</strong>) into a probability distribution.</p>
+<div class="formula">softmax(z)ᵢ = e^(zᵢ) / Σⱼ e^(zⱼ)
+
+Example: z = [2, 1, 0.1]
+  e^z ≈ [7.389, 2.718, 1.105],  sum ≈ 11.212
+  p   ≈ [0.659, 0.242, 0.099]   (sums to 1)</div>
+<p>Softmax is invariant to adding a constant to every logit: softmax(z) = softmax(z − c). That's the basis of the <strong>numerical stability trick</strong>: subtract the max before exponentiating. With logits like [1000, 999], <code>exp(1000)</code> overflows to infinity and you get <code>nan</code>; with [0, −1] you get the right answer [0.731, 0.269].</p>
+<pre><code>def softmax(z, axis=-1):
+    z = z - z.max(axis=axis, keepdims=True)   # stability: largest logit becomes 0
+    e = np.exp(z)
+    return e / e.sum(axis=axis, keepdims=True)</code></pre>
+
+<div class="table-wrap"><table>
+<tr><th>Activation</th><th>Range</th><th>Max slope</th><th>Strengths</th><th>Weaknesses</th><th>Typical use</th></tr>
+<tr><td>Sigmoid</td><td>(0, 1)</td><td>0.25</td><td>Probability output</td><td>Saturates, not zero-centred</td><td>Binary output, gates</td></tr>
+<tr><td>Tanh</td><td>(−1, 1)</td><td>1</td><td>Zero-centred</td><td>Saturates</td><td>RNN cells</td></tr>
+<tr><td>ReLU</td><td>[0, ∞)</td><td>1</td><td>No saturation for z &gt; 0, cheap, sparse</td><td>Dying units, kink at 0</td><td>Default for MLPs/CNNs</td></tr>
+<tr><td>Leaky ReLU</td><td>(−∞, ∞)</td><td>1</td><td>No dead units</td><td>Extra hyperparameter</td><td>When many ReLUs die</td></tr>
+<tr><td>GELU</td><td>≈(−0.17, ∞)</td><td>≈1.13</td><td>Smooth, works well in transformers</td><td>Slightly costlier</td><td>Transformers</td></tr>
+<tr><td>Softmax</td><td>(0, 1), sums to 1</td><td>n/a</td><td>Distribution over classes</td><td>Overflow without max trick</td><td>Multi-class output</td></tr>
+</table></div>
+<div class="tip"><strong>Why ReLU is the default:</strong> its gradient is exactly 1 for every active unit, so signals pass backward through many layers without shrinking. It's cheap to compute. Combined with He initialization (Day 46) and normalization (Day 47), it trains reliably. Start with ReLU for MLPs and CNNs, GELU for transformers, and only switch if you have evidence.</div>
+
+<h3>5. Universal approximation (intuition only)</h3>
+<p><strong>The theorem:</strong> a network with a single hidden layer and a non-polynomial activation (sigmoid, ReLU, …) can approximate any continuous function on a bounded region as closely as you like, <em>given enough hidden units</em>.</p>
+<p><strong>The picture with ReLUs.</strong> Each ReLU unit is a hinge: flat, then a straight ramp starting at some point. Adding hinges with different start points and slopes gives you a piecewise-linear curve. Two hinges subtracted make a ramp that levels off; two of those make a "bump". With enough bumps side by side, you can trace any smooth curve, like building a curve out of Lego bricks. More units means smaller bricks and a closer fit.</p>
+<div class="formula">bump(x) = ReLU(x − 0) − 2·ReLU(x − 1) + ReLU(x − 2)
+x:       0    0.5   1    1.5   2    3
+bump:    0    0.5   1    0.5   0    0      (a triangle of height 1 on [0, 2])</div>
+<p><strong>What the theorem does NOT say</strong> (this is what interviewers probe):</p>
+<ul>
+<li>It doesn't say how many units you need. It can be astronomically many.</li>
+<li>It doesn't say gradient descent will <em>find</em> those weights.</li>
+<li>It says nothing about <em>generalization</em> from finite data. A network that can fit anything can also memorize noise.</li>
+</ul>
+<p>In practice, <strong>depth</strong> is more efficient than width: deep networks reuse features (edges → shapes → objects), and some functions need exponentially many units in one layer but only polynomially many when spread over several layers.</p>
+
+<h3>6. Output layers and losses per task</h3>
+<p>The hidden layers learn features. The output layer turns those features into the kind of prediction the task needs, and the loss must match what that output means. Day 44 explains the losses in detail. Today, memorize the pairing:</p>
+<div class="table-wrap"><table>
+<tr><th>Task</th><th>Output units</th><th>Output activation</th><th>Loss</th><th>PyTorch</th></tr>
+<tr><td>Regression (e.g. predict loss-given-default amount)</td><td>1 (or one per target)</td><td>None (linear)</td><td>MSE (or Huber if outliers)</td><td><code>nn.MSELoss</code> / <code>nn.HuberLoss</code></td></tr>
+<tr><td>Binary (default / no default)</td><td>1</td><td>Sigmoid</td><td>Binary cross-entropy</td><td><code>nn.BCEWithLogitsLoss</code> (takes raw logits)</td></tr>
+<tr><td>Multi-class, one label (77 banking intents)</td><td>K</td><td>Softmax</td><td>Categorical cross-entropy</td><td><code>nn.CrossEntropyLoss</code> (takes raw logits)</td></tr>
+<tr><td>Multi-label (an email can be "refund" AND "complaint")</td><td>K</td><td>Sigmoid per unit</td><td>BCE per label, summed</td><td><code>nn.BCEWithLogitsLoss</code></td></tr>
+</table></div>
+<div class="warn"><strong>The #1 PyTorch beginner bug:</strong> <code>nn.CrossEntropyLoss</code> applies log-softmax internally, and <code>nn.BCEWithLogitsLoss</code> applies the sigmoid internally. If you put a <code>Softmax</code> or <code>Sigmoid</code> layer at the end of your model <em>and</em> use these losses, you squash twice. Training still "works" but gradients are weaker and results worse. Output raw logits; apply softmax/sigmoid only when you need probabilities at inference time.</div>
+<p><strong>Worked example: 77-class intent classification</strong> (the <code>banking77</code> dataset, Day 56). The final layer is <code>Linear(hidden, 77)</code> producing 77 logits. The loss is cross-entropy on those logits. At inference, softmax gives 77 probabilities that sum to 1, and argmax gives the predicted intent. With logits [2, 1, 0.1] for a toy 3-class version where the true class is 0, the loss is −log(0.659) ≈ 0.417.</p>
+<div class="warn"><strong>Artemis connection, and an interview trap.</strong> In Artemis you used embeddings and XGBoost for email classification. A deep-learning interviewer will ask:
+<ul>
+<li>"Why XGBoost on top of the embeddings instead of a small MLP or a softmax layer?" A strong answer compares them on the same split. XGBoost is strong on fixed features and quick to tune. An MLP head is the natural neural choice and can be fine-tuned end to end with the encoder. Name the metric and the latency you measured, or say honestly that you didn't and how you'd test it (Project 7 does exactly this).</li>
+<li>"Was it multi-class or multi-label?" If an email could carry two labels, softmax + cross-entropy is the wrong head. You need sigmoid outputs and per-label thresholds.</li>
+<li>"How did you get probabilities, and were they calibrated?" Softmax outputs from neural nets are often overconfident (Day 20's calibration ideas apply).</li>
+</ul></div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week07/day43_nn_basics.ipynb</code>. You only need NumPy and Matplotlib today.</p>
+
+<div class="card"><h4>Task 1: 2-layer forward pass on a batch of 4 (15 min)</h4>
+<p>Implement the network from section 2 for a whole batch, with no Python loops over samples.</p>
+<pre><code>import numpy as np
+
+X  = np.array([[1, 2], [0, 1], [-1, 0.5], [2, -1]], dtype=float)   # (4, 2)
+W1 = np.array([[0.1, 0.2], [-0.5, 0.1]]);  b1 = np.array([0.0, 0.1])  # (2 hidden, 2 in)
+W2 = np.array([[0.7, -0.6]]);              b2 = np.array([0.05])      # (1 out, 2 hidden)
+
+def relu(z): ...
+def sigmoid(z): ...
+
+def forward(X):
+    # return Z1, H, Z2, P  with shapes (4,2), (4,2), (4,1), (4,1)
+    ...
+
+Z1, H, Z2, P = forward(X)
+print(Z1, H, Z2.ravel(), P.ravel(), sep="\n")
+# expect Z2 ≈ [0.40, 0.07, -0.34, 0.05], P ≈ [0.599, 0.517, 0.416, 0.512]</code></pre>
+<p>Then check row 0 against your hand calculation from section 2. Which hidden units are "off" (zero) for which rows?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def relu(z): return np.maximum(0, z)
+def sigmoid(z): return 1 / (1 + np.exp(-z))
+
+def forward(X):
+    Z1 = X @ W1.T + b1       # (4,2): b1 broadcasts over rows
+    H  = relu(Z1)
+    Z2 = H @ W2.T + b2       # (4,1)
+    P  = sigmoid(Z2)
+    return Z1, H, Z2, P</code></pre>
+<p>Z1 = [[0.5, −0.2], [0.2, 0.2], [0, 0.65], [0, −1]]. Hidden unit 2 is off for rows 0 and 3. Hidden unit 1 is exactly 0 for rows 2 and 3 (ReLU(0) = 0). Row 3 has <em>both</em> units off, so its output is just b2 = 0.05. That's a small preview of how dead regions arise.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Plot every activation and its derivative (10 min)</h4>
+<pre><code>import matplotlib.pyplot as plt
+from math import erf, sqrt
+
+z = np.linspace(-5, 5, 401)
+Phi = np.vectorize(lambda t: 0.5 * (1 + erf(t / sqrt(2))))
+phi = lambda t: np.exp(-t**2 / 2) / np.sqrt(2 * np.pi)
+
+acts = {
+    "sigmoid":    (sigmoid(z),            sigmoid(z) * (1 - sigmoid(z))),
+    "tanh":       (np.tanh(z),            1 - np.tanh(z)**2),
+    "relu":       (relu(z),               (z &gt; 0).astype(float)),
+    "leaky_relu": (np.where(z &gt; 0, z, 0.01 * z), np.where(z &gt; 0, 1, 0.01)),
+    "gelu":       (z * Phi(z),            Phi(z) + z * phi(z)),
+}
+fig, axes = plt.subplots(2, 5, figsize=(18, 6))
+for i, (name, (f, df)) in enumerate(acts.items()):
+    axes[0, i].plot(z, f); axes[0, i].set_title(name)
+    axes[1, i].plot(z, df); axes[1, i].set_title(name + " derivative")
+plt.tight_layout(); plt.show()</code></pre>
+<p><strong>Observe:</strong> the sigmoid derivative peaks at 0.25; tanh's peaks at 1; both go to ~0 by |z| = 5. ReLU's derivative is a step. GELU's derivative is smooth and slightly exceeds 1 around z ≈ 1.5. Write one sentence per activation about what its derivative means for gradient flow.</p></div>
+
+<div class="card"><h4>Task 3: Numerically stable softmax (5 min)</h4>
+<p>Write <code>softmax(z)</code> that works row-wise on a 2-D array and doesn't overflow. Test with <code>[[2, 1, 0.1], [1000, 999, 998]]</code>.</p>
+<pre><code>def naive_softmax(z):
+    e = np.exp(z); return e / e.sum(axis=-1, keepdims=True)
+
+Z = np.array([[2, 1, 0.1], [1000, 999, 998]])
+print(naive_softmax(Z))     # second row: nan + overflow warning
+print(softmax(Z))           # your version: [[0.659 0.242 0.099] [0.665 0.245 0.090]]</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def softmax(z):
+    z = z - z.max(axis=-1, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(axis=-1, keepdims=True)</code></pre>
+<p>The second row equals softmax([2, 1, 0]) ≈ [0.665, 0.245, 0.090] because softmax ignores a constant shift. For the log of a softmax (needed by cross-entropy) use the log-sum-exp form <code>z − max − log Σ exp(z − max)</code>, which is what <code>torch.log_softmax</code> does.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Prove linear layers collapse, and fix it with ReLU (5 min)</h4>
+<pre><code>rng = np.random.default_rng(0)
+A1, c1 = rng.normal(size=(8, 2)), rng.normal(size=8)
+A2, c2 = rng.normal(size=(1, 8)), rng.normal(size=1)
+Xs = rng.normal(size=(100, 2))
+
+deep_linear = (Xs @ A1.T + c1) @ A2.T + c2
+W_, b_ = A2 @ A1, A2 @ c1 + c2
+print(np.allclose(deep_linear, Xs @ W_.T + b_))         # True: one linear layer
+
+with_relu = relu(Xs @ A1.T + c1) @ A2.T + c2
+print(np.allclose(with_relu, Xs @ W_.T + b_))           # False: no longer linear</code></pre>
+<p>Optional: make a grid of points in [−2, 2]², plot <code>with_relu</code> as a heat map, and see the piecewise-linear regions (straight creases where a hidden unit switches on or off).</p></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards to <code>flashcards.md</code>, for example: "Why do two linear layers equal one?", "Max derivative of sigmoid, and why it matters", "Output activation + loss for 77-class classification (and which PyTorch loss takes logits)".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Why do we need activation functions?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Without them, every layer is an affine map, and a composition of affine maps is still affine: W2(W1x + b1) + b2 = (W2W1)x + (W2b1 + b2). So a 50-layer network without activations has exactly the expressive power of linear regression or logistic regression, one hyperplane. Non-linear activations let each layer bend the space, so the network can represent interactions and curved boundaries, and by the universal approximation theorem, any continuous function given enough units. The choice of activation also matters for training: it controls how gradients flow backward, which is why we moved from sigmoid to ReLU and GELU in hidden layers.</p></div></details></div>
+
+<div class="q"><strong>2. ReLU vs sigmoid vs GELU: when would you use each?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p><strong>Sigmoid</strong> squashes to (0, 1), so it's the natural output for a binary probability and is used for gates in LSTMs. In hidden layers it's a poor choice: its derivative is at most 0.25 and near zero when saturated, so gradients vanish in deep stacks, and its outputs aren't zero-centred.</p>
+<p><strong>ReLU</strong> is the default hidden activation for MLPs and CNNs: gradient 1 for active units so no vanishing on that side, very cheap, and sparse activations. The downside is dead units whose input is always negative.</p>
+<p><strong>GELU</strong> is a smooth, probabilistic version of ReLU, z·Φ(z). It's the standard in transformers like BERT and GPT-style models, and the smooth curve tends to optimize a bit better at scale. It costs slightly more to compute. In practice: ReLU for tabular MLPs and CNNs, GELU (or SwiGLU) when building or fine-tuning transformers, sigmoid only at outputs and gates.</p></div></details></div>
+
+<div class="q"><strong>3. What's the dying ReLU problem, and how do you prevent it?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A ReLU unit outputs 0 and has gradient 0 whenever its pre-activation is negative. If its weights and bias end up such that the pre-activation is negative for every training example, often after one large update from a too-high learning rate, it receives no gradient and can never recover. It's dead weight. You can detect it by logging the fraction of units that are zero across a whole epoch. Prevention: a sensible learning rate (and warmup), He initialization, batch normalization to keep pre-activations centred, small positive bias init in some cases, or switching to Leaky ReLU, PReLU, ELU, or GELU, which have non-zero gradient for negative inputs.</p></div></details></div>
+
+<div class="q"><strong>4. What does the universal approximation theorem tell you, and what doesn't it tell you?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>It says a single hidden layer with enough units and a non-polynomial activation can approximate any continuous function on a compact domain to any accuracy. So MLPs are expressive enough in principle. It doesn't say how many units you need (possibly exponentially many), that gradient descent will find the right weights, or that the result will generalize from finite noisy data. That's why in practice we care about depth (more efficient representations), inductive biases like convolutions or attention, regularization, and validation, not just capacity.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) If you replaced XGBoost in Artemis with a neural network head, what would you put on top of the embeddings, and how would you decide?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>The architecture: a small MLP (e.g. embedding dim → 256 → ReLU → dropout → number of classes) with raw logits and cross-entropy, or sigmoid outputs with BCE if emails can have several labels.</li>
+<li>Two options for the encoder: keep it frozen (cheap, comparable to the XGBoost setup) or fine-tune it end to end (usually better accuracy, needs a GPU and more data).</li>
+<li>A fair comparison on the same train/validation/test split, reporting macro-F1 (because classes are imbalanced), per-class confusion, latency, and cost.</li>
+<li>Calibration of the probabilities if they drive routing thresholds.</li>
+<li>An honest statement that on frozen embeddings, XGBoost and an MLP often perform similarly, and that the bigger lever is usually label quality and fine-tuning the encoder.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> w = [0.5, −1], b = 0.2, x = [2, 1]. Compute z, ReLU(z), and σ(z).
+<details><summary>Answer</summary><div class="answer">z = 0.5·2 + (−1)·1 + 0.2 = 0.2. ReLU(0.2) = 0.2. σ(0.2) = 1/(1 + e^(−0.2)) = 1/(1 + 0.8187) ≈ 0.5498.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What's the output activation and loss for 77-class intent classification (one intent per message)?
+<details><summary>Answer</summary><div class="answer">A final linear layer with 77 outputs (logits), softmax over them, and categorical cross-entropy loss. In PyTorch, output the raw logits and use <code>nn.CrossEntropyLoss</code>, which applies log-softmax internally; apply softmax yourself only at inference when you need probabilities. If a message could have several intents at once, switch to 77 sigmoids with <code>BCEWithLogitsLoss</code>.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does a network with one hidden layer of 1 neuron with linear activation equal?
+<details><summary>Answer</summary><div class="answer">A linear model. The hidden unit computes h = w₁·x + b₁ (a single number), and the output is w₂h + b₂ = (w₂w₁)·x + (w₂b₁ + b₂). With a linear output that's linear regression; with a sigmoid output and BCE, it's logistic regression. The 1-unit bottleneck also means multiple outputs would all be scaled versions of the same single linear score.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a numerically stable softmax in NumPy for a 2-D array of logits (one row per sample).
+<details><summary>Answer</summary><div class="answer">
+<pre><code>def softmax(z):
+    z = z - z.max(axis=1, keepdims=True)   # shift so the max logit is 0 (no overflow)
+    e = np.exp(z)
+    return e / e.sum(axis=1, keepdims=True)</code></pre>
+Subtracting the row max doesn't change the result because softmax(z) = softmax(z − c) for any constant c: the e^(−c) factor cancels between the numerator and the denominator. After the shift the largest exponent is e⁰ = 1, so nothing overflows, and at least one term in the denominator is 1, so nothing divides by zero.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> How many trainable parameters does a dense 4 → 3 → 2 network have?
+<details><summary>Answer</summary><div class="answer">Layer 1: 4·3 weights + 3 biases = 15. Layer 2: 3·2 weights + 2 biases = 8. Total = 23. Activations have no parameters.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Logits for 3 classes are [2, 1, 0.1] and the true class is the first one. What are the softmax probabilities and the cross-entropy loss?
+<details><summary>Answer</summary><div class="answer">e² ≈ 7.389, e¹ ≈ 2.718, e^0.1 ≈ 1.105; sum ≈ 11.212. Probabilities ≈ [0.659, 0.242, 0.099]. Loss = −ln(0.659) ≈ 0.417.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your teammate's binary classifier ends with <code>nn.Sigmoid()</code> and is trained with <code>nn.BCEWithLogitsLoss()</code>. Validation AUC is fine but training is slow and the probabilities never go above ~0.73. What's wrong?
+<details><summary>Answer</summary><div class="answer">The sigmoid is applied twice: once by the model, once inside <code>BCEWithLogitsLoss</code>. The loss treats the model's output in (0, 1) as a logit, so its "probability" is σ(σ(z)), which can only lie between σ(0) = 0.5 and σ(1) ≈ 0.731. Gradients are also shrunk by the extra sigmoid derivative. Ranking (AUC) can still look fine because σ is monotonic. Fix: remove the final <code>Sigmoid</code> layer, keep <code>BCEWithLogitsLoss</code>, and apply <code>torch.sigmoid</code> only at inference.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> GELU(−1) ≈ −0.159 but ReLU(−1) = 0. Why might the small negative output and smooth curve help training?
+<details><summary>Answer</summary><div class="answer">GELU has a non-zero gradient for moderately negative inputs (e.g. its derivative at −1 is Φ(−1) − φ(−1) ≈ 0.159 − 0.242 ≈ −0.08), so units aren't completely shut off and can recover, unlike dead ReLUs. And there's no kink at 0, so the loss surface is smoother, which tends to help optimizers like Adam in large models. The cost is a slightly more expensive function.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://www.3blue1brown.com/lessons/neural-networks">3Blue1Brown: But what is a neural network?</a> <span class="src">(the lesson page; best visual intuition for layers and weights)</span></li>
+<li><a href="https://d2l.ai/chapter_multilayer-perceptrons/mlp.html">Dive into Deep Learning §5.1: Multilayer perceptrons</a> <span class="src">(hidden layers, activation functions, and the "why non-linearity" argument)</span></li>
+<li><a href="http://neuralnetworksanddeeplearning.com/chap4.html">Nielsen, Neural Networks and Deep Learning, Ch. 4</a> <span class="src">(a visual proof of universal approximation with interactive bumps)</span></li>
+<li><a href="https://arxiv.org/abs/1606.08415">Hendrycks &amp; Gimpel: Gaussian Error Linear Units (GELUs)</a> <span class="src">(Section 2 for the definition and the dropout-style intuition)</span></li>
+<li><a href="https://pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html">PyTorch docs: CrossEntropyLoss</a> <span class="src">(read the note that the input is expected to be raw, unnormalized logits)</span></li>
+</ul>
+
+<div class="pager"><a href="day-42.html">← Day 42: Project 5: Capacity-allocation LP + Auto-Nesting defense</a><a href="day-44.html">Day 44: Loss functions &amp; backpropagation →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 43 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

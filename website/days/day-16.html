@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 16 · Linear regression in depth</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-17.html">Day 17 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 3 · ML foundations &amp; linear models · Week 3</p>
+<h1>Day 16: Linear regression in depth</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Regression</span><span class="pill">Links to: Day 3 least squares, Auto-Nesting forecasting</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="16"> Mark Day 16 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: the model, OLS, assumptions, coefficients, polynomial features, metrics, residuals, VIF</a></li>
+<li><a href="#practice">Hands-on practice: California Housing</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 15 flashcards (paradigms, three splits, leakage). Day 3: the normal equation.</td></tr>
+<tr><td>40 min</td><td>Read the 9 sections below. Redo the worked OLS example by hand.</td></tr>
+<tr><td>45 min</td><td>Practice tasks 1–5: baseline → linear → polynomial, residual plots, metric table</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud, then the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>The linear regression model, what OLS minimizes, and its closed-form solution.</li>
+<li>The four classical assumptions, what breaks when each is violated, and what still works.</li>
+<li>How to read a coefficient: "holding everything else fixed", plus the traps (scale, collinearity, log targets).</li>
+<li>How polynomial features make a "linear" model fit curves.</li>
+<li>MAE, MSE, RMSE, R², adjusted R², MAPE: formulas, when to use each, and why R² can be negative.</li>
+<li>What residual plots reveal: non-linearity, funnel shapes, outliers, capped targets.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The model</h3>
+<p><strong>Intuition.</strong> Linear regression predicts a number as a weighted sum of features plus a starting value. Think of a loan officer's rule of thumb: "start at ₹50,000, add ₹2 of limit for each ₹10 of monthly income, subtract ₹20,000 for each missed payment". Each feature gets a weight, and the weights add up. That's the whole model.</p>
+<div class="formula">ŷ = w₀ + w₁x₁ + w₂x₂ + … + w_p x_p  =  w₀ + w·x
+Matrix form for n rows:  ŷ = Xw     (X is n × (p+1), with a first column of 1s for the intercept)</div>
+<p>"Linear" means linear <em>in the weights</em>, not necessarily in the raw inputs. You can feed in x², log(x), or x₁·x₂ as features and it's still linear regression (section 5). That's why it's far more flexible than "a straight line" suggests.</p>
+<p>The true relationship is assumed to be <code>y = Xw + ε</code>, where ε is noise: everything about y that the features don't explain.</p>
+
+<h3>2. Ordinary least squares (OLS)</h3>
+<p><strong>What it minimizes.</strong> OLS picks the weights that minimize the sum of squared residuals (residual = actual − predicted):</p>
+<div class="formula">minimize  SS_res(w) = Σᵢ (yᵢ − ŷᵢ)² = ‖y − Xw‖²
+Closed form (the normal equation, from Day 3):   ŵ = (XᵀX)⁻¹ Xᵀy
+One feature:   slope  w₁ = Σ(xᵢ − x̄)(yᵢ − ȳ) / Σ(xᵢ − x̄)²      intercept  w₀ = ȳ − w₁x̄</div>
+<p><strong>Why squares?</strong> Three reasons. (1) Squaring makes every residual positive and penalizes big misses much more than small ones. (2) It gives a smooth, bowl-shaped (convex) loss with a single minimum and a closed-form solution. (3) From Day 11: if the noise ε is Gaussian, minimizing squared error <em>is</em> maximum likelihood estimation. MSE is the Gaussian log-likelihood with the constants stripped off.</p>
+<p><strong>Worked example.</strong> Four customers: x = years as customer [1, 2, 3, 4], y = products held [2, 4, 5, 8].</p>
+<div class="formula">x̄ = 2.5        ȳ = 4.75
+x − x̄ = [−1.5, −0.5, 0.5, 1.5]        y − ȳ = [−2.75, −0.75, 0.25, 3.25]
+Σ(x−x̄)(y−ȳ) = 4.125 + 0.375 + 0.125 + 4.875 = 9.5
+Σ(x−x̄)²     = 2.25 + 0.25 + 0.25 + 2.25 = 5
+w₁ = 9.5 / 5 = 1.9          w₀ = 4.75 − 1.9 × 2.5 = 0
+ŷ = 1.9x  →  predictions [1.9, 3.8, 5.7, 7.6]
+residuals    [0.1, 0.2, −0.7, 0.4]          (they sum to 0, always true with an intercept)
+SS_res = 0.01 + 0.04 + 0.49 + 0.16 = 0.70</div>
+<p><strong>In practice</strong> libraries don't invert XᵀX (it's slow and numerically unstable when features are correlated). sklearn's <code>LinearRegression</code> uses a least-squares solver based on matrix decompositions; with millions of rows you'd use <code>SGDRegressor</code> (gradient descent, Day 6).</p>
+<pre><code>from sklearn.linear_model import LinearRegression
+import numpy as np
+X = np.array([[1], [2], [3], [4]]); y = np.array([2, 4, 5, 8])
+m = LinearRegression().fit(X, y)
+print(m.coef_, m.intercept_)     # [1.9]  ~0.0</code></pre>
+
+<h3>3. The assumptions, and what breaks when they fail</h3>
+<p>OLS will happily fit any data. The assumptions matter for two different things: whether <em>predictions</em> are good, and whether <em>inference</em> (standard errors, p-values, confidence intervals on coefficients) is trustworthy. Remember them as <strong>LINE</strong>:</p>
+<div class="table-wrap"><table>
+<tr><th>Assumption</th><th>Meaning</th><th>If violated</th><th>How to check / fix</th></tr>
+<tr><td><strong>L</strong>inearity</td><td>E[y | x] is linear in the (possibly transformed) features</td><td>Biased predictions: systematic misses in some regions</td><td>Residuals vs fitted show a curve. Fix: add polynomial/log/spline features, interactions, or use a non-linear model</td></tr>
+<tr><td><strong>I</strong>ndependence</td><td>Errors are independent of each other</td><td>Standard errors too small, so p-values are overconfident. Common in time series and repeated customers</td><td>Residuals vs time show runs; Durbin–Watson test. Fix: time-series models, lag features, clustered standard errors</td></tr>
+<tr><td><strong>N</strong>ormal residuals</td><td>ε ~ Normal(0, σ²)</td><td>Point predictions are fine; small-sample p-values and prediction intervals are off</td><td>Q-Q plot, histogram of residuals. Matters less with large n (CLT)</td></tr>
+<tr><td><strong>E</strong>qual variance (homoscedasticity)</td><td>Var(ε) is the same for all x</td><td>Coefficients still unbiased, but standard errors are wrong and prediction intervals are too narrow for large values</td><td>Funnel in residuals vs fitted. Fix: log-transform y, weighted least squares, robust (HC) standard errors</td></tr>
+</table></div>
+<p>Two more conditions that interviewers like:</p>
+<ul>
+<li><strong>No perfect multicollinearity.</strong> If one feature is an exact combination of others (e.g., <code>total = a + b</code> and you include all three), XᵀX can't be inverted and coefficients aren't unique. Near-collinearity (income and spending at r = 0.95) makes coefficients unstable: large standard errors and signs that flip between samples, even though predictions stay fine. Check with the variance inflation factor (VIF); fix with Ridge (Day 17) or by dropping/combining features.</li>
+<li><strong>Exogeneity:</strong> E[ε | X] = 0, i.e., no important omitted variable correlated with the included ones. If violated, coefficients are biased, which matters a lot when you interpret them causally.</li>
+</ul>
+<div class="tip"><strong>The interview-grade summary:</strong> "Linearity and exogeneity matter for unbiased coefficients and good predictions. Independence, equal variance and normality mainly matter for valid standard errors and intervals. For a pure prediction task I care most about linearity and checking residuals; for inference or explanation I care about all of them."</div>
+
+<h3>4. Interpreting coefficients</h3>
+<p><strong>The phrase to memorize:</strong> "A one-unit increase in xⱼ is associated with a wⱼ change in the predicted y, <em>holding all other features constant</em>."</p>
+<p><strong>Worked example.</strong> A model for monthly card spend (₹): <code>spend = 2,000 + 0.08·income − 150·age + 3,500·is_premium</code>.</p>
+<ul>
+<li>Two customers identical except income differs by ₹10,000: predicted spend differs by 0.08 × 10,000 = ₹800.</li>
+<li>A premium customer is predicted to spend ₹3,500 more than an otherwise identical non-premium one (dummy variable: the coefficient is the shift relative to the reference category).</li>
+<li>The intercept ₹2,000 is the prediction when every feature is 0: income 0, age 0. That's not a real person, so don't interpret it unless features are centred.</li>
+</ul>
+<p><strong>Traps.</strong></p>
+<ol>
+<li><strong>Scale.</strong> A coefficient's size depends on the feature's units. 0.08 per rupee of income is not "smaller" than 150 per year of age. To compare importance, standardize features first (then each coefficient is "effect of a one-standard-deviation change").</li>
+<li><strong>Correlated features.</strong> "Holding others constant" may be unrealistic: you can't raise income while holding "income bracket" fixed. With collinearity, the credit gets split arbitrarily between features, and a coefficient can even have the "wrong" sign.</li>
+<li><strong>Association, not causation.</strong> Premium customers spend more, but making someone premium won't necessarily raise their spending (they were selected because they spend). Causal claims need experiments (Day 13) or causal methods.</li>
+<li><strong>Log targets.</strong> If you model log(y), a coefficient w means roughly a 100·w% change in y per unit of x (exactly e^w − 1). w = 0.05 → e^0.05 − 1 ≈ 5.1% increase.</li>
+</ol>
+<div class="warn"><strong>Interview trap / project connection.</strong> If you mention forecasting in Auto-Nesting, expect: "Did you use linear regression or anything with coefficients? How did you interpret them? Were residuals independent over time?" Time-series residuals are almost never independent, so standard OLS p-values on time-ordered data are overconfident. A strong answer mentions checking autocorrelation of residuals, using lagged features, and validating with a time-based split rather than random splits.</div>
+
+<h3>5. Polynomial features: curves with a linear model</h3>
+<p>If the relationship between x and y is curved (e.g., default risk falls with age and then rises again), a straight line misses it. Add powers of x as new features:</p>
+<div class="formula">Degree 2 with one feature:   ŷ = w₀ + w₁x + w₂x²
+Degree 2 with two features:  ŷ = w₀ + w₁x₁ + w₂x₂ + w₃x₁² + w₄x₁x₂ + w₅x₂²</div>
+<p>The model is still linear in the weights, so OLS works unchanged. The <code>x₁x₂</code> term is an <strong>interaction</strong>: the effect of x₁ depends on the value of x₂ (e.g., the effect of loan amount on risk depends on income).</p>
+<p><strong>The cost:</strong> the number of features explodes. With p features and degree d, the count (excluding the bias) is C(p+d, d) − 1. For p = 8 and d = 2: C(10, 2) − 1 = 44. For d = 3: C(11, 3) − 1 = 164. More features means more variance, so high degrees overfit (that's tomorrow's topic) and extrapolate wildly outside the training range.</p>
+<pre><code>from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import PolynomialFeatures, StandardScaler
+poly = make_pipeline(PolynomialFeatures(degree=2, include_bias=False), StandardScaler(), LinearRegression())</code></pre>
+<div class="note">Scale <em>after</em> creating polynomial terms: x² of a feature in the thousands is in the millions. Scaling doesn't change OLS predictions, but it matters for regularized models (Day 17) and numerical stability.</div>
+
+<h3>6. Regression metrics</h3>
+<p>Let eᵢ = yᵢ − ŷᵢ be the errors on n rows.</p>
+<div class="formula">MAE  = (1/n) Σ |eᵢ|                       same units as y; every rupee of error counts equally
+MSE  = (1/n) Σ eᵢ²                        squared units; punishes big errors heavily
+RMSE = √MSE                               back in y's units; still big-error-sensitive
+R²   = 1 − SS_res / SS_tot,   SS_tot = Σ (yᵢ − ȳ)²
+Adj R² = 1 − (1 − R²)(n − 1)/(n − p − 1)   p = number of features
+MAPE = (1/n) Σ |eᵢ / yᵢ|                    a percentage; undefined when any yᵢ = 0</div>
+<p><strong>Worked example (from section 2).</strong> Residuals [0.1, 0.2, −0.7, 0.4], y = [2, 4, 5, 8].</p>
+<div class="formula">MAE  = (0.1 + 0.2 + 0.7 + 0.4)/4 = 0.35
+MSE  = 0.70 / 4 = 0.175         RMSE = √0.175 ≈ 0.418
+SS_tot = 2.75² + 0.75² + 0.25² + 3.25² = 18.75
+R²   = 1 − 0.70/18.75 ≈ 0.963</div>
+<p><strong>MAE vs RMSE: the outlier example.</strong> Errors [1, 1, 1, 1, 10]: MAE = 14/5 = 2.8, but RMSE = √((4 + 100)/5) = √20.8 ≈ 4.56. One big miss dominates RMSE. So:</p>
+<ul>
+<li>Use <strong>RMSE/MSE</strong> when large errors are disproportionately costly (under-forecasting cash demand at an ATM by a lot is much worse than missing by a little), or when you want the model to predict the <em>mean</em>. Minimizing MSE gives the conditional mean.</li>
+<li>Use <strong>MAE</strong> when all errors cost proportionally, when there are outliers you don't want to dominate, or when you want the <em>median</em>. Minimizing MAE gives the conditional median.</li>
+<li><strong>RMSE ≥ MAE</strong> always. A big gap between them means a few large errors.</li>
+</ul>
+<p><strong>R²</strong> is the fraction of the variance in y that the model explains, relative to always predicting the mean ȳ. R² = 0: no better than predicting the mean. R² = 1: perfect. <strong>R² can be negative</strong> on validation/test data when the model is worse than predicting the mean (e.g., a badly overfit polynomial, or a model trained on a different population). On the training data with an intercept, OLS's R² is always between 0 and 1.</p>
+<p><strong>Adjusted R²</strong> penalizes extra features. Plain R² on training data never decreases when you add a feature, even pure noise. Example: R² = 0.80 with n = 50, p = 5: adj R² = 1 − 0.20 × 49/44 ≈ 0.777. Adjusted R² is a classical-statistics tool; in ML we compare models on validation data instead, which handles the same problem directly.</p>
+<p><strong>MAPE</strong> is popular with business users ("we're off by 8% on average") but it has problems: it blows up when actuals are near zero, and it penalizes over-forecasts more than under-forecasts (an under-forecast can be off by at most 100%, an over-forecast by any amount). Example: actuals [100, 200, 50], predictions [110, 180, 60]: |errors|/actual = [0.10, 0.10, 0.20], MAPE ≈ 13.3%. Alternatives: WAPE (Σ|e| / Σ|y|) or sMAPE.</p>
+<div class="table-wrap"><table>
+<tr><th>Metric</th><th>Units</th><th>Outlier sensitivity</th><th>Good for</th><th>Watch out</th></tr>
+<tr><td>MAE</td><td>y</td><td>Low</td><td>Robust, interpretable error</td><td>Not differentiable at 0 (fine in practice)</td></tr>
+<tr><td>RMSE</td><td>y</td><td>High</td><td>When big errors are costly</td><td>Dominated by a few points</td></tr>
+<tr><td>R²</td><td>None</td><td>High (uses squares)</td><td>Comparing to the mean baseline</td><td>Depends on the variance of y in the sample; can be negative out of sample</td></tr>
+<tr><td>MAPE</td><td>%</td><td>Explodes near y = 0</td><td>Business communication</td><td>Asymmetric; undefined at zero</td></tr>
+</table></div>
+
+<h3>7. Residual analysis</h3>
+<p>The residual plot (residuals on the vertical axis, predicted values on the horizontal axis) is the single most useful diagnostic. What you <em>want</em> is a shapeless horizontal band around zero. What the common shapes mean:</p>
+<div class="table-wrap"><table>
+<tr><th>Pattern</th><th>Diagnosis</th><th>Typical fix</th></tr>
+<tr><td>U-shape or arch</td><td>Non-linearity the model is missing</td><td>Polynomial or spline features, transforms, a non-linear model</td></tr>
+<tr><td>Funnel (spread grows with ŷ)</td><td>Heteroscedasticity: errors scale with the size of y</td><td>Log-transform y, model relative error, weighted least squares</td></tr>
+<tr><td>A few far points</td><td>Outliers or data errors</td><td>Investigate them; consider MAE/Huber loss</td></tr>
+<tr><td>Diagonal stripe of points</td><td>A capped or censored target (e.g., values clipped at a maximum)</td><td>Treat capped rows separately; don't trust predictions near the cap</td></tr>
+<tr><td>Waves when plotted against time</td><td>Autocorrelated errors</td><td>Lag features, time-series models</td></tr>
+</table></div>
+<p>Also plot predicted vs actual (points should hug the diagonal) and a histogram or Q-Q plot of residuals (for normality).</p>
+<p><strong>California Housing, which you'll fit today,</strong> shows several of these: the target (median house value in units of $100,000) is capped at 5.0, about 990 of 20,640 districts sit at the cap, which creates a diagonal stripe in the residual plot. The residual spread also grows with the prediction (a funnel), and plain linear regression predicts a few negative house values, which is impossible.</p>
+<div class="warn"><strong>Pitfall: skewed targets.</strong> Loan amounts, incomes, transaction values and claim sizes are right-skewed: most are small, a few are huge. OLS on the raw scale lets the huge ones dominate, produces funnel-shaped residuals, and can predict negatives. The usual fix is to model log(1 + y) with <code>TransformedTargetRegressor</code>, then evaluate on the original scale. Back-transformed predictions estimate something closer to the median than the mean, so if you need totals (e.g., expected loss), check for bias. Always verify that the transform actually helps on validation data.</div>
+
+<h3>8. Multicollinearity, measured: the variance inflation factor</h3>
+<p><strong>Intuition.</strong> If two features move together almost perfectly, the data can't tell which one deserves the credit. Picture two people pushing a car together: you can measure how fast the car moves, but not how hard each person pushed. The total effect is well estimated; the split between them is not.</p>
+<p><strong>The measure.</strong> Regress feature j on all the <em>other</em> features and call the resulting R² value R²ⱼ. Then:</p>
+<div class="formula">VIF_j = 1 / (1 − R²ⱼ)
+SE(ŵⱼ) is inflated by a factor of √VIF_j compared with uncorrelated features</div>
+<p><strong>Worked example.</strong> Monthly income and monthly card limit have correlation r = 0.95. With only those two features, R²ⱼ = r² = 0.9025, so VIF = 1 / 0.0975 ≈ 10.3 and the standard error of each coefficient is √10.3 ≈ 3.2 times larger than it would be without the correlation. A coefficient that would have been estimated as 0.08 ± 0.01 becomes 0.08 ± 0.032: its 95% interval is roughly 0.02 to 0.14, and in a different sample it could easily be near zero. If instead R²ⱼ = 0.8, VIF = 5 and the inflation is √5 ≈ 2.2.</p>
+<p><strong>Rules of thumb:</strong> VIF above 5 deserves a look, above 10 is serious. What to do depends on the goal:</p>
+<ul>
+<li><strong>Prediction only:</strong> often nothing. Predictions stay accurate as long as the correlation pattern holds in new data. Ridge regression (Day 17) stabilizes things cheaply.</li>
+<li><strong>Interpretation (scorecards, reason codes, regulator review):</strong> drop one of the pair, combine them (e.g., a utilization ratio = balance / limit, which is usually more meaningful anyway), or use PCA on the group (Day 32), at the cost of interpretability.</li>
+</ul>
+<pre><code>from statsmodels.stats.outliers_influence import variance_inflation_factor   # pip install statsmodels
+import statsmodels.api as sm
+Xc = sm.add_constant(X_train)
+vif = pd.Series([variance_inflation_factor(Xc.values, i) for i in range(1, Xc.shape[1])],
+                index=X_train.columns)
+print(vif.sort_values(ascending=False).round(1))   # on California Housing, AveRooms/AveBedrms and Latitude/Longitude stand out</code></pre>
+
+<h3>9. Where linear regression shows up in banking</h3>
+<ul>
+<li><strong>Loss given default (LGD) and exposure at default (EAD)</strong> models in credit risk are often linear or generalized-linear models, because regulators need transparent, stable drivers.</li>
+<li><strong>Income estimation</strong> for applicants who don't document income, from bureau and transaction features.</li>
+<li><strong>Stress testing:</strong> regressing portfolio default rates on macro variables (unemployment, interest rates) to project losses under scenarios.</li>
+<li><strong>Baselines for forecasting</strong> deposits, call-centre volumes, or cash demand: a linear model with lags and calendar features is the bar a fancier model must clear.</li>
+<li><strong>Pricing elasticity:</strong> how response or balance changes with the offered rate, usually on log scales so coefficients read as percentages.</li>
+</ul>
+<p>In all of these, the reasons to choose linear regression are the same: few data requirements, fast, coefficients that a risk committee can read and challenge, and well-understood statistical behaviour. Its weakness is that it only captures interactions and curves you engineer yourself, which is where trees and boosting (Days 22–26) come in.</p>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week03/day16_linreg.ipynb</code>. California Housing has 20,640 districts, 8 numeric features, target = median house value in $100,000s. (If the download fails with an SSL error on macOS, see the note on Day 15.)</p>
+
+<div class="card"><h4>Task 1: Load and split (5 min)</h4>
+<pre><code>import numpy as np, pandas as pd, matplotlib.pyplot as plt
+from sklearn.datasets import fetch_california_housing
+from sklearn.model_selection import train_test_split
+
+X, y = fetch_california_housing(return_X_y=True, as_frame=True)
+print(X.shape, list(X.columns))
+print(y.describe())
+print("rows at the cap:", (y &gt;= 5).sum())
+X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)</code></pre>
+<p><strong>Expect:</strong> (20640, 8); target mean ≈ 2.07, max 5.00001; 992 rows at the cap.</p></div>
+
+<div class="card"><h4>Task 2: Baseline → linear → polynomial degree 2 (15 min)</h4>
+<p>Fit <code>DummyRegressor()</code>, a scaled <code>LinearRegression</code>, and degree-2 polynomial + scaling + <code>LinearRegression</code>. Build a table with MAE, RMSE, R² on the test set.</p>
+<pre><code>from sklearn.dummy import DummyRegressor
+from sklearn.linear_model import LinearRegression
+from sklearn.preprocessing import PolynomialFeatures, StandardScaler
+from sklearn.pipeline import make_pipeline
+from sklearn.metrics import mean_absolute_error, root_mean_squared_error, r2_score
+
+models = {
+    "dummy":  DummyRegressor(),
+    "linear": ...,   # your pipeline
+    "poly2":  ...,
+}
+# fit each, predict X_test, collect MAE / RMSE / R²</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>models = {
+    "dummy":  DummyRegressor(),
+    "linear": make_pipeline(StandardScaler(), LinearRegression()),
+    "poly2":  make_pipeline(PolynomialFeatures(2, include_bias=False), StandardScaler(), LinearRegression()),
+}
+rows = []
+for name, m in models.items():
+    m.fit(X_train, y_train); p = m.predict(X_test)
+    rows.append(dict(model=name, MAE=mean_absolute_error(y_test, p),
+                     RMSE=root_mean_squared_error(y_test, p), R2=r2_score(y_test, p)))
+print(pd.DataFrame(rows).round(3))</code></pre>
+<div class="table-wrap"><table>
+<tr><th>model</th><th>MAE</th><th>RMSE</th><th>R²</th></tr>
+<tr><td>dummy</td><td>0.906</td><td>1.145</td><td>−0.000</td></tr>
+<tr><td>linear</td><td>0.533</td><td>0.746</td><td>0.576</td></tr>
+<tr><td>poly2</td><td>0.467</td><td>0.681</td><td>0.646</td></tr>
+</table></div>
+<p>Dummy R² is ≈ 0 by construction (it predicts the training mean). Polynomial terms help: interactions like latitude × longitude capture location effects. Note RMSE &gt; MAE everywhere: some large errors, many from capped districts. (<code>root_mean_squared_error</code> exists in sklearn ≥ 1.4; in older versions use <code>mean_squared_error(..., squared=False)</code>.)</p></div></details></div>
+
+<div class="card"><h4>Task 3: Read the coefficients (10 min)</h4>
+<p>Fit an <em>unscaled</em> <code>LinearRegression</code> on <code>X_train</code> and print coefficients with names. Then fit the scaled version and compare. Answer: what does the <code>MedInc</code> coefficient mean in words? Why is <code>AveBedrms</code> positive while <code>AveRooms</code> is negative?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>lr = LinearRegression().fit(X_train, y_train)
+print(pd.Series(lr.coef_, index=X.columns).round(4))
+scaled = make_pipeline(StandardScaler(), LinearRegression()).fit(X_train, y_train)
+print(pd.Series(scaled[-1].coef_, index=X.columns).round(3))</code></pre>
+<p>Unscaled MedInc ≈ 0.449: holding the other features fixed, an extra 1 unit of median income ($10,000) is associated with about 0.449 × $100,000 ≈ $44,900 higher median house value. <code>AveRooms</code> (≈ −0.12) and <code>AveBedrms</code> (≈ +0.78) are strongly correlated, so their individual signs aren't meaningful on their own: holding total rooms fixed, more bedrooms means fewer other rooms (smaller living spaces), and the model splits credit between the two in a way that predicts well but reads oddly. This is the collinearity trap from section 4. The scaled coefficients let you compare features: MedInc, Latitude and Longitude dominate.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Residual plots (10 min)</h4>
+<p>For the linear model, plot (a) residuals vs predicted, (b) predicted vs actual, (c) a histogram of residuals. Then compute the mean absolute residual within 5 quantile bins of the predictions. Count negative predictions.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>lin = models["linear"]
+pred = lin.predict(X_test); res = y_test - pred
+fig, ax = plt.subplots(1, 3, figsize=(15, 4))
+ax[0].scatter(pred, res, s=3, alpha=0.3); ax[0].axhline(0, color="k"); ax[0].set(xlabel="predicted", ylabel="residual")
+ax[1].scatter(y_test, pred, s=3, alpha=0.3); ax[1].plot([0, 5], [0, 5], "k"); ax[1].set(xlabel="actual", ylabel="predicted")
+ax[2].hist(res, bins=60); plt.show()
+
+print(pd.Series(np.abs(res.values)).groupby(pd.qcut(pred, 5), observed=False).mean().round(3))
+print("negative predictions:", (pred &lt; 0).sum())</code></pre>
+<p><strong>Observe:</strong> the mean |residual| rises from about 0.39 in the lowest bin to about 0.68 in the highest: a funnel (heteroscedasticity). In the residual plot you'll see a sharp diagonal line of points: those are the capped districts at 5.0, where the true value is "5 or more". In predicted vs actual, there's a vertical wall at actual = 5. About 15 test predictions are negative. Each is a sign that the plain linear model is misspecified.</p></div></details></div>
+
+<div class="card"><h4>Task 5: Does a log target help here? (5 min)</h4>
+<pre><code>from sklearn.compose import TransformedTargetRegressor
+t = TransformedTargetRegressor(regressor=LinearRegression(), func=np.log1p, inverse_func=np.expm1)
+t.fit(X_train, y_train); p = t.predict(X_test)
+print(mean_absolute_error(y_test, p), r2_score(y_test, p))</code></pre>
+<details><summary>Show solution</summary><div class="answer"><p>You get MAE ≈ 0.536 and R² ≈ 0.27: <em>worse</em> R² than the plain model. A handful of districts with extreme feature values (e.g., very large <code>AveOccup</code>) get huge predictions after exponentiating, and squared-error metrics punish those. Lesson: a log target is a standard fix for skewed targets like loan amounts, but you must verify it on validation data, and pair it with outlier handling (clip or log-transform extreme features). This target isn't very skewed and is capped, so the transform doesn't fit it well.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "LINE assumptions, and which ones affect only standard errors?" → Independence, Equal variance, Normality mainly affect inference; Linearity affects bias. (2) "MAE vs RMSE?" → MAE: median, robust; RMSE: mean, punishes big errors; RMSE ≥ MAE. (3) "When is R² negative?" → out of sample, when the model is worse than predicting the mean.</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. What are the assumptions of linear regression, and what happens if they're violated?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Four classic ones: linearity of the conditional mean in the features, independent errors, constant error variance, and normally distributed errors; plus no perfect multicollinearity and no omitted variables correlated with the features. They matter differently. If linearity fails, predictions are systematically biased in some regions; I'd see a curve in residuals vs fitted and fix it with transformations, polynomial or spline terms, or a non-linear model. If independence fails, as with time series or repeated customers, the coefficient estimates are still fine but standard errors are too small, so p-values look more significant than they are; I'd use time-aware models or clustered standard errors. Heteroscedasticity also leaves coefficients unbiased but makes standard errors and prediction intervals wrong; a funnel in residuals is the sign, and a log target, weighted least squares, or robust standard errors fix it. Non-normal errors mostly affect small-sample inference; with large n, the CLT covers it. Multicollinearity doesn't hurt predictions but makes individual coefficients unstable and hard to interpret, which is where Ridge or dropping features helps. So for pure prediction I focus on linearity and validation error; for interpretation, all of them matter.</p></div></details></div>
+
+<div class="q"><strong>2. MAE vs RMSE: when would you prefer each?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>RMSE squares errors before averaging, so large errors dominate it; MAE weights every unit of error equally. I'd use RMSE when big misses are disproportionately costly, for example under-forecasting ATM cash or liquidity needs, and when the model should target the mean. Minimizing squared error gives the conditional mean, which is what you want when predictions are summed into totals. I'd use MAE when costs scale linearly with the error, when there are outliers or data errors I don't want to dominate, or when the median is the more useful prediction. MAE is also easier to explain: "on average we're off by ₹X". RMSE is always at least MAE; a big gap tells me a few large errors exist and I should look at them. Often I report both, plus a business metric.</p></div></details></div>
+
+<div class="q"><strong>3. Can R² be negative?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Yes. R² = 1 − SS_res / SS_tot compares the model's squared error to that of always predicting the mean. On training data, OLS with an intercept can always do at least as well as the mean, so training R² is between 0 and 1. But on validation or test data, or for a model fit without an intercept or by another method, the model can do worse than the mean, making SS_res bigger than SS_tot and R² negative. That typically happens with heavy overfitting (e.g., a high-degree polynomial), distribution shift between train and test, or a bug such as misaligned predictions. sklearn's <code>r2_score</code> on a test set uses the test set's own mean, so a negative value means "worse than a constant predictor".</p></div></details></div>
+
+<div class="q"><strong>4. Your coefficient for income in a spending model is negative, which makes no business sense. What could be going on?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Most likely multicollinearity: income is correlated with other included features, such as an income band, credit limit, or number of products, and the model splits the effect among them, so the income coefficient becomes "the effect of income holding credit limit fixed", which could be negative. I'd check correlations and VIFs, fit income alone, and see whether the sign flips. Other causes: an omitted confounder, outliers or data errors in income (e.g., wrong units), a non-linear relationship forced into a line, or a scale issue in feature engineering. For prediction, a counter-intuitive sign may be harmless, but if the model is used for explanations or credit decisions, I'd fix it: drop or combine collinear features, use Ridge, or constrain monotonicity.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> Errors are [2, −2, 1, −1]. Compute MAE, MSE and RMSE.
+<details><summary>Answer</summary><div class="answer">MAE = (2 + 2 + 1 + 1)/4 = <strong>1.5</strong>. MSE = (4 + 4 + 1 + 1)/4 = <strong>2.5</strong>. RMSE = √2.5 ≈ <strong>1.581</strong>. RMSE &gt; MAE because the two errors of size 2 count more after squaring.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> SS_res = 20 and SS_tot = 100. What is R²?
+<details><summary>Answer</summary><div class="answer">R² = 1 − 20/100 = <strong>0.80</strong>. The model explains 80% of the variance in y around its mean.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> R² = 0.80 with n = 50 rows and p = 5 features. What is adjusted R²?
+<details><summary>Answer</summary><div class="answer">Adj R² = 1 − (1 − 0.80) × (50 − 1)/(50 − 5 − 1) = 1 − 0.20 × 49/44 = 1 − 0.2227 ≈ <strong>0.777</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does a funnel-shaped residual plot indicate?
+<details><summary>Answer</summary><div class="answer">Heteroscedasticity: the variance of errors changes with the predicted value (usually grows with it). Coefficients stay unbiased, but standard errors, p-values and prediction intervals are wrong (intervals too narrow for large values). Fixes: log-transform the target, model relative error, weighted least squares, or heteroscedasticity-robust standard errors.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> You're predicting loan amounts, which are very skewed. What do you change?
+<details><summary>Answer</summary><div class="answer">(1) Model log(1 + amount) instead of the raw amount (<code>TransformedTargetRegressor</code>), which reduces the influence of a few huge loans and stabilizes variance; evaluate back on the original scale. (2) Consider MAE, Huber loss, or quantile regression if outliers dominate. (3) Log-transform skewed input features too (income). (4) Report MAE or WAPE alongside RMSE, and by segment (small vs large loans). (5) Remember that exponentiating a log-model prediction estimates roughly the median, so correct for bias if you need totals. (6) Check that the transform actually improves validation error; consider tree models, which are insensitive to monotone transforms of features.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A model is fit on log(spend). The coefficient for <code>is_premium</code> is 0.30. Interpret it.
+<details><summary>Answer</summary><div class="answer">Holding other features fixed, premium customers' predicted spend is e^0.30 ≈ <strong>1.35 times</strong> that of non-premium customers, i.e., about 35% higher. (The shortcut "0.30 → 30%" works only for small coefficients; for 0.30 it understates the effect.)</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a pipeline that creates degree-3 polynomial features, scales them, and fits OLS. How many features does it create from 8 inputs?
+<details><summary>Answer</summary><div class="answer">
+<pre><code>make_pipeline(PolynomialFeatures(degree=3, include_bias=False), StandardScaler(), LinearRegression())</code></pre>
+Feature count without the bias = C(8 + 3, 3) − 1 = 165 − 1 = <strong>164</strong>. Check with <code>PolynomialFeatures(3, include_bias=False).fit(X).n_output_features_</code>.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/modules/linear_model.html">scikit-learn user guide: Linear models</a> <span class="src">(section 1.1.1 Ordinary Least Squares; skim the rest for Day 17)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/model_evaluation.html#regression-metrics">scikit-learn: Regression metrics</a> <span class="src">(R², MAE, MSE, MAPE definitions and edge cases)</span></li>
+<li><a href="https://www.statlearning.com/">An Introduction to Statistical Learning (free PDF)</a> <span class="src">(Chapter 3, Linear Regression, especially 3.3.3 "Potential Problems")</span></li>
+<li><a href="https://scikit-learn.org/stable/auto_examples/compose/plot_transformed_target.html">scikit-learn example: Effect of transforming the targets</a> <span class="src">(log targets with TransformedTargetRegressor)</span></li>
+<li><a href="https://www.statsmodels.org/stable/regression.html">statsmodels: Linear regression</a> <span class="src">(when you need p-values and standard errors: <code>sm.OLS(y, sm.add_constant(X)).fit().summary()</code>)</span></li>
+</ul>
+
+<div class="pager"><a href="day-15.html">← Day 15: The ML landscape &amp; workflow</a><a href="day-17.html">Day 17: Bias-variance, overfitting, regularization →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 16 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

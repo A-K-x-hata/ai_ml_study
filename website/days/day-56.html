@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 56 · Project 7: Banking intent classifier</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-57.html">Day 57 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 8 · Sequence models &amp; NLP · Week 8</p>
+<h1>Day 56: Project 7: Banking intent classifier</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Project</span><span class="pill">banking77</span><span class="pill">Links to: Artemis design choices</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="56"> Mark Day 56 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#brief">Project brief (P7)</a></li>
+<li><a href="#build">Build, step by step</a></li>
+<li><a href="#artemis">Link to Artemis design choices</a></li>
+<li><a href="#deliver">Deliverables and README template</a></li>
+<li><a href="#interview">How to talk about this in an interview</a></li>
+<li><a href="#quiz">Quiz: Days 50–55 (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>90 min</td><td>Build Project 7: three models, evaluation table, confusion analysis (steps 1–5 below)</td></tr>
+<tr><td>15 min</td><td>Present it out loud (3 minutes, then check against the model answer)</td></tr>
+<tr><td>15 min</td><td>Quiz: 10 mixed questions on Days 50–55</td></tr>
+</table></div>
+<div class="note">Full project list and spec: <a href="../pages/projects.html#p7">Projects page, P7</a>. Day 62 adds a fine-tuned DistilBERT to this same project. Leave a row for it in your table.</div>
+
+<div class="card"><strong>By the end of today you have:</strong>
+<ul>
+<li>Three comparable intent classifiers (TF-IDF + LR, embeddings + LR, embeddings + XGBoost) with the same split and the same metrics.</li>
+<li>A comparison table: macro-F1, p95 latency, and cost per 1k messages.</li>
+<li>A confusion analysis: the 10 most confused intent pairs, and why they confuse.</li>
+<li>A written link to the Artemis design decision: "I chose X over Y; here is what the measurements would say".</li>
+</ul></div>
+
+<h2 id="brief">Project brief (P7)</h2>
+<p><strong>Goal.</strong> A bank receives short customer messages ("My card payment was declined", "How do I top up?") and must route each one to the right intent. You will build and compare several classifiers on a public dataset, with every alternative <em>measured</em> instead of argued about. This is a structured version of the Artemis decision (embeddings + XGBoost vs the alternatives).</p>
+<p><strong>Dataset.</strong> <a href="https://huggingface.co/datasets/PolyAI/banking77">PolyAI/banking77</a>: 13,083 online-banking customer queries, 77 intents. Train 10,003, test 3,080. Intents are fine-grained and some are near-duplicates (for instance, several different "card payment" problems), which is what makes it interesting.</p>
+<pre><code>from datasets import load_dataset
+ds = load_dataset("PolyAI/banking77")
+names = ds["train"].features["label"].names      # 77 intent names
+print(ds)                                        # train: 10003, test: 3080
+print(ds["train"][0], names[ds["train"][0]["label"]])</code></pre>
+<p><strong>Evaluation required.</strong> On the same held-out data for every model: macro-F1 and accuracy; p95 inference latency for a single message (CPU, batch size 1, measured over at least 200 messages and including the embedding step); estimated cost per 1,000 messages; the top confused intent pairs.</p>
+<p><strong>Constraints.</strong> Fix <code>random_state=42</code> everywhere. Tune hyperparameters on a validation split cut from train, and touch the test set only once per model for final numbers.</p>
+
+<h2 id="build">Build, step by step</h2>
+<p>Create <code>projects/p7_banking_intents/</code> with a notebook <code>p7.ipynb</code> (and later <code>README.md</code>). Install: <code>pip install datasets scikit-learn sentence-transformers xgboost pandas matplotlib</code>.</p>
+
+<div class="card"><h4>Step 1: Load data and make a validation split (10 min)</h4>
+<pre><code>import numpy as np, pandas as pd, time
+from datasets import load_dataset
+from sklearn.model_selection import train_test_split
+
+ds = load_dataset("PolyAI/banking77")
+names = ds["train"].features["label"].names
+X_all, y_all = ds["train"]["text"], np.array(ds["train"]["label"])
+X_test, y_test = ds["test"]["text"], np.array(ds["test"]["label"])
+
+# TODO: stratified 80/20 split of train into X_tr/X_val and y_tr/y_val
+# TODO: print the class counts (min, max) of the training set. Is it balanced?</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>X_tr, X_val, y_tr, y_val = train_test_split(
+    X_all, y_all, test_size=0.2, stratify=y_all, random_state=42)
+counts = np.bincount(y_all)
+print(counts.min(), counts.max(), len(X_tr), len(X_val))   # roughly 35 ... 187</code></pre>
+<p>The training set is somewhat imbalanced (a few classes with only a few dozen examples), so macro-F1 is the right headline metric. Accuracy is reported too, for comparison with published results.</p></div></details></div>
+
+<div class="card"><h4>Step 2: Baseline A, TF-IDF + logistic regression (15 min)</h4>
+<pre><code>from sklearn.pipeline import make_pipeline
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import f1_score, accuracy_score
+
+# TODO: pipeline: TfidfVectorizer(ngram_range=(1,2), sublinear_tf=True, min_df=2)
+#       + LogisticRegression(C=..., max_iter=1000)
+# TODO: choose C from [1, 10, 30] using the validation set; report val macro-F1
+# TODO: write a helper evaluate(y_true, y_pred) returning dict(macro_f1, acc)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def evaluate(y_true, y_pred):
+    return dict(macro_f1=f1_score(y_true, y_pred, average="macro"),
+                acc=accuracy_score(y_true, y_pred))
+
+best = None
+for C in [1, 10, 30]:
+    pipe = make_pipeline(
+        TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True, min_df=2),
+        LogisticRegression(C=C, max_iter=1000))
+    pipe.fit(X_tr, y_tr)
+    m = evaluate(y_val, pipe.predict(X_val))
+    print(C, m)
+    if best is None or m["macro_f1"] &gt; best[0]:
+        best = (m["macro_f1"], C)
+
+tfidf_lr = make_pipeline(
+    TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True, min_df=2),
+    LogisticRegression(C=best[1], max_iter=1000)).fit(X_all, y_all)   # refit on train+val
+res = {}
+res["tfidf+LR"] = evaluate(y_test, tfidf_lr.predict(X_test))
+print(res)</code></pre>
+<p>Expect roughly 0.85–0.90 macro-F1 on the test set. Strong, because the messages are short and keyword-heavy. This is the baseline everything else has to beat.</p></div></details></div>
+
+<div class="card"><h4>Step 3: Sentence embeddings + logistic regression (20 min)</h4>
+<p>Encode all messages once with <code>all-MiniLM-L6-v2</code> (384-d, runs on CPU in a minute or two). Cache the arrays to disk with <code>np.save</code> so you never recompute them.</p>
+<pre><code>from sentence_transformers import SentenceTransformer
+emb_model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+
+# TODO: E_all = encode(X_all), E_test = encode(X_test)   (normalize_embeddings=True)
+# TODO: split E_all with the SAME indices as in Step 1 (hint: split indices, not texts)
+# TODO: fit LogisticRegression on embeddings, tune C on validation, report test metrics</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>E_all  = emb_model.encode(X_all,  batch_size=128, normalize_embeddings=True, show_progress_bar=True)
+E_test = emb_model.encode(X_test, batch_size=128, normalize_embeddings=True)
+np.save("E_all.npy", E_all); np.save("E_test.npy", E_test)
+
+idx = np.arange(len(X_all))
+tr_idx, val_idx = train_test_split(idx, test_size=0.2, stratify=y_all, random_state=42)
+# same random_state + same stratification => same split as Step 1
+
+for C in [1, 10, 100]:
+    lr = LogisticRegression(C=C, max_iter=2000).fit(E_all[tr_idx], y_all[tr_idx])
+    print(C, evaluate(y_all[val_idx], lr.predict(E_all[val_idx])))
+
+emb_lr = LogisticRegression(C=10, max_iter=2000).fit(E_all, y_all)   # pick your best C
+res["emb+LR"] = evaluate(y_test, emb_lr.predict(E_test))
+print(res)</code></pre>
+<p>Typical result: about 0.90–0.92 macro-F1 (a bit above TF-IDF, because embeddings handle paraphrases such as "my money hasn't arrived" vs "transfer not received"). The gain may be smaller than you expect, and that is a real finding.</p></div></details></div>
+
+<div class="card"><h4>Step 4: Embeddings + XGBoost (20 min)</h4>
+<p>This is the Artemis recipe. XGBoost builds 77 trees per boosting round (one per class), so keep it modest: <code>n_estimators=300</code>, <code>max_depth=5</code>, <code>learning_rate=0.1</code>, <code>tree_method="hist"</code>, and early stopping on the validation set.</p>
+<pre><code>import xgboost as xgb
+
+# TODO: XGBClassifier(objective="multi:softprob", n_estimators=300, max_depth=5,
+#                     learning_rate=0.1, subsample=0.8, colsample_bytree=0.5,
+#                     tree_method="hist", early_stopping_rounds=20, eval_metric="mlogloss")
+# TODO: fit on E_all[tr_idx] with eval_set=[(E_all[val_idx], y_all[val_idx])]
+# TODO: report test macro-F1 and best_iteration. Time the training.</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>t0 = time.time()
+xgb_clf = xgb.XGBClassifier(
+    objective="multi:softprob", n_estimators=300, max_depth=5, learning_rate=0.1,
+    subsample=0.8, colsample_bytree=0.5, tree_method="hist", n_jobs=-1,
+    early_stopping_rounds=20, eval_metric="mlogloss", random_state=42)
+xgb_clf.fit(E_all[tr_idx], y_all[tr_idx],
+            eval_set=[(E_all[val_idx], y_all[val_idx])], verbose=False)
+print("train time", time.time() - t0, "best iter", xgb_clf.best_iteration)
+res["emb+XGB"] = evaluate(y_test, xgb_clf.predict(E_test))
+print(res)</code></pre>
+<p>Expect XGBoost to be <em>no better, and often worse</em>, than logistic regression on dense embeddings (roughly 0.85–0.90), while training far slower. Reasons: embedding dimensions are dense, distributed features where a linear boundary works well; trees split on one coordinate at a time and have only ~100 examples per class here. The honest conclusion may be that XGBoost is not justified, and that is exactly what this project is for. (If your result differs, report your result.)</p></div></details></div>
+
+<div class="card"><h4>Step 5: Latency, cost and confusion analysis (25 min)</h4>
+<p><strong>Latency:</strong> time single-message inference over 200 test messages for each model (embedding step included for the embedding models) and report p50 and p95. <strong>Cost:</strong> for self-hosted CPU models, estimate the instance cost per hour divided by the messages per hour at your measured throughput; for an LLM, <code>(input_tokens × price_in + output_tokens × price_out) × 1000</code>. <strong>Confusion:</strong> list the 10 most-confused (true, predicted) intent pairs for the best model.</p>
+<pre><code>def latency_ms(predict_one, texts, n=200):
+    times = []
+    for t in texts[:n]:
+        t0 = time.perf_counter(); predict_one(t); times.append((time.perf_counter() - t0) * 1000)
+    return np.percentile(times, 50), np.percentile(times, 95)
+
+# TODO: predict_one for each model:
+#   tfidf_lr.predict([t])
+#   emb_lr.predict(emb_model.encode([t], normalize_embeddings=True))
+#   xgb_clf.predict(emb_model.encode([t], normalize_embeddings=True))
+# TODO: top confused pairs from sklearn.metrics.confusion_matrix with the diagonal zeroed</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.metrics import confusion_matrix
+enc1 = lambda t: emb_model.encode([t], normalize_embeddings=True)
+fns = {"tfidf+LR": lambda t: tfidf_lr.predict([t]),
+       "emb+LR":   lambda t: emb_lr.predict(enc1(t)),
+       "emb+XGB":  lambda t: xgb_clf.predict(enc1(t))}
+for k, f in fns.items():
+    res[k]["p50_ms"], res[k]["p95_ms"] = latency_ms(f, X_test)
+
+best_name = max(res, key=lambda k: res[k]["macro_f1"])
+pred = {"tfidf+LR": tfidf_lr.predict(X_test), "emb+LR": emb_lr.predict(E_test),
+        "emb+XGB": xgb_clf.predict(E_test)}[best_name]
+cm = confusion_matrix(y_test, pred, labels=range(77))
+np.fill_diagonal(cm, 0)
+pairs = sorted(((cm[i, j], names[i], names[j]) for i in range(77) for j in range(77) if cm[i, j]),
+               reverse=True)[:10]
+for n, t, p in pairs: print(n, t, "-&gt;", p)
+
+print(pd.DataFrame(res).T.round(3))</code></pre>
+<p>Latency pattern: TF-IDF + LR in about 1 ms; embedding models dominated by the encoder at about 10–30 ms on CPU; XGBoost adds little on top. Confused pairs usually come from near-synonymous intents (for example, different card-payment or transfer-failure intents), where the label boundary is a business convention, not a language difference. Read 5 examples of the top pair to write one sentence on why a human would also hesitate.</p>
+<p>Cost for CPU models is tiny: if an instance serves 50 messages/s, a million messages cost under an hour of instance time. Fill in your own numbers.</p></div></details></div>
+
+<div class="card"><h4>Step 6 (optional, if time): zero-shot LLM on 200 samples</h4>
+<p>Prompt an LLM with the 77 intent names and ask for exactly one. Compare macro-F1, latency and cost on 200 stratified test messages. Use any API you have access to; wrap it in <code>call_llm(prompt) -&gt; str</code>.</p>
+<pre><code>import random
+labels_txt = "\n".join(names)
+def build_prompt(msg):
+    return (f"Classify the banking customer message into exactly one intent.\n"
+            f"Intents:\n{labels_txt}\n\nMessage: {msg}\nAnswer with the intent name only.")
+
+# TODO: sample 200 test indices with a fixed seed; call_llm; map answer to a label id
+#       (exact match; count invalid answers as errors); record seconds per call and tokens
+# TODO: compute macro-F1 on those 200 and extrapolate cost per 1k messages</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>random.seed(42)
+sample = random.sample(range(len(X_test)), 200)
+name2id = {n: i for i, n in enumerate(names)}
+preds, truth, times, invalid = [], [], [], 0
+for i in sample:
+    t0 = time.perf_counter()
+    ans = call_llm(build_prompt(X_test[i])).strip()
+    times.append(time.perf_counter() - t0)
+    if ans not in name2id: invalid += 1
+    preds.append(name2id.get(ans, -1)); truth.append(y_test[i])
+print("macro-F1", f1_score(truth, preds, average="macro"), "invalid", invalid,
+      "p95 s", np.percentile(times, 95))
+# cost per 1k = (avg_in_tokens * price_in + avg_out_tokens * price_out) * 1000   (use your provider's current prices)</code></pre>
+<p>Expect lower macro-F1 than supervised models on this dataset (zero-shot models struggle with 77 fine-grained, business-specific intents and sometimes invent labels), and far higher latency and cost per message. Few-shot examples or retrieval of similar labelled messages would close part of the gap. Note: 200 samples across 77 classes is only ~2–3 per class, so per-class numbers are noise: say so in the write-up.</p></div></details></div>
+
+<h2 id="artemis">Link to Artemis design choices</h2>
+<p>P7 exists so you can answer the Artemis questions with evidence rather than opinion. Map each likely question (from the resume gap analysis) to what you can now say.</p>
+<div class="table-wrap"><table>
+<tr><th>Artemis question</th><th>What P7 lets you say</th></tr>
+<tr><td>Why XGBoost on embeddings instead of logistic regression, fine-tuned BERT or zero-shot LLM?</td><td>"On a public proxy task I measured all four. [Your numbers]. Where XGBoost won or lost and why. On Artemis the decision was made under [your real constraints], and I'd re-test LR first today."</td></tr>
+<tr><td>Is 80% precision / 80% recall micro or macro? How many classes?</td><td>You now report macro-F1 and per-class results by habit. Say which you used on Artemis and what the per-class spread was.</td></tr>
+<tr><td>How did you handle imbalance and rare classes?</td><td>Class counts range from tens to hundreds here. What <code>class_weight</code> or stratification did you use, and what did the per-class recall show for the rarest?</td></tr>
+<tr><td>What happens to low-confidence predictions?</td><td>Add a confidence-threshold experiment to P7 (below) and show the coverage-vs-accuracy trade-off.</td></tr>
+<tr><td>LLM cleaning and translation adds cost. How did you justify it?</td><td>banking77 is already clean English, so P7 cannot test this. Say so, and describe the ablation you ran or would run: same classifier with and without cleaning, same split.</td></tr>
+<tr><td>How would you monitor drift?</td><td>Track intent distribution, mean max-probability, and abstention rate weekly; sample-label a few hundred messages per month; compare embedding centroids.</td></tr>
+</table></div>
+<div class="warn"><strong>Interview trap.</strong> Do not claim that P7 results prove your Artemis choice was right. They show how the alternatives behave on a clean public dataset. State what is different on Artemis (messy long emails, label noise, merged labels, an imbalanced and drifting distribution, translation) and what would need to be measured there. An honest "my P7 numbers suggest LR on embeddings would have been a strong baseline I should have compared against" is a stronger answer than a defensive one.</div>
+<p><strong>Quick extra experiment (10 min, high value):</strong> take the best model's probabilities, sweep a confidence threshold from 0.3 to 0.9, and plot coverage (fraction answered) against accuracy on the answered messages. A table like "at threshold 0.7 the model answers 88% of messages at 96% accuracy; the rest go to a human" is exactly how you describe low-confidence routing.</p>
+<pre><code>proba = emb_lr.predict_proba(E_test)
+conf, pred = proba.max(1), proba.argmax(1)
+for th in [0.3, 0.5, 0.7, 0.9]:
+    m = conf &gt;= th
+    print(th, "coverage", m.mean().round(3), "acc on answered", (pred[m] == y_test[m]).mean().round(3))</code></pre>
+
+<h2 id="deliver">Deliverables and README template</h2>
+<div class="card"><strong>Checklist</strong>
+<ul>
+<li>Notebook runs top-to-bottom from a clean kernel (embeddings cached).</li>
+<li>One comparison table: model, macro-F1, accuracy, p50/p95 latency, cost per 1k messages, training time.</li>
+<li>Confusion analysis: top 10 confused pairs with 2–3 example messages each and a one-line explanation.</li>
+<li>Confidence-threshold plot or table.</li>
+<li>A final paragraph "link to Artemis" with the decision you would make and what you would still measure.</li>
+<li>Reserved row for DistilBERT (Day 62).</li>
+</ul></div>
+<pre><code># P7: Banking intent classifier (banking77)
+
+## Problem
+Route short customer messages to one of 77 intents. Why it matters: ...
+
+## Data
+PolyAI/banking77 (10,003 train / 3,080 test, 77 intents). Validation = stratified 20% of train. Notes on imbalance: ...
+
+## Approaches compared
+1. TF-IDF (1-2 grams) + logistic regression
+2. all-MiniLM-L6-v2 embeddings + logistic regression
+3. Same embeddings + XGBoost
+4. (Day 62) fine-tuned DistilBERT
+5. (optional) zero-shot LLM on 200 samples
+
+## Results (test set)
+| Model | Macro-F1 | Acc | p95 latency (ms) | Cost / 1k msgs | Train time |
+|---|---|---|---|---|---|
+| ... |
+
+## Error analysis
+Top confused pairs, examples, why.
+
+## Confidence and routing
+Threshold vs coverage vs accuracy.
+
+## What I'd do differently / limitations
+Clean public data vs messy real emails; 200-sample LLM test is noisy; ...
+
+## Link to Artemis
+Decision I would make today, and what I would measure there.
+
+## Reproduce
+pip install -r requirements.txt; jupyter nbconvert --execute p7.ipynb</code></pre>
+
+<h2 id="interview">How to talk about this in an interview</h2>
+<p>Use the 7-part template (problem, data, approach, alternatives rejected, evaluation, limitations, impact). Practise this out loud for 15 minutes today.</p>
+
+<div class="q"><strong>1. Tell me about a project where you compared several NLP approaches.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>"I built an intent classifier on the public banking77 dataset: 77 fine-grained banking intents, about 10k training messages. I wanted a clean experiment for a decision I'd made earlier at work, embeddings plus a gradient-boosted classifier versus the alternatives. I used one stratified validation split, tuned only on it, and touched the test set once per model. I compared TF-IDF with logistic regression, sentence embeddings with logistic regression, embeddings with XGBoost, and a fine-tuned DistilBERT, and for 200 messages a zero-shot LLM. I reported macro-F1 because classes are imbalanced, p95 single-message latency, and cost per thousand messages. [State your actual numbers.] The main takeaways: the strong TF-IDF baseline was closer to the embedding models than I expected, XGBoost added training cost but no accuracy on dense embeddings, fine-tuning gave the best accuracy at higher cost, and the zero-shot LLM was the most expensive and least accurate on such fine-grained labels. Most remaining errors are between near-duplicate intents where the boundary is a business convention. I added a confidence threshold so uncertain messages go to a human, with a coverage-versus-accuracy table."</p></div></details></div>
+
+<div class="q"><strong>2. Why macro-F1 and not accuracy?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Classes range from a few dozen to about 190 examples, and each intent matters to routing. Accuracy is dominated by the large classes. Macro-F1 averages per-class F1 and exposes failures on small intents. I also kept accuracy for comparability with published numbers and looked at a per-class report and confusion pairs.</p></div></details></div>
+
+<div class="q"><strong>3. Did XGBoost beat logistic regression on the embeddings? Why or why not?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>Your actual numbers and training times.</li>
+<li>Why linear models often match or beat trees on dense, normalized embeddings: information is spread over many dimensions, classes are nearly linearly separable in embedding space, and trees need many splits to approximate that.</li>
+<li>Where trees do help: mixing embeddings with heterogeneous tabular features (metadata, counts, categorical fields), which is the Artemis setting if you added such features. Say it only if true.</li>
+<li>That you would not use XGBoost by default for 77 classes with little data per class.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>4. How would this change for real, messy support emails?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>Long inputs: truncation, chunking, or extracting the first message; threads and signatures need cleaning.</li>
+<li>Noisy labels and overlapping intents: label audit, merged classes, multi-label rather than single-label.</li>
+<li>Multilingual text: translation or a multilingual encoder, with measured gain.</li>
+<li>Distribution shift: monitoring, periodic relabelling.</li>
+<li>Calibrated confidence and abstention; a human-in-the-loop path.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz: Days 50–55</h2>
+<p>Ten mixed questions. Write answers first, then check.</p>
+
+<div class="q"><span class="tag">Numerical</span> (Day 50) An LSTM layer has input size 100 and hidden size 128. How many parameters using 4·(h(h+x) + h)?
+<details><summary>Answer</summary><div class="answer">h(h+x) = 128 × 228 = 29,184. Add the bias h = 128: 29,312. Times 4 gates/candidates: <strong>117,248</strong> parameters. (Frameworks such as PyTorch use two bias vectors, giving 4·(h(h+x) + 2h) = 117,760. Say which convention you are using.)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> (Day 50) What is BPTT, and why do vanilla RNNs suffer vanishing gradients?
+<details><summary>Answer</summary><div class="answer">Backpropagation through time unrolls the RNN over the sequence and backpropagates the loss through every time step, with shared weights. The gradient to an early step is a product of many Jacobians (each involving the recurrent weight matrix and the activation derivative). If their norms are below 1 the product shrinks exponentially (vanishing), above 1 it explodes. LSTMs add an additive cell-state path with a forget gate, which lets gradients flow over long spans.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> (Day 51) Give the Porter stem and the lemma of "studies" and of "better".
+<details><summary>Answer</summary><div class="answer">Porter stemmer: "studies" → "studi" (not a word); "better" stays "better". Lemmatizer: "studies" → "study"; "better" (as an adjective) → "good". Lemmatization uses vocabulary and part of speech to return a real word, stemming is fast rule-based suffix stripping.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> (Day 52) A term appears 3 times in a 100-word document, and in 10 of 1,000 documents. TF-IDF with natural log and tf = count / length?
+<details><summary>Answer</summary><div class="answer">tf = 3/100 = 0.03. idf = ln(1000/10) = ln 100 = 4.605. TF-IDF = 0.03 × 4.605 = <strong>0.138</strong>. (With raw count as tf it would be 3 × 4.605 = 13.8; state which definition you use. scikit-learn additionally smooths idf and L2-normalizes rows.)</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> (Day 52) "refund not received" and "haven't got my money back" have TF-IDF cosine near 0. Why, and what is the fix?
+<details><summary>Answer</summary><div class="answer">They share no tokens, and bag-of-words vectors only match identical terms, so the vectors are orthogonal despite identical meaning. Fix: dense embeddings (sentence embeddings or a fine-tuned encoder) that place paraphrases near each other, or lexical expansion (synonyms, subwords), with embeddings the better general answer.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> (Day 53) Skip-gram with window size 2: how many (center, context) training pairs does a word in the middle of a long sentence produce?
+<details><summary>Answer</summary><div class="answer">Two context words on each side: <strong>4 pairs</strong> (2 left + 2 right). Words near the sentence edges produce fewer.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> (Day 53) How does FastText handle an unseen word?
+<details><summary>Answer</summary><div class="answer">It represents each word as the sum of vectors of its character n-grams (typically 3–6, with boundary markers) plus the word itself. An unseen word still has n-grams seen in other words, so its vector is built from those. Word2Vec and GloVe have no vector for out-of-vocabulary words.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> (Day 54) A model assigns probability 0.25 to every token: perplexity? Uniform over a 50k vocabulary?
+<details><summary>Answer</summary><div class="answer">Perplexity is the inverse of the per-token probability when it is constant: 1/0.25 = <strong>4</strong>; uniform over 50,000: <strong>50,000</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> (Day 55) Reference "the cat sat on the mat", candidate "the cat on mat". ROUGE-1 precision and recall?
+<details><summary>Answer</summary><div class="answer">4 overlapping unigrams. Precision 4/4 = <strong>1.0</strong>; recall 4/6 = <strong>0.667</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> (Days 54–55) Which of these is encoder–decoder, and which metric would you report for a banking intent classifier trained on imbalanced classes: GPT, T5, BERT; accuracy or macro-F1?
+<details><summary>Answer</summary><div class="answer">T5 is encoder–decoder (GPT is decoder-only, BERT is encoder-only). For imbalanced intents report macro-F1 together with a per-class report, since accuracy is dominated by frequent classes.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://huggingface.co/datasets/PolyAI/banking77">banking77 dataset card</a> <span class="src">(dataset description and intent list)</span></li>
+<li><a href="https://arxiv.org/abs/2003.04807">Casanueva et al. 2020: Efficient Intent Detection with Dual Sentence Encoders</a> <span class="src">(the paper that introduced banking77 and its few-shot results)</span></li>
+<li><a href="https://www.sbert.net/docs/sentence_transformer/usage/efficiency.html">Sentence-Transformers: speeding up inference</a> <span class="src">(batching, quantization, ONNX options for latency)</span></li>
+<li><a href="https://xgboost.readthedocs.io/en/stable/python/python_intro.html">XGBoost Python intro</a> <span class="src">(multi-class objective and early stopping)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/calibration.html">scikit-learn: probability calibration</a> <span class="src">(before trusting a confidence threshold)</span></li>
+</ul>
+
+<div class="pager"><a href="day-55.html">← Day 55: NLP evaluation &amp; how NLP evolved</a><a href="day-57.html">Day 57: Self-attention: Q, K, V →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 56 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

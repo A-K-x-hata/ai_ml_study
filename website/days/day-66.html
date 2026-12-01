@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 66 · LLM evaluation + Rate Card defense</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-67.html">Day 67 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 10 · Fine-tuning, evaluation, retrieval · Week 10</p>
+<h1>Day 66: LLM evaluation + Rate Card defense</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">LLM evaluation</span><span class="pill">LLM-as-a-judge</span><span class="pill">Defense sheet: Rate Card / AdaptFiles</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="66"> Mark Day 66 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: golden sets, reference metrics, LLM-as-a-judge, human eval, benchmarks, regression tests, online metrics</a></li>
+<li><a href="#practice">Hands-on practice: a mini eval harness</a></li>
+<li><a href="#defense">Rate Card defense sheet</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 65 flashcards. Pull up your P8 results table; you'll reuse its code.</td></tr>
+<tr><td>40 min</td><td>Read the 8 sections below. Work the F1, ROUGE-L and kappa examples by hand.</td></tr>
+<tr><td>35 min</td><td>Practice: mini eval harness (30 cases, exact match + LLM judge, judge–human agreement on 10)</td></tr>
+<tr><td>20 min</td><td>Write your Rate Card defense sheet</td></tr>
+<tr><td>15 min</td><td>Quiz (do the interview questions out loud while walking, or tomorrow's recall)</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>How to build a golden dataset, and how big it must be for the differences you care about.</li>
+<li>Exact match, token F1, ROUGE and BERTScore: what each rewards and when each misleads.</li>
+<li>LLM-as-a-judge: pointwise rubrics vs pairwise, its biases (position, verbosity, self-preference), and how to calibrate it against humans with Cohen's kappa.</li>
+<li>Why public benchmarks don't choose models for a bank, and what to do instead.</li>
+<li>How evaluation continues after launch: regression suites, shadow and A/B tests, acceptance and edit rates.</li>
+<li>How you validated the Rate Card conversion, in a 2-minute answer.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Why evaluation is the hardest part</h3>
+<p>With a classifier, evaluation is almost mechanical: hold out labelled data, compute F1. With LLMs, four things make it hard:</p>
+<ul>
+<li><strong>Open-ended outputs.</strong> "Your card will be replaced in 5–7 days" and "Expect a new card within a week" are both correct. String comparison can't see that.</li>
+<li><strong>No labels exist yet.</strong> For a new feature, nobody has written the ideal answers. Creating them costs expert time.</li>
+<li><strong>Many failure modes at once.</strong> Correctness, faithfulness to sources, format, tone, safety, latency and cost all matter, and improving one can hurt another.</li>
+<li><strong>Things change under you.</strong> A prompt tweak, a provider's silent model update or new input data can change behaviour, so evaluation must be continuous, not a one-off.</li>
+</ul>
+<p>The analogy: model training is like hiring; evaluation is the probation review and the annual appraisal. Teams that skip it end up debating anecdotes ("it looked fine when I tried it"). Teams that invest in it can swap models, change prompts and ship with confidence. In interviews, "how did you evaluate it?" is the question that separates scientists from integrators.</p>
+
+<h3>2. The golden dataset</h3>
+<p>A <strong>golden dataset</strong> is a fixed, versioned set of inputs with the expected outputs (or grading criteria) that every version of the system is scored against. It's your unit test for quality.</p>
+<p><strong>How to build one:</strong></p>
+<ol>
+<li><strong>Sample real inputs</strong>, not invented ones, and stratify: by source (carrier, file type, product), difficulty, and known edge cases. Over-sample rare but costly cases (e.g. multi-currency lines, negative amounts, lines with two validity periods).</li>
+<li><strong>Write the expected outputs</strong> with domain experts, under written labelling guidelines ("a 40' with no suffix is 40GP"). For open-ended tasks, write a <em>rubric</em> or key facts that must appear instead of a single reference answer.</li>
+<li><strong>Double-label a subset</strong> (e.g. 20%) to measure inter-annotator agreement. If two experts agree only 85% of the time, a model at 85% is at the human ceiling.</li>
+<li><strong>Freeze and version it.</strong> Never tune prompts on the test portion. Keep a separate dev set for iteration, and add new failure cases from production over time (as a new version, so old scores stay comparable).</li>
+</ol>
+<p><strong>How big?</strong> The standard error of an accuracy p over n independent cases is √(p(1−p)/n).</p>
+<div class="formula">p = 0.90, n = 100:  95% CI half-width = 1.96 × √(0.9 × 0.1 / 100) = ±5.9 points
+p = 0.90, n = 400:  half-width = ±2.9 points          (4× the data halves the interval)</div>
+<p>So with 100 cases you can't tell 88% from 92%. For comparing two systems on the <em>same</em> cases, a paired test (e.g. McNemar's, or a paired bootstrap) is more sensitive, because it only looks at cases where they disagree. A practical rule: 100–300 cases for a first launch decision, more for fine distinctions, and always report the interval.</p>
+<div class="warn"><strong>Interview trap / project connection: Rate Card.</strong> "What's the field-level accuracy, and on how many examples?" If the honest answer is "we checked a few files by eye", say so, then say what you'd do now: a stratified golden set of a few hundred real lines labelled by the operations team, per-field metrics, and a confidence interval. Don't invent a number.</div>
+
+<h3>3. Reference-based metrics</h3>
+<p>When you have a reference answer, you can score automatically. These metrics differ in how forgiving they are.</p>
+<p><strong>Exact match (EM).</strong> 1 if the normalised prediction equals the reference, else 0. Perfect for structured outputs: JSON fields, class labels, dates, amounts. Useless for free text. Decide normalisation up front (case, whitespace, number formats) and apply it to every system.</p>
+<p><strong>Token F1</strong> (as in the SQuAD benchmark). Treat both strings as bags of tokens after normalisation (lowercase, strip punctuation and articles):</p>
+<div class="formula">precision = |common tokens| / |prediction tokens|
+recall    = |common tokens| / |reference tokens|
+F1        = 2PR / (P + R)</div>
+<p><strong>Worked:</strong> prediction "The fee is 500 rupees." vs reference "fee is 500 INR". Normalised: [fee, is, 500, rupees] vs [fee, is, 500, inr]. Common = 3. P = 3/4, R = 3/4, F1 = <strong>0.75</strong>. Note that "rupees" vs "INR" is a correct paraphrase that F1 punishes, while "The fee is 5000 INR" would score F1 = 0.75 too, despite being wrong by 10×. Token overlap can't tell a synonym from a critical error.</p>
+<p><strong>ROUGE</strong> (summarisation). ROUGE-1/ROUGE-2 count overlapping unigrams/bigrams, usually reported as recall or F1. <strong>ROUGE-L</strong> uses the longest common subsequence (LCS), which rewards keeping words in order without requiring them to be adjacent.</p>
+<div class="formula">reference: "card blocked after three failed attempts"   (6 words)
+candidate: "card is blocked after failed attempts"        (6 words)
+LCS = card, blocked, after, failed, attempts = 5
+P = 5/6, R = 5/6  →  ROUGE-L F1 = 0.833</div>
+<p><strong>BERTScore.</strong> Embed every token of both texts with a BERT-style model, match each token to its most similar token on the other side (cosine), and average into precision, recall and F1. It gives credit for paraphrases ("rupees" ≈ "INR"). It's still weak on negation and numbers, for the same reasons embeddings are (Day 67).</p>
+<div class="table-wrap"><table>
+<tr><th>Metric</th><th>Rewards</th><th>Good for</th><th>Misleads when</th></tr>
+<tr><td>Exact match</td><td>Identical output</td><td>Extraction, classification, structured fields</td><td>Any valid paraphrase exists</td></tr>
+<tr><td>Token F1</td><td>Word overlap</td><td>Short factual answers (QA)</td><td>Synonyms; small but critical errors (a digit, a "not")</td></tr>
+<tr><td>ROUGE-1/2/L</td><td>N-gram / in-order overlap</td><td>Summaries vs a reference summary</td><td>Fluent but unfaithful summaries can score well</td></tr>
+<tr><td>BERTScore</td><td>Semantic token similarity</td><td>Paraphrase-tolerant comparison</td><td>Negation, numbers, entity swaps</td></tr>
+<tr><td>LLM judge</td><td>Whatever the rubric says</td><td>Open-ended quality, faithfulness, tone</td><td>Biases (section 4), cost, drift of the judge itself</td></tr>
+</table></div>
+
+<h3>4. LLM-as-a-judge</h3>
+<p><strong>The idea.</strong> Use a capable LLM to grade outputs, guided by a rubric. It scales like an automatic metric but understands paraphrase and reasoning. It's how most teams evaluate open-ended outputs today, and it's only trustworthy once calibrated against humans.</p>
+<p><strong>Three set-ups:</strong></p>
+<ul>
+<li><strong>Pointwise with a rubric:</strong> "Score 1–5 for faithfulness to the source: 5 = every claim supported…". Or better, binary checks: "Does the answer state the fee? yes/no. Does it contain any claim not in the context? yes/no." Binary criteria are more reliable than 1–5 scales, where judges cluster on 4.</li>
+<li><strong>Pairwise:</strong> "Which of answers A and B better answers the question?" Easier for the judge (relative judgements are more consistent than absolute ones), ideal for comparing two prompts or models. Output a win rate.</li>
+<li><strong>Reference-guided:</strong> give the judge the gold answer and ask whether the candidate is equivalent. Much more reliable than reference-free judging for correctness.</li>
+</ul>
+<p><strong>Known biases</strong> (documented in the "Judging LLM-as-a-Judge" MT-Bench paper and later work):</p>
+<div class="table-wrap"><table>
+<tr><th>Bias</th><th>What happens</th><th>Mitigation</th></tr>
+<tr><td><strong>Position bias</strong></td><td>In pairwise mode, the judge prefers the first (or second) answer regardless of content.</td><td>Run both orders (A,B) and (B,A); count a win only if it's consistent, otherwise a tie.</td></tr>
+<tr><td><strong>Verbosity bias</strong></td><td>Longer, more detailed-looking answers score higher, even when no more correct.</td><td>Rubric that penalises unsupported or irrelevant content; compare length-matched; check correlation of score with length.</td></tr>
+<tr><td><strong>Self-preference</strong></td><td>A model rates outputs from itself (or its family) higher.</td><td>Use a judge from a different family than the systems being compared; or an ensemble of judges.</td></tr>
+<tr><td>Leniency / anchoring</td><td>Most outputs get "4/5"; scores are compressed.</td><td>Binary criteria; few-shot examples of each grade in the judge prompt.</td></tr>
+<tr><td>Format and authority bias</td><td>Confident tone, markdown, or fake citations impress the judge.</td><td>Ask the judge to verify claims against the provided context, not judge style.</td></tr>
+</table></div>
+<p><strong>Calibrating the judge against humans.</strong> Take 50–100 outputs, have humans label them with the same rubric, run the judge, and measure agreement. Raw agreement is misleading when one class dominates, so use <strong>Cohen's kappa</strong>, which corrects for chance agreement:</p>
+<div class="formula">κ = (p_o − p_e) / (1 − p_e)
+p_o = observed agreement
+p_e = agreement expected by chance = Σ over labels of P(judge says label) × P(human says label)</div>
+<p><strong>Worked example.</strong> 10 cases. Judge says pass on 8, human says pass on 6. They agree on 6 passes and 2 fails, and disagree on 2 (judge pass, human fail).</p>
+<div class="formula">p_o = (6 + 2) / 10 = 0.80
+p_e = 0.8 × 0.6 (both pass) + 0.2 × 0.4 (both fail) = 0.48 + 0.08 = 0.56
+κ  = (0.80 − 0.56) / (1 − 0.56) = 0.24 / 0.44 ≈ 0.545</div>
+<p>80% agreement sounds good, but κ ≈ 0.55 is only "moderate". The judge is too lenient: every disagreement is the judge passing something a human failed. That's exactly the dangerous direction for a bank. Fix the rubric (stricter criteria, examples of failures), re-measure, and only use the judge for decisions once κ is high (rough guide: above ~0.7–0.8) <em>and</em> the remaining disagreements aren't systematic.</p>
+<div class="note">Rough interpretation scale for κ (Landis &amp; Koch): &lt;0.2 slight, 0.21–0.40 fair, 0.41–0.60 moderate, 0.61–0.80 substantial, &gt;0.80 almost perfect. It's a convention, not a law; also look at <em>which</em> cases disagree.</div>
+
+<h3>5. Human evaluation</h3>
+<p>Humans are the ground truth for subjective quality, and the reference against which every automatic metric is calibrated. Good practice:</p>
+<ul>
+<li><strong>Written guidelines</strong> with examples of each grade, and a pilot round to fix ambiguities.</li>
+<li><strong>Blind and randomised:</strong> raters shouldn't know which system produced which output, and order is shuffled (humans have position bias too).</li>
+<li><strong>Inter-annotator agreement</strong> (kappa between two raters) on an overlap set. Low agreement means the task definition is unclear, not that the raters are bad.</li>
+<li><strong>Use experts where it matters:</strong> a compliance reviewer for policy answers, an operations analyst for rate cards.</li>
+</ul>
+<p>It's slow and expensive, so the usual pattern is: humans label a calibration set; an LLM judge or automatic metric scales it up; humans spot-check periodically.</p>
+
+<h3>6. Public benchmarks vs task-specific evals</h3>
+<p><strong>Public benchmarks</strong> such as MMLU (multiple-choice knowledge across 57 subjects), GSM8K (grade-school maths), HumanEval (code) and MT-Bench/Chatbot Arena (chat preference) are useful to shortlist models. They're poor at <em>choosing</em> one for a specific bank use case because:</p>
+<ul>
+<li><strong>Task mismatch:</strong> MMLU measures general knowledge in multiple-choice format; your task is extracting fields from rate sheets or answering from internal policies.</li>
+<li><strong>Contamination:</strong> benchmark questions leak into pretraining data, inflating scores.</li>
+<li><strong>Saturation:</strong> top models are within a few points of each other, which says little about your data.</li>
+<li><strong>Missing dimensions:</strong> no measure of your format compliance, latency, cost, data-residency constraints, refusal behaviour on your topics, or your languages.</li>
+</ul>
+<p>So: shortlist with public leaderboards, decide with your own golden set.</p>
+
+<h3>7. Regression testing for prompts and models</h3>
+<p>A prompt is code. Changing one sentence can fix one case and break five others. Treat it like software:</p>
+<ul>
+<li>Keep prompts in version control. Every change runs the eval suite in CI (the golden set plus a set of "must never happen" cases: wrong currency, PII leakage, prompt injection).</li>
+<li>Gate merges on metrics: "field accuracy must not drop more than 1 point on any field; strict JSON validity must stay at 100%".</li>
+<li><strong>Pin model versions</strong> (dated model IDs, not "latest") so providers can't change behaviour under you; re-run the suite before upgrading.</li>
+<li>Use deterministic settings (temperature 0) for evals of extraction tasks, and multiple samples for generative ones (report mean and spread).</li>
+</ul>
+<pre><code># tests/test_extraction_regression.py  (run with pytest in CI)
+def test_field_accuracy_no_regression():
+    report = run_eval(golden_v3, prompt_version="current")
+    baseline = load_json("baselines/golden_v3.json")
+    for f in FIELDS:
+        assert report[f"{f}_%"] &gt;= baseline[f"{f}_%"] - 1.0, f"{f} regressed"
+    assert report["json_valid_%"] == 100.0</code></pre>
+
+<h3>8. Online metrics: from offline to online</h3>
+<p>Offline evaluation predicts quality; online metrics measure it with real users and real data. For LLM features the useful ones are behavioural:</p>
+<div class="table-wrap"><table>
+<tr><th>Online metric</th><th>What it tells you</th><th>Example</th></tr>
+<tr><td>Acceptance rate</td><td>How often users accept the output without change</td><td>% of converted rate cards approved as-is by the reviewer</td></tr>
+<tr><td>Edit rate / edit distance</td><td>How much users had to fix, by field</td><td>% of rows where the reviewer changed <code>valid_to</code></td></tr>
+<tr><td>Escalation / fallback rate</td><td>How often the system hands off to a human</td><td>% of chats routed to an agent; % of rows flagged low-confidence</td></tr>
+<tr><td>Explicit feedback</td><td>Thumbs up/down, ratings (sparse and biased toward angry users)</td><td>Copilot answer feedback</td></tr>
+<tr><td>Business outcome</td><td>The thing you actually care about</td><td>Hours saved per file, complaint resolution time</td></tr>
+<tr><td>Operational</td><td>Latency p50/p95, cost per request, error/timeouts</td><td>Cost per 1,000 rate lines</td></tr>
+</table></div>
+<p><strong>The offline → online path:</strong></p>
+<ol>
+<li><strong>Offline:</strong> golden set, judge, regression suite. Decide if it's worth trying.</li>
+<li><strong>Shadow mode:</strong> the new system runs on live traffic but its output isn't shown. Compare with the current system or human output. No user risk.</li>
+<li><strong>Canary / limited rollout:</strong> a small % of traffic or one team, with close monitoring and a kill switch.</li>
+<li><strong>A/B test:</strong> randomised comparison on the business metric (Days 12–14 statistics apply: power, CIs, guardrail metrics).</li>
+<li><strong>Monitoring:</strong> keep sampling production outputs into a human-review queue; failures become new golden cases. This closes the loop.</li>
+</ol>
+<div class="warn"><strong>Interview trap / project connection: SmartSOP and Marketing.</strong> The same question will come for your RAG projects: "How did you know the answers were right?" A strong answer names the offline set (questions with expected source documents and key facts), the metrics (retrieval recall, faithfulness, correctness), the judge and how it was checked against humans, and the online signal (e.g. user feedback or time-to-answer). Days 73–75 build that for RAG.</div>
+
+<h2 id="practice">Hands-on practice: a mini eval harness</h2>
+<p>You'll evaluate a rate-line extractor the way you'd evaluate any LLM feature: 30 test cases → run the system → score with exact match (reference-based) and an LLM judge (reference-free) → a report table → judge–human agreement on 10 cases you label yourself. Copy <code>gen.py</code> and the evaluation functions (<code>parse_json</code>, <code>field_exact_match</code>, <code>FIELDS</code>, <code>norm</code>) from Day 65 into <code>week10/</code>. Runs on CPU (slow but fine, ~5–10 min total) or faster on Colab.</p>
+<pre><code>pip install -U "transformers&gt;=4.56" accelerate torch pandas scikit-learn</code></pre>
+
+<div class="card"><h4>Task 1: Test cases and the system under test (10 min)</h4>
+<pre><code>import json, pandas as pd
+from transformers import pipeline
+from gen import make_dataset                      # Day 65 generator
+from ev import parse_json, field_exact_match, FIELDS
+
+cases = make_dataset(30, seed=2024)               # 30 fixed test cases
+sut = pipeline("text-generation", model="Qwen/Qwen2.5-0.5B-Instruct", dtype="auto")
+
+def chat(pipe, messages, max_new_tokens=200):
+    out = pipe(messages, max_new_tokens=max_new_tokens, do_sample=False)
+    return out[0]["generated_text"][-1]["content"]
+
+SYSTEM = "..."   # paste the Day 65 SYSTEM prompt
+# TODO: run the SUT zero-shot on each case; store raw output, parsed dict, per-field EM,
+#       and record_pass (all fields correct) in a list of dicts</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>rows = []
+for c in cases:
+    out = chat(sut, [{"role": "system", "content": SYSTEM},
+                     {"role": "user", "content": c["input"]}], max_new_tokens=128)
+    pred = parse_json(out, lenient=True)
+    em = field_exact_match(pred, c["output"])
+    rows.append({"line": c["input"], "output": out, "pred": pred,
+                 "fields_ok": sum(em.values()), "record_pass": int(all(em.values()))})
+df = pd.DataFrame(rows)
+print(df["record_pass"].mean(), df["fields_ok"].mean() / len(FIELDS))</code></pre>
+<p>If you fine-tuned in Day 65 and saved the adapter, you can also evaluate that model here: the point of the harness is that the system is swappable and the cases are not. (With <code>transformers</code> older than 4.56, use <code>torch_dtype="auto"</code>.)</p></div></details></div>
+
+<div class="card"><h4>Task 2: An LLM judge with a rubric (10 min)</h4>
+<p>Pretend you don't have gold labels (the normal situation for new production data). Write a judge that sees only the input line and the extraction and decides per field whether it's faithful. Use a <em>different, larger</em> model than the system under test.</p>
+<pre><code>judge_pipe = pipeline("text-generation", model="Qwen/Qwen2.5-1.5B-Instruct", dtype="auto")
+judge_chat = lambda msgs: chat(judge_pipe, msgs, max_new_tokens=250)
+
+import json, re
+JUDGE_SYSTEM = (
+    "You are a strict auditor of data extraction. You get a messy freight rate line and a JSON "
+    "extraction. Check each field against the line only. Conventions: ports are UN/LOCODEs "
+    "(INNSA=Nhava Sheva/JNPT, INMUN=Mundra, INMAA=Chennai, SGSIN=Singapore, AEJEA=Jebel Ali, "
+    "NLRTM=Rotterdam, DEHAM=Hamburg, USNYC=New York, CNSHA=Shanghai, GBFXT=Felixstowe); "
+    "container in 20GP/40GP/40HC; numeric dates in the line are day-first; output dates are YYYY-MM-DD. "
+    'Reply with ONLY JSON: {"fields": {"origin": true|false, ...all 7 fields...}, '
+    '"verdict": "pass"|"fail", "reason": "&lt;one sentence&gt;"}. verdict is pass only if every field is true.'
+)
+
+def judge_one(chat_fn, line, extraction_text):
+    user = f"RATE LINE:\n{line}\n\nEXTRACTION:\n{extraction_text}"
+    raw = chat_fn([{"role": "system", "content": JUDGE_SYSTEM}, {"role": "user", "content": user}])
+    m = re.search(r"\{.*\}", raw, flags=re.S)
+    try:
+        v = json.loads(m.group(0)) if m else None
+    except json.JSONDecodeError:
+        v = None
+    if not v or v.get("verdict") not in ("pass", "fail"):
+        return {"verdict": "unparseable", "reason": raw[:120]}
+    return v
+
+# TODO: run judge_one on every row; add df["judge"] = verdict; count "unparseable"</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>verdicts = [judge_one(judge_chat, r.line, r.output) for r in df.itertuples()]
+df["judge"] = [v["verdict"] for v in verdicts]
+df["judge_reason"] = [v.get("reason", "") for v in verdicts]
+print(df["judge"].value_counts())</code></pre>
+<p>The judge returns structured JSON, and anything unparseable is counted explicitly rather than silently dropped. Treat unparseable verdicts as "fail" in decisions (conservative), and track their rate as a judge-health metric. Note that 1.5B is a weak judge; that's deliberate, so the calibration step has something to find. In real work you'd use a strong model from a different family than the system.</p></div></details></div>
+
+<div class="card"><h4>Task 3: The report table and judge vs exact-match agreement (5 min)</h4>
+<p>Here you <em>do</em> have gold labels, so you can check the judge against them: treat <code>record_pass</code> as truth. Compute raw agreement, Cohen's kappa, and a 2×2 confusion table. Which direction are the disagreements?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.metrics import cohen_kappa_score
+judge_pass = (df["judge"] == "pass").astype(int)
+print("agreement:", (judge_pass == df["record_pass"]).mean())
+print("kappa:", cohen_kappa_score(df["record_pass"], judge_pass))
+print(pd.crosstab(df["record_pass"], judge_pass,
+                  rownames=["exact match pass"], colnames=["judge pass"]))
+summary = pd.DataFrame({
+    "metric": ["record exact match %", "avg field accuracy %", "judge pass %", "judge unparseable %"],
+    "value": [100 * df.record_pass.mean(), 100 * df.fields_ok.mean() / len(FIELDS),
+              100 * judge_pass.mean(), 100 * (df.judge == "unparseable").mean()]})
+print(summary.round(1))</code></pre>
+<p>Typical finding with a small judge: it's lenient (passes extractions with a wrong date or port alias), so it agrees with exact match on the easy cases and misses subtle errors. Lenient errors (judge pass, truth fail) are the dangerous kind in production.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Judge–human agreement on 10 cases (10 min)</h4>
+<p>Take the first 10 rows. <strong>Without looking at the judge's verdict or the gold label</strong>, read each line and extraction and label it pass/fail yourself. Then compute kappa between you and the judge, and between you and exact match. Write down 2 rubric changes that would fix the judge's disagreements, change <code>JUDGE_SYSTEM</code>, and rerun.</p>
+<pre><code>for r in df.head(10).itertuples():
+    print(r.Index, r.line, "\n   ", r.output, "\n")
+my_labels = [1, 0, ...]          # your 10 labels, 1 = pass</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>h = pd.Series(my_labels)
+j = judge_pass.head(10).reset_index(drop=True)
+e = df["record_pass"].head(10).reset_index(drop=True)
+print("you vs judge:", cohen_kappa_score(h, j), " you vs exact match:", cohen_kappa_score(h, e))</code></pre>
+<p>If a set of 10 labels is all one class, kappa is undefined or 0; that itself is a lesson about small calibration sets. Rubric fixes that usually help: tell the judge to restate the line's dates in YYYY-MM-DD before comparing (forces it to do the conversion), give it two few-shot examples of subtle failures, and ask for per-field booleans before the verdict (it already does; check whether the verdict is consistent with the fields).</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "Cohen's kappa formula and why not raw agreement" · "Three LLM-judge biases + one mitigation each" · "Offline → shadow → canary → A/B: what each step protects against".</div>
+
+<h2 id="defense">Rate Card defense sheet (20 min)</h2>
+<p>Write this as one page in <code>defense/rate_card.md</code>. Use your real details; where you don't know a number, write how you would measure it. Don't overclaim: interviewers probe exactly the numbers on your resume.</p>
+<pre><code># Rate Card / AdaptFiles conversion: defense sheet
+
+## 1. Problem and why it mattered (1 sentence + 1 number)
+Input files: ___ (format, volume per month, number of sources/layouts)
+Manual process before: ___ (who did it, hours per file)
+Impact claimed on resume: 7 FTE saved -&gt; how computed: ___
+
+## 2. Data
+Historical examples: how many ___, what they contained (input -&gt; output pairs?) ___
+Quality issues: ___
+
+## 3. Approach and architecture (4-6 boxes)
+[file intake] -&gt; [parsing/chunking] -&gt; [LLM conversion w/ examples] -&gt; [validation] -&gt; [human review] -&gt; [output system]
+Model/provider: ___   Prompt strategy: ___   Structured output / schema: ___
+
+## 4. Choices and alternatives rejected
+Few-shot vs retrieval of similar examples vs fine-tuning: ___ because ___
+Rules/regex for some fields? ___
+
+## 5. Evaluation
+How correctness was validated: ___
+Field-level accuracy / error rate (on how many rows?): ___
+Human review step and what reviewers checked: ___
+
+## 6. Limitations and what I'd do next
+___ (golden set, per-field metrics in CI, confidence routing, P8 results)
+
+## 7. Impact and how it was measured
+___</code></pre>
+
+<h3>The likely questions, and what a strong answer contains</h3>
+<div class="q"><strong>1. How do historical examples get used? Few-shot retrieval? Fine-tuning?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>A precise description of the mechanism: fixed examples in the prompt, or examples <em>retrieved</em> per input (e.g. by source/layout or embedding similarity), how many, and how they were chosen.</li>
+<li>Why that choice: no training infrastructure, examples easy to update, worked with the volume and accuracy needed.</li>
+<li>What you'd change with hindsight: retrieve the most similar historical conversions (same carrier/layout) as demonstrations; consider LoRA once there are enough clean pairs and a measured gap (cite your P8 result).</li>
+</ul></div></details></div>
+
+<div class="q"><strong>2. How do you guarantee schema-valid output?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>Layered defences, not trust: structured-output / JSON-schema mode or function calling where available; a validator (e.g. Pydantic) with types, enums and formats; a retry with the validation error fed back to the model; and a final fallback to human review after N failures.</li>
+<li>Business-rule checks beyond the schema: valid_to ≥ valid_from, currency in an allowed list, amounts within plausible ranges, row counts in = row counts out.</li>
+<li>The metric: % of outputs valid on first try, after retries, and % routed to humans.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>3. What's the field-level accuracy? Is there a human-review step?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>A number with its denominator and how it was measured ("on N files/rows reviewed by the operations team, X% of fields were correct; most errors were in ___"). If there was no formal measurement, say so honestly and describe how review worked in practice.</li>
+<li>Field-level, not file-level: some fields (dates, amounts) matter more than others; report them separately.</li>
+<li>The review design: everything reviewed at first, then sampling or confidence-based review as trust grew; reviewer edits tracked as the online metric.</li>
+<li>What you'd add: a frozen golden set with per-field metrics run on every prompt/model change.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>4. How do you handle very large files and context limits?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<ul>
+<li>Chunking by structure (sheet, section, table, groups of rows), never mid-row, with the header/column context repeated in every chunk.</li>
+<li>Deterministic parsing first (Excel/CSV readers, PDF table extraction) so the LLM only handles the messy part.</li>
+<li>Processing chunks independently (parallel), then merging and reconciling counts (rows in = rows out; no duplicates at chunk boundaries).</li>
+<li>Why not just "use a long-context model": cost, latency, and recall degrades in the middle of long contexts (Day 60).</li>
+</ul></div></details></div>
+
+<div class="q"><strong>5. How did you compute 7 FTE?</strong>
+<details><summary>What a strong answer contains</summary><div class="answer">
+<p>A transparent formula with your real inputs: (manual hours per file − remaining review hours per file) × files per month ÷ productive hours per FTE per month. A <em>hypothetical</em> illustration of the shape (not your numbers): 400 files/month × 3 h manual = 1,200 h; after automation 0.5 h review each = 200 h; saving = 1,000 h/month; at ~150 productive hours per FTE-month, 1,000 / 150 ≈ 6.7 FTE. A strong answer also says where the baseline hours came from (time study, team estimates, timesheets), whether the saving was realised (people redeployed) or capacity freed, and what costs were netted off (API cost, review time, maintenance).</p></div></details></div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. How do you evaluate an LLM-based extraction system?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I start with a golden set of real inputs, stratified by source and including known edge cases, with expected outputs written by domain experts under labelling guidelines, and a double-labelled subset to know the human ceiling. Then I score at three levels: format (strict schema validity, first-try and after retries), field-level exact match after agreed normalisation, reported per field because a wrong amount matters more than a wrong note, and record-level exact match. I report confidence intervals, and I compare systems on the same cases with a paired test.</p>
+<p>I also do error analysis by field and by source, because averages hide that one layout fails badly. Before launch I put the eval in CI as a regression suite gating prompt and model changes. After launch, I run in shadow or with full human review first, and track reviewer edit rate per field, acceptance rate and the share of rows routed to humans. Reviewer corrections feed back into the golden set.</p></div></details></div>
+
+<div class="q"><strong>2. What are the pros and cons of LLM-as-a-judge?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Pros: it scales human-like judgement to thousands of outputs cheaply, understands paraphrase where ROUGE or F1 can't, can apply nuanced rubrics like faithfulness to a context, and works without reference answers.</p>
+<p>Cons: it has systematic biases: position bias in pairwise comparisons, verbosity bias toward longer answers, self-preference for its own model family, and leniency. It can be fooled by confident tone, it costs money and latency, and the judge itself can change if the provider updates the model. So I never use it uncalibrated: I have humans label 50–100 cases with the same rubric, measure Cohen's kappa, look at which way the disagreements go, and iterate the rubric. I use binary criteria rather than 1–5 scales, swap order in pairwise mode, use a judge from a different family, pin its version, and keep periodic human spot-checks. For structured outputs where exact match is possible, I prefer exact match.</p></div></details></div>
+
+<div class="q"><strong>3. How did you validate the Rate Card conversion's correctness?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<p>Use your defense sheet. A strong answer covers: the validation layers that existed (schema checks, business rules, human review), the evidence of accuracy (with a denominator), how reviewers' feedback was captured, and an honest gap plus what you'd do now: a frozen golden set of real lines with per-field metrics in CI, confidence-based routing, and tracking edit rates. End with the P8 link: "I've since measured few-shot vs fine-tuning on a public analogue."</p></div></details></div>
+
+<div class="q"><strong>4. Product wants to switch to a new model the provider just released. What do you do before saying yes?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Run the new model through the same golden set and regression suite with the same prompt (and a lightly adapted prompt, since prompts don't always transfer), comparing per-field accuracy with paired tests, schema validity, latency p95 and cost per request. Review the disagreement cases by hand. If it passes offline, run it in shadow on live traffic and compare outputs; then canary. I'd also pin the version, check data-handling terms, and keep the old model as a fallback until online metrics confirm.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> Why shouldn't public benchmarks drive your model choice for a bank's use case?
+<details><summary>Answer</summary><div class="answer">They measure different tasks (general knowledge, maths, code in fixed formats), are often contaminated by pretraining data, are saturated near the top, and say nothing about your data, format compliance, latency, cost, compliance constraints or refusal behaviour. Use them to shortlist; decide with a task-specific golden set plus cost/latency and governance checks.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Name 3 LLM-judge biases.
+<details><summary>Answer</summary><div class="answer">(1) Position bias: prefers the answer in a particular position in pairwise comparison; mitigate by evaluating both orders. (2) Verbosity bias: prefers longer answers; mitigate with rubrics that penalise unsupported content and by checking score vs length. (3) Self-preference: favours outputs of its own model family; use a different-family judge or an ensemble. Also: leniency/score compression, and being swayed by confident tone or formatting.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Product wants to swap to a cheaper model. Design the evaluation.
+<details><summary>Answer</summary><div class="answer">
+<ol>
+<li>Define success up front: e.g. no field drops more than 1 point; strict validity ≥ current; p95 latency within budget; cost saving ≥ X%.</li>
+<li>Offline: run both models on the frozen golden set (enough cases for the CI you need), same prompt plus a tuned prompt for the new model. Paired comparison per field (McNemar or paired bootstrap). For open-ended outputs, pairwise LLM judge with order swapping and a different-family judge, calibrated against human labels.</li>
+<li>Error analysis on disagreements, by slice (source, length, language).</li>
+<li>Shadow on live traffic; compare outputs and reviewer-edit proxies.</li>
+<li>Canary / A/B with guardrail metrics (acceptance rate, edit rate, escalations, complaints) and a rollback plan.</li>
+<li>Report quality delta with CIs against the cost saving, so the decision is explicit.</li>
+</ol></div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a pairwise-comparison judge prompt that returns a JSON verdict, and the code that removes position bias.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>PAIRWISE = """You compare two answers to a customer's banking question.
+Use ONLY the policy context to judge correctness. Prefer the answer that is correct,
+complete and faithful to the context. Do not prefer an answer for being longer.
+
+QUESTION: {q}
+CONTEXT: {ctx}
+ANSWER A: {a}
+ANSWER B: {b}
+
+Reply with ONLY JSON: {{"winner": "A" | "B" | "tie", "reason": "&lt;one sentence&gt;"}}"""
+
+def pairwise(judge_chat, q, ctx, x, y):
+    def ask(a, b):
+        raw = judge_chat([{"role": "user", "content": PAIRWISE.format(q=q, ctx=ctx, a=a, b=b)}])
+        v = parse_json(raw, lenient=True) or {}
+        return v.get("winner", "tie")
+    first, second = ask(x, y), ask(y, x)        # run both orders
+    if first == "A" and second == "B": return "x"
+    if first == "B" and second == "A": return "y"
+    return "tie"                                # inconsistent across orders = tie</code></pre>
+The doubled braces <code>{{ }}</code> are literal braces in <code>str.format</code>. Counting only order-consistent wins removes position bias from the win rate.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A judge and a human label 10 outputs. Judge: 8 pass, 2 fail. Human: 6 pass, 4 fail. They agree on 6 passes and 2 fails. Compute raw agreement and Cohen's kappa.
+<details><summary>Answer</summary><div class="answer">p_o = (6 + 2)/10 = 0.80. p_e = 0.8 × 0.6 + 0.2 × 0.4 = 0.56. κ = (0.80 − 0.56)/(1 − 0.56) = 0.24/0.44 ≈ 0.545: moderate agreement. Both disagreements are the judge passing what the human failed, so the judge is too lenient.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Prediction "The fee is 500 rupees." vs reference "fee is 500 INR". Compute token F1 (lowercase, drop punctuation and articles). What's the F1 of "The fee is 5000 INR"?
+<details><summary>Answer</summary><div class="answer">First: tokens [fee, is, 500, rupees] vs [fee, is, 500, inr]; common 3; P = R = 3/4; F1 = 0.75. Second: [fee, is, 5000, inr] vs reference; common 3 (fee, is, inr); P = R = 3/4; F1 = 0.75 as well. A correct paraphrase and a 10× wrong amount get the same score, which is why token metrics are risky for financial facts.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Your extractor scores 90% record accuracy on 100 golden cases. What's the approximate 95% CI? How many cases would halve it?
+<details><summary>Answer</summary><div class="answer">Half-width = 1.96 × √(0.9 × 0.1 / 100) = 1.96 × 0.03 = ±5.9 points, so roughly 84%–96%. The width scales with 1/√n, so halving it needs 4× the data: 400 cases (±2.9 points).</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What's the difference between shadow mode and an A/B test?
+<details><summary>Answer</summary><div class="answer">In shadow mode the new system processes live traffic but its outputs aren't shown or used, so there's zero user risk; you compare its outputs offline with the current system or human decisions. It can't measure user behaviour. An A/B test actually serves the new system to a random share of users, so it measures causal impact on behaviour and business metrics (acceptance, edits, resolution time), at some risk, and needs proper sample sizes and guardrails.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://arxiv.org/abs/2306.05685">Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena (Zheng et al., 2023)</a> <span class="src">(Section 3: position, verbosity and self-enhancement biases, and agreement with humans)</span></li>
+<li><a href="https://eugeneyan.com/writing/llm-evaluators/">Eugene Yan: Evaluating the effectiveness of LLM-evaluators</a> <span class="src">(practical survey: pointwise vs pairwise, which metrics to use for judge–human agreement)</span></li>
+<li><a href="https://huyenchip.com/2024/01/16/sampling.html">Chip Huyen: Sampling for text generation</a> <span class="src">(the sections on temperature and on why sampling makes outputs, and evals, non-deterministic)</span></li>
+<li><a href="https://arxiv.org/abs/1904.09675">BERTScore (Zhang et al., 2019)</a> <span class="src">(Figure 1: how token matching with embeddings works)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Cohen%27s_kappa">Wikipedia: Cohen's kappa</a> <span class="src">(definition, worked example, interpretation tables and their caveats)</span></li>
+<li><a href="https://huggingface.co/docs/evaluate/index">Hugging Face Evaluate docs</a> <span class="src">(ready-made ROUGE, BERTScore and exact-match metrics)</span></li>
+</ul>
+
+<div class="pager"><a href="day-65.html">← Day 65: Project 8: LoRA fine-tune for extraction</a><a href="day-67.html">Day 67: Embeddings in depth →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 66 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

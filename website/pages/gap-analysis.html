@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resume gap analysis · AI/ML 90-Day Plan</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="projects.html">Projects</a><a href="gap-analysis.html">Gap analysis</a><a href="interview-bank.html">Interview bank</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Reference · Resume assessment</p>
+<h1>Resume analysis &amp; skill-gap assessment</h1>
+<div class="daymeta"><span class="pill">7 projects</span><span class="pill">9 gaps</span><span class="pill">8 claims to strengthen</span><span class="pill">Fixes mapped to day pages</span></div>
+<p class="lead">Your resume, assessed against AI/ML Scientist roles at banks and fintechs. Every gap below links to the days that close it.</p>
+<div class="note">Source: the 3-page resume PDF. This page is the full assessment; <a href="../days/day-89.html">Day 89</a> rehearses the defense questions and <a href="../days/day-87.html">Day 87</a> applies the resume fixes.</div>
+
+<div class="card toc">
+<strong>On this page</strong>
+<ol>
+<li><a href="#bottom-line">Bottom line</a></li>
+<li><a href="#strengths">Strengths to lead with</a></li>
+<li><a href="#claims">Claims that need strengthening</a></li>
+<li><a href="#gaps">Gaps vs. target roles</a></li>
+<li><a href="#added">Topics added to the plan</a></li>
+<li><a href="#resume-fixes">Resume fixes (do these on Day 87)</a></li>
+<li><a href="#questions">Likely interview questions, by project</a></li>
+<li><a href="#template">How to explain any project: the 7-part template</a></li>
+</ol>
+</div>
+
+<h2 id="bottom-line">1. Bottom line</h2>
+<p>The resume shows <strong>strong delivery and business impact</strong> ($21M, $4M, 7 FTE, 6 weeks to 1 hour). The interview risk is <strong>depth</strong>. Six of the seven projects are described as "LLM/GenAI-powered" or "data engineering", and none states a model choice, a baseline, an evaluation method, or a trade-off. An AI/ML Scientist interviewer will dig into exactly those things. The skills list also claims <strong>Deep Learning, NLP, LangGraph and Operations Research</strong>, and the project text doesn't yet back those up.</p>
+<p>So the plan is mainly about turning each claim into something you can <strong>defend for 10 minutes under follow-up questions</strong>.</p>
+
+<h2 id="strengths">2. Strengths to lead with</h2>
+<ul>
+<li><strong>End-to-end delivery with measured business impact.</strong> Banks value this a lot.</li>
+<li><strong>A hybrid ML + LLM pipeline (Artemis).</strong> LLM cleaning and translation, then embeddings to consolidate labels, then XGBoost. This is a good, non-naive design: you used the LLM where it helps and a cheap supervised model for the volume path. <strong>It's your best "scientist" story, so make it airtight.</strong> See <a href="../days/day-28.html">Day 28</a> and <a href="../days/day-89.html">Day 89</a>.</li>
+<li><strong>Optimization + forecasting (Auto-Nesting).</strong> Not many GenAI-era candidates have this. It's relevant to treasury, liquidity, and portfolio allocation in fintech. See <a href="../days/day-42.html">Day 42</a>.</li>
+<li><strong>Production RAG and agentic work</strong> (SmartSOP, Marketing). See <a href="../days/day-75.html">Day 75</a> and <a href="../days/day-81.html">Day 81</a>.</li>
+<li><strong>PySpark at scale</strong> (Invoice Quality). It shows you can handle bank-sized data.</li>
+<li><strong>Communication.</strong> Demos that won 2 projects, plus a GenAI knowledge session.</li>
+</ul>
+
+<h2 id="claims">3. Claims that need strengthening (interviewers will probe these)</h2>
+<div class="table-wrap"><table>
+<tr><th>Claim on resume</th><th>Current evidence</th><th>Risk</th><th>Fixed by</th></tr>
+<tr><td><strong>Deep Learning</strong> (skills)</td><td>No DL project</td><td>High. "Tell me about a neural net you trained"</td><td><a href="../days/day-43.html">Days 43</a>–<a href="../days/day-49.html">49</a>, <a href="projects.html#p6">P6</a>, <a href="../days/day-62.html">D62</a> BERT fine-tune, <a href="projects.html#p8">P8</a> LoRA (<a href="../days/day-65.html">D65</a>)</td></tr>
+<tr><td><strong>NLP</strong> (skills)</td><td>Embeddings + LLM prompts</td><td>Medium. Expect TF-IDF vs embeddings vs transformers, tokenization, metrics</td><td><a href="../days/day-50.html">Days 50</a>–<a href="../days/day-56.html">56</a>, <a href="projects.html#p7">P7</a></td></tr>
+<tr><td><strong>Machine Learning</strong></td><td>XGBoost in Artemis</td><td>Medium. "Why XGBoost? Baseline? How did you handle imbalance? Is 80/80 macro or weighted?"</td><td><a href="../days/day-15.html">Days 15</a>–<a href="../days/day-36.html">36</a>, <a href="projects.html#p2">P2</a>–<a href="projects.html#p4">P4</a></td></tr>
+<tr><td><strong>Operations Research / LP</strong> (Auto-Nesting)</td><td>One sentence</td><td><strong>Very high</strong>, because of the $21M. Expect: decision variables? constraints? objective? solver? how does the forecast feed the LP? how was the $21M measured?</td><td><a href="../days/day-38.html">Days 38</a>–<a href="../days/day-42.html">42</a>, <a href="projects.html#p5">P5</a></td></tr>
+<tr><td><strong>Agentic AI / LangGraph</strong> (Marketing)</td><td>"Agentic AI with RAG"</td><td>High. "What made it agentic rather than a pipeline? What tools? Loop? How evaluated? Failure modes?"</td><td><a href="../days/day-76.html">Days 76</a>–<a href="../days/day-81.html">81</a>, <a href="projects.html#p11">P11</a></td></tr>
+<tr><td><strong>RAG</strong> (SmartSOP)</td><td>Described at a high level</td><td>Medium-high. Chunking, embedding model, vector store, retrieval eval, hallucination control</td><td><a href="../days/day-67.html">Days 67</a>–<a href="../days/day-75.html">75</a>, <a href="projects.html#p9">P9</a>, <a href="projects.html#p10">P10</a></td></tr>
+<tr><td><strong>GenAI conversion</strong> (Rate Card, AdaptFiles)</td><td>"Leveraged historical examples"</td><td>Medium. "Few-shot? How did you validate output correctness? What error rate? How did you compute 7 FTE?"</td><td><a href="../days/day-61.html">Day 61</a>, <a href="../days/day-66.html">Day 66</a>, <a href="projects.html#p8">P8</a></td></tr>
+<tr><td><strong>Forecasting</strong> (Auto-Nesting, hackathon)</td><td>Not in your topic list</td><td>Medium. "Which model? How did you backtest? Which metric?"</td><td><strong><a href="../days/day-37.html">Day 37</a> (added)</strong></td></tr>
+</table></div>
+
+<h2 id="gaps">4. Gaps vs. target roles (bank/fintech AI/ML Scientist)</h2>
+<div class="table-wrap"><table>
+<tr><th>#</th><th>Gap</th><th>What it means</th><th>Where the plan fixes it</th></tr>
+<tr><td>1</td><td><strong>Modelling rigor</strong> (<em>biggest gap</em>)</td><td>Baselines, ablations, CV strategy, error analysis, statistical significance.</td><td><a href="../days/day-17.html">Day 17</a>, <a href="../days/day-19.html">Day 19</a>, <a href="../days/day-20.html">Day 20</a>, <a href="../days/day-36.html">Day 36</a>; every project README requires a baseline, uncertainty and error analysis (<a href="projects.html#p2">P2</a>–<a href="projects.html#p4">P4</a>)</td></tr>
+<tr><td>2</td><td><strong>Statistics and experimentation</strong></td><td>Hypothesis tests, A/B testing, confidence intervals. Fintech product teams use these daily.</td><td><a href="../days/day-08.html">Days 8</a>–<a href="../days/day-14.html">14</a>, <a href="projects.html#p1">P1</a></td></tr>
+<tr><td>3</td><td><strong>Imbalanced classification</strong></td><td>Fraud, default, AML. Precision-recall trade-offs, cost-sensitive thresholds, calibration.</td><td><a href="../days/day-19.html">Day 19</a>, <a href="../days/day-27.html">Day 27</a>, <a href="../days/day-28.html">Day 28</a>, <a href="projects.html#p3">P3</a></td></tr>
+<tr><td>4</td><td><strong>Explainability and model risk</strong></td><td>SHAP, adverse-action reasons, fairness, model governance. Banks are regulated, so you will be asked about this.</td><td><a href="../days/day-34.html">Day 34</a>, <a href="../days/day-35.html">Day 35</a>, <a href="../days/day-84.html">Day 84</a>, <a href="projects.html#p4">P4</a></td></tr>
+<tr><td>5</td><td><strong>Deep learning and transformers internals</strong></td><td>Attention, training, fine-tuning hands-on.</td><td><a href="../days/day-43.html">Days 43</a>–<a href="../days/day-49.html">49</a>, <a href="../days/day-57.html">Days 57</a>–<a href="../days/day-60.html">60</a>, <a href="../days/day-62.html">Day 62</a>, <a href="../days/day-64.html">Day 64</a>–<a href="../days/day-65.html">65</a></td></tr>
+<tr><td>6</td><td><strong>Evaluation of LLM systems</strong></td><td>Golden sets, RAG metrics, LLM-as-judge. This is what separates a scientist from an integrator.</td><td><a href="../days/day-66.html">Day 66</a>, <a href="../days/day-73.html">Day 73</a>, <a href="../days/day-75.html">Day 75</a>, <a href="../days/day-80.html">Day 80</a></td></tr>
+<tr><td>7</td><td><strong>ML system design</strong></td><td>Design a fraud system or a support copilot end to end.</td><td><a href="../days/day-82.html">Day 82</a>, <a href="../days/day-83.html">Day 83</a>, <a href="../days/day-88.html">Day 88</a>, <a href="../days/day-90.html">Day 90</a></td></tr>
+<tr><td>8</td><td><strong>Coding rounds</strong></td><td>Python (pandas plus light DS&amp;A) and SQL window functions.</td><td><a href="../days/day-07.html">Day 7</a>, <a href="../days/day-14.html">Day 14</a>, <a href="../days/day-21.html">Day 21</a>, <a href="../days/day-35.html">Day 35</a>, <a href="../days/day-49.html">Day 49</a>, <a href="../days/day-70.html">Day 70</a>, <a href="../days/day-90.html">Day 90</a> and the <a href="interview-bank.html">interview bank</a></td></tr>
+<tr><td>9</td><td><strong>Public proof</strong></td><td>No GitHub or portfolio. The 11 plan projects plus the capstone fix that.</td><td><a href="projects.html">All projects</a>, capstone <a href="../days/day-85.html">Days 85</a>–<a href="../days/day-87.html">87</a></td></tr>
+</table></div>
+
+<h2 id="added">5. Topics not on your list that matter for these interviews (added to the plan)</h2>
+<ul>
+<li><strong>Time-series forecasting:</strong> <a href="../days/day-37.html">Day 37</a>. Needed for Auto-Nesting and the hackathon.</li>
+<li><strong>MLE/MAP:</strong> <a href="../days/day-11.html">Day 11</a>. It explains <em>why</em> MSE, cross-entropy, and L2 exist.</li>
+<li><strong>Probability calibration and threshold selection:</strong> <a href="../days/day-19.html">Day 19</a> and <a href="../days/day-27.html">Day 27</a>.</li>
+<li><strong>Model risk management, fairness, and adverse-action explainability in credit:</strong> <a href="../days/day-34.html">Day 34</a> and <a href="../days/day-84.html">Day 84</a>.</li>
+<li><strong>Integer programming and duals/shadow prices:</strong> <a href="../days/day-41.html">Day 41</a>. Needed to explain LP results.</li>
+<li><strong>Anomaly detection basics:</strong> <a href="../days/day-31.html">Day 31</a> (Isolation Forest). Common in fraud and AML.</li>
+<li><strong>ML and LLM system design:</strong> <a href="../days/day-88.html">Day 88</a>.</li>
+</ul>
+
+<h2 id="resume-fixes">6. Resume fixes (do these on Day 87)</h2>
+<p class="src">Done on <a href="../days/day-87.html">Day 87</a>.</p>
+<ul>
+<li><strong>Missing sections:</strong> no education, contact, LinkedIn, or GitHub appear in the PDF text. Add them.</li>
+<li><strong>Numbering bug:</strong> "AdaptFiles (Product-5)" in the Innovation section, but it's listed as Product 1.</li>
+<li><strong>Summary is generic</strong> ("results-driven", "innovative AI solutions"). Replace it with one line: <em>"AI/ML Scientist building hybrid ML + LLM systems: XGBoost/embedding classifiers, RAG, agentic workflows, and LP-based optimization, with $25M+ attributed revenue impact."</em></li>
+<li><strong>Add a technical metric to every GenAI project</strong>, such as extraction accuracy %, retrieval recall@k, or the human-review rate.</li>
+<li><strong>Name the model and stack</strong>, for example "Azure OpenAI GPT-4o, text-embedding-3, FAISS, LangGraph, PuLP/OR-Tools". Write only what's true.</li>
+<li><strong>Skills list:</strong> add scikit-learn, PyTorch, Hugging Face, MLflow, FastAPI, and Docker once you've used them in this plan. Remove anything you can't defend.</li>
+<li><strong>Invoice Quality:</strong> "0.3% vs 0.03% target" needs a unit. Is it percentage points of invoice accuracy?</li>
+</ul>
+
+<h2 id="questions">7. Likely interview questions, by project</h2>
+<p>Day 89 gives you a place to rehearse these, with what a strong answer contains: <a href="../days/day-89.html">Resume defense day</a>. Defense sheets are written earlier: Artemis <a href="../days/day-28.html">D28</a>, Auto-Nesting <a href="../days/day-42.html">D42</a>, Rate Card <a href="../days/day-66.html">D66</a>, SmartSOP <a href="../days/day-75.html">D75</a>, Marketing <a href="../days/day-81.html">D81</a>.</p>
+<h3 id="q-nesting">Auto-Nesting (forecasting + LP, $21M) <span class="src"><a href="../days/day-89.html#nesting">rehearse</a> · <a href="../days/day-42.html">Day 42</a></span></h3>
+<ol>
+<li>Write the LP on the whiteboard: decision variables, objective, constraints.</li>
+<li>What did you forecast, at what granularity and horizon? Which model, and how did you backtest it?</li>
+<li>How does forecast uncertainty enter the LP? (point forecast, buffers, scenarios, chance constraints)</li>
+<li>LP or MILP? Which solver? How long does one solve take?</li>
+<li>What do shadow prices tell the business here?</li>
+<li>How was the $21M attributed? What was the counterfactual?</li>
+<li>What happens when the LP is infeasible?</li>
+</ol>
+<h3 id="q-artemis">Artemis (LLM + embeddings + XGBoost, 80% P / 80% R) <span class="src"><a href="../days/day-89.html#artemis">rehearse</a> · <a href="../days/day-28.html">Day 28</a></span></h3>
+<ol>
+<li>How many classes? Class distribution? Is the 80% micro, macro, or weighted?</li>
+<li>Why XGBoost on embeddings instead of logistic regression, fine-tuned BERT, or zero-shot LLM classification?</li>
+<li>How did you choose the cosine-similarity threshold for merging labels? How did you validate the merges?</li>
+<li>Which embedding model? Dimensionality? Did you reduce dimensions?</li>
+<li>How did you handle class imbalance and rare classes?</li>
+<li>What happens to low-confidence predictions? (threshold, abstain, human routing)</li>
+<li>LLM cleaning and translation adds cost and latency. How did you justify it? Did you measure the accuracy gain?</li>
+<li>How would you monitor drift once it's deployed?</li>
+</ol>
+<h3 id="q-smartsop">SmartSOP (RAG, 6 weeks → &lt;1 hour) <span class="src"><a href="../days/day-89.html#smartsop">rehearse</a> · <a href="../days/day-75.html">Day 75</a></span></h3>
+<ol>
+<li>Walk through ingestion → chunking → embedding → retrieval → generation.</li>
+<li>Chunk size and overlap: why? What about tables in PDFs?</li>
+<li>How did you evaluate retrieval and answer quality? Was there a golden set?</li>
+<li>How did you prevent hallucination? Citations?</li>
+<li>How was "6 weeks" measured?</li>
+</ol>
+<h3 id="q-marketing">Marketing (agentic RAG, ~$4M) <span class="src"><a href="../days/day-89.html#marketing">rehearse</a> · <a href="../days/day-81.html">Day 81</a></span></h3>
+<ol>
+<li>What made it an agent and not a fixed pipeline? What tools did it have?</li>
+<li>How did it plan? What stops it from looping forever?</li>
+<li>How did you evaluate the quality of the competitive intelligence?</li>
+<li>Public web data: how did you handle reliability, recency, and prompt injection?</li>
+<li>Would a workflow have been enough? (Have a good answer ready.)</li>
+</ol>
+<h3 id="q-ratecard">Rate Card / AdaptFiles (LLM transformation) <span class="src"><a href="../days/day-89.html#ratecard">rehearse</a> · <a href="../days/day-66.html">Day 66</a></span></h3>
+<ol>
+<li>How do historical examples get used? Few-shot retrieval? Fine-tuning?</li>
+<li>How do you guarantee schema-valid output? (structured output, validators, retries)</li>
+<li>What's the field-level accuracy? Is there a human-review step?</li>
+<li>How do you handle very large files and context limits?</li>
+<li>How did you compute 7 FTE?</li>
+</ol>
+<h3 id="q-invoice">Invoice Quality (PySpark) <span class="src"><a href="../days/day-89.html#invoice">rehearse</a></span></h3>
+<ol>
+<li>Data volume? Partitioning? Joins with skew?</li>
+<li>Rules vs. ML: could ML have found leakage the rules missed?</li>
+</ol>
+
+<h2 id="template">8. How to explain any project: the 7-part template (about 3 minutes)</h2>
+<ol>
+<li><strong>Problem and why it mattered.</strong> One sentence and one number.</li>
+<li><strong>Data.</strong> Source, size, labels, quality issues.</li>
+<li><strong>Approach and architecture.</strong> Draw it as 4–6 boxes.</li>
+<li><strong>Model choices and alternatives rejected.</strong> "I chose X over Y because…"</li>
+<li><strong>Evaluation.</strong> Metric, baseline, result, how it was validated.</li>
+<li><strong>Limitations and what I'd do next.</strong></li>
+<li><strong>Impact.</strong> How it was measured.</li>
+</ol>
+<p><a href="../days/day-89.html">Day 89</a> is a full rehearsal of all 7 projects using this template. You write a one-page "defense sheet" per project as you reach the matching week:</p>
+<div class="table-wrap"><table>
+<tr><th>Project</th><th>Defense sheet</th></tr>
+<tr><td>Artemis</td><td><a href="../days/day-28.html">Day 28</a></td></tr>
+<tr><td>Auto-Nesting</td><td><a href="../days/day-42.html">Day 42</a></td></tr>
+<tr><td>Rate Card</td><td><a href="../days/day-66.html">Day 66</a></td></tr>
+<tr><td>SmartSOP</td><td><a href="../days/day-75.html">Day 75</a></td></tr>
+<tr><td>Marketing</td><td><a href="../days/day-81.html">Day 81</a></td></tr>
+</table></div>
+<div class="pager"><a href="../index.html">← Home</a><a href="projects.html">Projects →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Gap analysis</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

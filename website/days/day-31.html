@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 31 · Clustering &amp; anomaly detection</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-32.html">Day 32 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 5 · More algorithms, features, explainability · Week 5</p>
+<h1>Day 31: Clustering &amp; anomaly detection</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Unsupervised learning</span><span class="pill">Links to: Project 4 segmentation, fraud (Project 3), Artemis label merging</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="31"> Mark Day 31 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: K-Means, choosing k, hierarchical clustering, DBSCAN, GMMs, Isolation Forest, evaluating without labels</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards (margin, C and γ, kernel trick)</td></tr>
+<tr><td>40 min</td><td>Read the 8 sections below. Run the K-Means and DBSCAN examples by hand.</td></tr>
+<tr><td>45 min</td><td>Practice tasks 1–4 in <code>week05/day31_clustering.ipynb</code></td></tr>
+<tr><td>10 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>How K-Means works (objective, Lloyd's algorithm, k-means++), and the shapes of cluster it assumes.</li>
+<li>How to choose k with the elbow and silhouette, and why business usefulness has the final say.</li>
+<li>Agglomerative clustering and the four linkage types.</li>
+<li>How DBSCAN defines core, border and noise points, and when it beats K-Means.</li>
+<li>What a Gaussian Mixture Model adds (soft assignment, elliptical clusters).</li>
+<li>How Isolation Forest scores anomalies, and how anomaly detection differs from clustering and from supervised fraud models.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+<p>Unsupervised learning finds structure without labels. In banks it shows up as <strong>customer segmentation</strong> (marketing, product design, risk tiers), <strong>anomaly detection</strong> (fraud, AML, data-quality alerts), and <strong>grouping text</strong> (clustering complaint emails to discover new categories, or merging near-duplicate labels as in Artemis). Interviewers probe two things: do you know how the algorithms work, and do you know how to judge a result when there's no accuracy number?</p>
+
+<h3>1. K-Means: objective and Lloyd's algorithm</h3>
+<p><strong>Intuition.</strong> Drop k pins on a map of your customers. Each customer walks to the nearest pin. Then move each pin to the centre of the customers standing around it. Repeat until the pins stop moving.</p>
+<p>K-Means minimizes the <strong>within-cluster sum of squares</strong> (WCSS), called <em>inertia</em> in sklearn:</p>
+<div class="formula">J = Σₖ Σ_{x ∈ Cₖ} ‖x − μₖ‖²         (μₖ = mean of the points in cluster k)</div>
+<p><strong>Lloyd's algorithm:</strong></p>
+<ol>
+<li>Initialize k centroids.</li>
+<li><strong>Assign</strong> each point to its nearest centroid (Euclidean distance).</li>
+<li><strong>Update</strong> each centroid to the mean of its assigned points.</li>
+<li>Repeat 2–3 until assignments stop changing.</li>
+</ol>
+<p>Each step can only lower J (assignment picks the closest centroid; the mean is the point that minimizes squared distance to a set), so the algorithm always converges, but only to a <em>local</em> minimum that depends on the starting centroids.</p>
+<p><strong>Fully worked example (quiz 1).</strong> Points on a line: 1, 2, 10, 11. k = 2. Initial centroids c₁ = 1, c₂ = 2.</p>
+<div class="formula">Iteration 1
+  Assign: 1 → c₁ (dist 0)    2 → c₂ (dist 0)    10 → c₂ (8 vs 9)    11 → c₂ (9 vs 10)
+  Update: c₁ = 1             c₂ = (2+10+11)/3 = 7.667
+  Inertia = 0 + (2−7.667)² + (10−7.667)² + (11−7.667)² = 32.11 + 5.44 + 11.11 = 48.67
+Iteration 2
+  Assign: 1 → c₁    2 → c₁ (1 vs 5.667)    10 → c₂    11 → c₂
+  Update: c₁ = 1.5    c₂ = 10.5
+  Inertia = 0.25 + 0.25 + 0.25 + 0.25 = 1.0
+Iteration 3: assignments unchanged → converged.</div>
+<p>A bad start (two centroids inside the left group) took two iterations to fix here. In higher dimensions a bad start can get stuck for good. Two standard fixes:</p>
+<ul>
+<li><strong>k-means++ initialization</strong> (sklearn's default): pick the first centroid at random, then pick each next one with probability proportional to its squared distance from the nearest centroid already chosen. Starting centroids are spread out, which gives faster convergence and better solutions (with a provable O(log k) approximation guarantee in expectation).</li>
+<li><strong>Multiple restarts</strong> (<code>n_init</code>): run several times and keep the lowest inertia.</li>
+</ul>
+<p><strong>Assumptions.</strong> Because it minimizes squared Euclidean distance to a single centre, K-Means implicitly assumes clusters are <strong>roughly spherical, of similar size and similar density</strong>. It fails on elongated clusters, nested rings, crescent moons, and clusters of very different sizes (it tends to split the big one and merge small ones). It also assigns every point to a cluster, so outliers drag centroids toward themselves.</p>
+<div class="warn"><strong>Scale first.</strong> K-Means uses Euclidean distance, so Day 29's lesson applies in full: unscaled ₹ amounts would dominate recency in days. For RFM data, also log-transform: monetary and frequency are heavily right-skewed, and a few whales would otherwise get their own clusters. Typical recipe: <code>log1p</code> → <code>StandardScaler</code> → K-Means.</div>
+
+<h3>2. Choosing k: elbow, silhouette, and business sense</h3>
+<p><strong>Elbow method.</strong> Plot inertia against k. Inertia always falls as k grows (at k = n it's 0), so look for the "elbow" where the improvement suddenly flattens. Often the elbow is ambiguous.</p>
+<p><strong>Silhouette score</strong> measures, for each point, how much closer it is to its own cluster than to the next-nearest cluster:</p>
+<div class="formula">a(i) = mean distance from i to the other points in its own cluster
+b(i) = mean distance from i to the points of the nearest other cluster
+s(i) = (b(i) − a(i)) / max(a(i), b(i))          range −1 … 1
+Overall silhouette = mean of s(i) over all points</div>
+<p>s ≈ 1: well inside its cluster. s ≈ 0: on the border between two clusters. s &lt; 0: probably in the wrong cluster.</p>
+<p><strong>Worked example.</strong> Final clusters {1, 2} and {10, 11}. For point 1: a = |1−2| = 1; b = mean(|1−10|, |1−11|) = 9.5; s = (9.5 − 1)/9.5 = 0.895. For point 2: a = 1, b = mean(8, 9) = 8.5, s = 0.882. By symmetry the overall silhouette is (0.895 + 0.882 + 0.882 + 0.895)/4 = <strong>0.889</strong>: very well separated.</p>
+<div class="table-wrap"><table>
+<tr><th>Method</th><th>What it tells you</th><th>Weakness</th></tr>
+<tr><td>Elbow (inertia)</td><td>Diminishing returns from more clusters</td><td>Elbow often unclear; inertia always favours more k</td></tr>
+<tr><td>Silhouette</td><td>Separation vs cohesion per point; also usable per cluster</td><td>O(n²) to compute (sample it); favours convex, well-separated blobs, often prefers small k</td></tr>
+<tr><td>Davies–Bouldin, Calinski–Harabasz</td><td>Other internal indices (lower DB / higher CH is better)</td><td>Same convex-blob bias</td></tr>
+<tr><td>BIC/AIC (for GMMs)</td><td>Likelihood penalized for complexity</td><td>Only for probabilistic models</td></tr>
+<tr><td>Stability</td><td>Do the same clusters reappear on bootstrap samples or different seeds?</td><td>More compute</td></tr>
+<tr><td>Business usefulness</td><td>Can each segment be named, sized and acted on?</td><td>Subjective, but it's the real goal</td></tr>
+</table></div>
+<p>In Task 2 you'll see a common outcome: silhouette is highest at k = 2, while the data was generated with 4 segments and the inertia curve bends around 4. Silhouette is a guide, not an oracle. A marketing team can't do much with "active vs inactive"; they can act on 4–6 well-described segments.</p>
+
+<h3>3. Hierarchical (agglomerative) clustering</h3>
+<p><strong>Intuition.</strong> Start with every customer as their own cluster. Repeatedly merge the two closest clusters until only one is left. The full sequence of merges is a tree, the <strong>dendrogram</strong>. Cut the tree at some height to get clusters. You don't have to choose k up front, and you can see the nested structure (segments within segments).</p>
+<p>"Closest clusters" needs a definition, the <strong>linkage</strong>. Example: A = {1, 2}, B = {10, 11}.</p>
+<div class="table-wrap"><table>
+<tr><th>Linkage</th><th>Distance between clusters</th><th>A to B</th><th>Behaviour</th></tr>
+<tr><td>Single</td><td>Closest pair</td><td>|2 − 10| = 8</td><td>Finds long, chained shapes; prone to "chaining" through noise points</td></tr>
+<tr><td>Complete</td><td>Farthest pair</td><td>|1 − 11| = 10</td><td>Compact clusters; sensitive to outliers</td></tr>
+<tr><td>Average</td><td>Mean of all pairs</td><td>(9+10+8+9)/4 = 9</td><td>A compromise</td></tr>
+<tr><td>Ward</td><td>Increase in total within-cluster variance if merged</td><td>—</td><td>Most similar to K-Means; sklearn's default; needs Euclidean distance</td></tr>
+</table></div>
+<p><strong>Cost:</strong> standard agglomerative clustering needs O(n²) memory for pairwise distances, so it's for thousands to tens of thousands of points, not millions. A common pattern is to cluster a sample, or to run K-Means with many small clusters first and then build a hierarchy on the centroids.</p>
+<div class="warn"><strong>Artemis connection.</strong> Merging labels whose embeddings exceed a cosine threshold is single-linkage clustering with a distance cutoff, and single linkage chains: A≈B and B≈C merges A with C even when A and C are far apart. Expect the question "how did you prevent chaining?" Strong answers: average or complete linkage, merging only into a canonical label, capping cluster size, and a human review of every proposed merge.</div>
+
+<h3>4. DBSCAN: density-based clustering</h3>
+<p><strong>Intuition.</strong> Clusters are dense crowds; the sparse space between them separates them. A crowd can be any shape: a crescent, a ring, a winding line. People standing alone aren't in any crowd: they're <strong>noise</strong>.</p>
+<p>Two parameters: <strong>eps</strong> (neighbourhood radius) and <strong>min_samples</strong> (how many points, including the point itself, must lie within eps to count as dense).</p>
+<ul>
+<li><strong>Core point:</strong> has ≥ min_samples points within eps.</li>
+<li><strong>Border point:</strong> not core, but within eps of a core point.</li>
+<li><strong>Noise:</strong> neither. Labelled −1 in sklearn.</li>
+</ul>
+<p>Clusters are formed by connecting core points that are within eps of each other, then attaching border points.</p>
+<p><strong>Worked example.</strong> Points 1, 2, 3, 10, 11, 12, 30; eps = 1.5; min_samples = 3.</p>
+<div class="formula">Point 2:  neighbours within 1.5 = {1, 2, 3} → 3 points → core
+Point 1:  {1, 2} → 2 points → not core, but within 1.5 of core 2 → border
+Point 3:  border (same reason)          Point 11: core      10, 12: border
+Point 30: no neighbours → noise
+Result: cluster 0 = {1, 2, 3}, cluster 1 = {10, 11, 12}, noise = {30}</div>
+<div class="table-wrap"><table>
+<tr><th></th><th>K-Means</th><th>DBSCAN</th></tr>
+<tr><td>Need k?</td><td>Yes</td><td>No (it finds the number of clusters)</td></tr>
+<tr><td>Cluster shapes</td><td>Convex, roughly spherical</td><td>Arbitrary</td></tr>
+<tr><td>Outliers</td><td>Forced into a cluster; drag centroids</td><td>Labelled noise</td></tr>
+<tr><td>Varying densities</td><td>Copes (but assumes similar sizes)</td><td>Struggles: one eps can't fit both dense and sparse clusters (HDBSCAN fixes this)</td></tr>
+<tr><td>High dimensions</td><td>OK after scaling / PCA</td><td>Hard: eps loses meaning as distances concentrate (Day 29)</td></tr>
+<tr><td>New points</td><td><code>predict</code> = nearest centroid</td><td>No native predict; cluster again or assign to nearest core point</td></tr>
+</table></div>
+<p><strong>Choosing eps:</strong> compute each point's distance to its min_samples-th nearest neighbour, sort, and plot. The "knee" of this k-distance plot is a good eps. A rule of thumb for min_samples is about 2 × the number of dimensions.</p>
+
+<h3>5. Gaussian Mixture Models (brief)</h3>
+<p>A GMM assumes the data comes from k Gaussian distributions, each with its own mean, covariance and weight, and fits them with the <strong>EM algorithm</strong>: the E-step computes each point's probability of belonging to each component (soft assignment); the M-step re-estimates the means, covariances and weights from those probabilities.</p>
+<ul>
+<li><strong>Soft assignment:</strong> "this customer is 70% segment A, 30% segment B". Useful for borderline customers.</li>
+<li><strong>Elliptical clusters</strong> of different sizes and orientations (with <code>covariance_type="full"</code>).</li>
+<li><strong>A density model:</strong> <code>score_samples</code> gives log-likelihood, so low-likelihood points are anomalies.</li>
+<li>Choose k with BIC: <code>GaussianMixture(k).fit(X).bic(X)</code>, lower is better.</li>
+</ul>
+<p>K-Means is the special case of a GMM with equal, spherical covariances and hard assignments.</p>
+
+<h3>6. Anomaly detection vs clustering</h3>
+<p>Clustering asks "what groups exist?" Anomaly detection asks "which points don't fit any normal pattern?" They're related (DBSCAN noise points and low-likelihood GMM points are anomalies), but the goals differ, and so does evaluation.</p>
+<div class="table-wrap"><table>
+<tr><th>Approach</th><th>Labels needed</th><th>Finds</th><th>Bank use</th></tr>
+<tr><td>Supervised (XGBoost on fraud labels)</td><td>Yes, lots</td><td>Patterns like past frauds</td><td>Card fraud scoring once labels mature</td></tr>
+<tr><td>Unsupervised anomaly detection (Isolation Forest, LOF, GMM likelihood)</td><td>None</td><td>Anything unusual, including new fraud types</td><td>New products, AML, data-quality monitoring, cold start</td></tr>
+<tr><td>Semi-supervised / novelty (One-Class SVM, autoencoder trained on clean data)</td><td>Only "normal" examples</td><td>Departures from normal</td><td>When you trust a clean normal set</td></tr>
+</table></div>
+<div class="note"><strong>Unusual ≠ fraudulent.</strong> A customer's first international trip is unusual and legitimate. Sophisticated fraud is designed to look normal. That's why unsupervised detectors usually have much lower precision than supervised models trained on real labels. You'll measure this in Task 4.</div>
+
+<h3>7. Isolation Forest</h3>
+<p><strong>Intuition.</strong> Play "guess the customer" by random yes/no splits: pick a random feature and a random threshold, split, repeat. A normal customer sits in a dense crowd and takes many splits to isolate. An anomaly (₹4 lakh at 3 a.m. from a new device) gets isolated in a couple of splits. <strong>Short average path length = anomaly.</strong></p>
+<ul>
+<li>Build many random trees (default 100) on small subsamples (default 256 rows each). Subsampling makes it fast and helps, because anomalies are easier to isolate when the crowd is thinner.</li>
+<li>Average each point's path length over trees and normalize:</li>
+</ul>
+<div class="formula">s(x) = 2^( −E[h(x)] / c(n) )
+c(n) = 2H(n−1) − 2(n−1)/n     (average path length of an unsuccessful search in a binary tree; H(i) ≈ ln i + 0.5772)
+For n = 256: c ≈ 10.24
+E[h] = 3  → s = 2^(−3/10.24)  ≈ 0.82   (isolated quickly: anomaly)
+E[h] = 10 → s = 2^(−10/10.24) ≈ 0.51   (typical: normal)</div>
+<p>Scores near 1 are anomalies; scores well below 0.5 are clearly normal. In sklearn, <code>score_samples</code> returns the <em>negative</em> of s (higher = more normal), so use <code>-iso.score_samples(X)</code> as an anomaly score. <code>contamination</code> only sets the threshold used by <code>predict</code>; it doesn't change the scores.</p>
+<p><strong>Strengths:</strong> linear time, no distance computations (so no scaling needed and it copes with many features), no labels. <strong>Weaknesses:</strong> axis-parallel splits miss anomalies that are only unusual in a combination of features; categorical features need encoding; and it finds "rare", not "bad".</p>
+
+<h3>8. Evaluating clustering with no labels</h3>
+<ol>
+<li><strong>Internal metrics</strong>: silhouette, Davies–Bouldin, Calinski–Harabasz (with their convex-blob bias).</li>
+<li><strong>Stability</strong>: rerun with different seeds and bootstrap samples; compare assignments with the adjusted Rand index (ARI). Unstable clusters aren't real structure.</li>
+<li><strong>Profiling and interpretability</strong>: a table of each cluster's size and median feature values. Can a business user name every cluster? Are any clusters tiny or dominated by one feature (often a scaling bug)?</li>
+<li><strong>External validation</strong> with proxy labels you didn't cluster on: do segments differ in churn, default rate, product uptake?</li>
+<li><strong>Downstream impact</strong>: does a segment-targeted campaign beat untargeted in an A/B test (Day 13)? That's the real test.</li>
+</ol>
+<div class="tip"><strong>Delayed fraud labels (quiz scenario).</strong> Chargebacks often confirm fraud 30–90 days later. Run an anomaly detector from day one to catch new patterns, and route its top alerts to analysts, whose decisions become early labels. Train the supervised model on matured labels; use the anomaly score as one of its features; and keep the anomaly detector running for novel attacks the supervised model has never seen. Measure both on matured labels, with a time-based split.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week05/day31_clustering.ipynb</code>.</p>
+
+<div class="card"><h4>Task 1: Check the K-Means trace (5 min)</h4>
+<pre><code>import numpy as np
+from sklearn.cluster import KMeans
+x = np.array([[1], [2], [10], [11]], dtype=float)
+# TODO: KMeans(2, init=np.array([[1.], [2.]]), n_init=1, max_iter=1) and then max_iter=10.
+#       Print cluster_centers_ and inertia_ after each.</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>for it in [1, 10]:
+    km = KMeans(2, init=np.array([[1.], [2.]]), n_init=1, max_iter=it).fit(x)
+    print(it, km.cluster_centers_.ravel(), km.labels_, km.inertia_)
+# max_iter=1 : centers [1. 7.667], labels [0 0 1 1], inertia 17.56
+# max_iter=10: centers [1.5 10.5], labels [0 0 1 1], inertia 1.0</code></pre>
+<p>The centres after 1 iteration match the hand trace. The labels and inertia don't look like iteration 1's because sklearn re-assigns points to the <em>final</em> centres before reporting: with centres 1 and 7.667, point 2 is already nearer to 1, so the labels are [0 0 1 1] and inertia = 0 + 1 + 5.44 + 11.11 = 17.56. That's iteration 2's assignment step.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Synthetic RFM customers, and choosing k (15 min)</h4>
+<pre><code>import pandas as pd
+import matplotlib.pyplot as plt
+from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import silhouette_score
+
+def make_rfm(n=3000, seed=42):
+    """4 hidden segments: VIP, regular, occasional, lapsed."""
+    rng = np.random.default_rng(seed)
+    seg = rng.choice(4, size=n, p=[0.15, 0.35, 0.30, 0.20])
+    rec_mu  = np.array([5, 15, 60, 150])       # days since last transaction
+    freq_mu = np.array([60, 25, 6, 2])         # transactions in 90 days
+    mon_mu  = np.array([8000, 2500, 1500, 600])  # average ₹ per transaction
+    recency   = rng.gamma(2.0, rec_mu[seg] / 2.0)
+    frequency = rng.poisson(freq_mu[seg]) + 1
+    monetary  = rng.lognormal(np.log(mon_mu[seg]), 0.35)
+    return pd.DataFrame({"recency": recency.round(1), "frequency": frequency,
+                         "monetary": monetary.round(0)}), seg
+
+df, true_seg = make_rfm()
+X = StandardScaler().fit_transform(np.log1p(df[["recency", "frequency", "monetary"]]))
+# TODO: for k = 2..8 record inertia and silhouette; plot both against k</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>rows = []
+for k in range(2, 9):
+    km = KMeans(k, n_init=10, random_state=0).fit(X)
+    rows.append((k, km.inertia_, silhouette_score(X, km.labels_)))
+res = pd.DataFrame(rows, columns=["k", "inertia", "silhouette"]).round(3)
+print(res)
+fig, ax = plt.subplots(1, 2, figsize=(10, 3.5))
+ax[0].plot(res.k, res.inertia, "o-"); ax[0].set_title("Elbow")
+ax[1].plot(res.k, res.silhouette, "o-"); ax[1].set_title("Silhouette"); plt.show()</code></pre>
+<div class="table-wrap"><table>
+<tr><th>k</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>8</th></tr>
+<tr><td>Inertia</td><td>3233</td><td>2189</td><td>1520</td><td>1318</td><td>1137</td><td>1022</td><td>950</td></tr>
+<tr><td>Silhouette</td><td>0.530</td><td>0.473</td><td>0.441</td><td>0.383</td><td>0.359</td><td>0.352</td><td>0.328</td></tr>
+</table></div>
+<p>Silhouette prefers k = 2 (active vs inactive), but the inertia drops are large up to k = 4 (−1044, −669) and then flatten (−202, −181). Four segments is the better business answer, and it matches how the data was generated (adjusted Rand index with the true segments ≈ 0.88 at k = 4).</p></div></details></div>
+
+<div class="card"><h4>Task 3: K-Means vs agglomerative vs DBSCAN, and a profile table (15 min)</h4>
+<pre><code>from sklearn.cluster import AgglomerativeClustering, DBSCAN
+# TODO 1: fit KMeans(4), AgglomerativeClustering(4, linkage="ward"); print silhouettes
+# TODO 2: DBSCAN(min_samples=10) for eps in [0.2, 0.3, 0.4, 0.5]: number of clusters, noise share,
+#         silhouette on non-noise points
+# TODO 3: profile the K-Means clusters: size and median recency/frequency/monetary (on the raw df).
+#         Give each cluster a business name.</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>km = KMeans(4, n_init=10, random_state=0).fit(X)
+ag = AgglomerativeClustering(4, linkage="ward").fit(X)
+print("KMeans", silhouette_score(X, km.labels_), "Ward", silhouette_score(X, ag.labels_))
+# KMeans 0.441  Ward 0.417
+
+for eps in [0.2, 0.3, 0.4, 0.5]:
+    lab = DBSCAN(eps=eps, min_samples=10).fit_predict(X); m = lab != -1
+    nc = len(set(lab[m]))
+    sil = silhouette_score(X[m], lab[m]) if nc &gt; 1 else None
+    print(eps, nc, round((~m).mean(), 3), sil)
+# eps 0.2: 10 clusters, 27.5% noise · 0.3: 3 clusters, 5.1% noise · 0.4: 2 clusters · 0.5: 1 cluster
+
+prof = (df.assign(cluster=km.labels_).groupby("cluster")
+          .agg(n=("recency", "size"), recency=("recency", "median"),
+               frequency=("frequency", "median"), monetary=("monetary", "median")))
+print(prof)</code></pre>
+<div class="table-wrap"><table>
+<tr><th>Cluster</th><th>n</th><th>Median recency (days)</th><th>Median frequency</th><th>Median ₹/txn</th><th>Business name</th></tr>
+<tr><td>0</td><td>466</td><td>4.2</td><td>61</td><td>8,096</td><td>VIP / high-value active</td></tr>
+<tr><td>2</td><td>1,072</td><td>12.8</td><td>26</td><td>2,518</td><td>Regular everyday users</td></tr>
+<tr><td>3</td><td>892</td><td>49.7</td><td>7</td><td>1,430</td><td>Occasional / at risk</td></tr>
+<tr><td>1</td><td>570</td><td>140.2</td><td>3</td><td>591</td><td>Lapsed / dormant</td></tr>
+</table></div>
+<p>(Cluster numbers can differ on your machine.) DBSCAN is very sensitive to eps here: these segments are adjacent blobs of different densities, not dense crowds separated by empty space, which is exactly where K-Means and GMMs do better than DBSCAN.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Isolation Forest vs supervised on fraud (15 min)</h4>
+<p>Real data: <a href="https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud">Kaggle Credit Card Fraud (ULB)</a>, 284,807 transactions, 0.17% fraud (you used it in Project 3). Offline fallback, where 60% of frauds look unusual and 40% are "camouflaged":</p>
+<pre><code>from sklearn.model_selection import train_test_split
+from sklearn.metrics import average_precision_score, roc_auc_score
+from sklearn.ensemble import IsolationForest, HistGradientBoostingClassifier
+
+def make_fraud(n=200_000, fraud_rate=0.005, seed=0):
+    rng = np.random.default_rng(seed)
+    X = rng.normal(size=(n, 10))
+    y = (rng.random(n) &lt; fraud_rate).astype(int)
+    idx = np.flatnonzero(y)
+    loud = idx[: int(0.6 * len(idx))]
+    X[np.ix_(loud, [0, 1, 2])] += (rng.choice([-1, 1], size=(len(loud), 3))
+                                   * rng.uniform(2.5, 4, size=(len(loud), 3)))
+    quiet = idx[int(0.6 * len(idx)):]
+    X[np.ix_(quiet, [3, 4])] += 1.2
+    return X, y
+
+X, y = make_fraud()      # or: df = pd.read_csv("creditcard.csv"); X = df.drop(columns="Class").values; y = df.Class.values
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, stratify=y, random_state=0)
+# TODO 1: IsolationForest(n_estimators=200) fit on Xtr WITHOUT labels; anomaly score = -score_samples
+# TODO 2: a supervised GBM: HistGradientBoostingClassifier(class_weight="balanced")
+#         (or xgboost.XGBClassifier(scale_pos_weight=neg/pos, eval_metric="aucpr"))
+# TODO 3: compare PR-AUC (average_precision_score) and ROC-AUC</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>iso = IsolationForest(n_estimators=200, random_state=0).fit(Xtr)
+s_iso = -iso.score_samples(Xte)
+gbm = HistGradientBoostingClassifier(class_weight="balanced", random_state=0).fit(Xtr, ytr)
+s_gbm = gbm.predict_proba(Xte)[:, 1]
+for name, s in [("IsolationForest", s_iso), ("Supervised GBM", s_gbm)]:
+    print(f"{name:16s} PR-AUC {average_precision_score(yte, s):.3f}  ROC-AUC {roc_auc_score(yte, s):.3f}")
+# IsolationForest  PR-AUC 0.381  ROC-AUC 0.857
+# Supervised GBM   PR-AUC 0.593  ROC-AUC 0.938
+# (base rate ≈ 0.005, so a random scorer has PR-AUC ≈ 0.005)</code></pre>
+<p>Isolation Forest, with zero labels, is ~75× better than random: it catches the "loud" frauds. It can't see the camouflaged ones, because they aren't unusual, only different in a direction labels reveal. On the real Kaggle data you'll see the same pattern: the supervised GBM's PR-AUC is far higher. Takeaway: use anomaly scores for cold start and novel patterns, and as a feature for the supervised model.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: "Lloyd's algorithm in 2 steps + what k-means++ does", "Silhouette formula s = (b − a)/max(a, b)", "Isolation Forest: why short paths mean anomalies".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. How do you choose k in K-Means?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I combine several signals. The elbow plot of inertia vs k shows where extra clusters stop paying off, but inertia always decreases so the elbow is often fuzzy. Silhouette measures separation vs cohesion; I look at the average and at per-cluster silhouettes to spot weak clusters, but it's biased toward few, well-separated blobs. I check stability: do the clusters reappear across seeds and bootstrap samples (high adjusted Rand index)? Then the deciding factor is usefulness: can each segment be profiled, named, sized and acted on, and do segments differ on outcomes I didn't cluster on, such as churn or default rate? On RFM data, silhouette often says 2 while the business needs 4–6; I'd pick the smallest k where segments are stable and actionable.</p></div></details></div>
+
+<div class="q"><strong>2. K-Means vs DBSCAN?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>K-Means needs k, assumes convex, similar-sized clusters, assigns every point (so outliers pull centroids), scales to millions of points, and can assign new points to the nearest centroid. DBSCAN needs eps and min_samples instead of k, finds arbitrary shapes, and labels sparse points as noise, which is useful when outliers are expected. It struggles when clusters have different densities (one eps can't fit all; HDBSCAN helps), in high dimensions where eps loses meaning, and it has no native predict for new points. For customer segmentation on scaled RFM features I'd start with K-Means or a GMM; for spatial data like ATM-transaction locations, or when I want explicit outliers, DBSCAN.</p></div></details></div>
+
+<div class="q"><strong>3. How would you evaluate a clustering with no labels?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>In layers. Internal metrics like silhouette and Davies–Bouldin for compactness and separation. Stability across seeds, subsamples and small feature changes, measured with adjusted Rand index. Profiling: a table of size and median features per cluster, to check every cluster is interpretable and none is an artefact of scaling or one outlier feature. External validity: do clusters differ on variables not used for clustering, like churn or product uptake? Finally, the business test: if segments drive campaigns, run an A/B test of segment-targeted vs generic offers. A clustering is only "good" if it's stable and leads to a better decision.</p></div></details></div>
+
+<div class="q"><strong>4. Fraud labels arrive 60 days late. How do anomaly detection and supervised learning work together?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The supervised model can only learn from transactions whose labels have matured, so it's always at least 60 days behind and blind to brand-new attack patterns. I'd run an unsupervised detector, such as Isolation Forest on behavioural features (velocity, amount vs customer average, new device or merchant), from day one, and send its top-scored alerts to analysts within their review capacity. Analyst decisions give early proxy labels. The supervised GBM is retrained on matured labels with a time-based split and uses the anomaly score as a feature. The anomaly detector stays in production as a safety net for novel patterns. I'd evaluate both on matured labels, by precision at the alert capacity, and watch how much fraud only the anomaly detector catches.</p></div></details></div>
+
+<div class="q"><strong>5. Why can K-Means give different results each run, and what do you do about it?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Lloyd's algorithm only reaches a local minimum of inertia, and which one depends on the initial centroids. Mitigations: k-means++ initialization (spread-out starting centroids), several restarts with <code>n_init</code> keeping the lowest inertia, and a fixed <code>random_state</code> for reproducibility. If results still change a lot between seeds, that's evidence the cluster structure is weak or k is wrong, which is itself worth reporting.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> Points 1, 2, 10, 11 on a line; initial centroids 1 and 2. Run 2 iterations of K-Means. Give centroids and inertia after each.
+<details><summary>Answer</summary><div class="answer">Iteration 1: assign {1} to c₁ and {2, 10, 11} to c₂ (10 is 8 from c₂ = 2 and 9 from c₁ = 1). Update c₁ = 1, c₂ = 23/3 ≈ 7.667. Inertia = 0 + 32.11 + 5.44 + 11.11 = 48.67.<br>Iteration 2: 2 is now 1 from c₁ and 5.667 from c₂ → moves to c₁. Clusters {1, 2}, {10, 11}; c₁ = 1.5, c₂ = 10.5; inertia = 4 × 0.25 = <strong>1.0</strong>. A third iteration changes nothing: converged.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why scale before K-Means?
+<details><summary>Answer</summary><div class="answer">K-Means minimizes squared Euclidean distance, so features with large ranges (₹ amounts) dominate and small-range features (recency in days, counts) barely affect the clusters. Standardizing gives each feature equal weight. For skewed amounts, log-transform first, or a few extreme customers form their own clusters.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Compute the silhouette score for k = 2..8 and return the best k.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from sklearn.cluster import KMeans
+from sklearn.metrics import silhouette_score
+
+scores = {}
+for k in range(2, 9):
+    labels = KMeans(n_clusters=k, n_init=10, random_state=0).fit_predict(X_scaled)
+    scores[k] = silhouette_score(X_scaled, labels, sample_size=min(5000, len(X_scaled)), random_state=0)
+best_k = max(scores, key=scores.get)
+print(scores, best_k)</code></pre>
+Silhouette needs k ≥ 2 (it's undefined for 1 cluster). <code>sample_size</code> keeps it fast on large data. Then sanity-check best_k against the elbow and the profiles.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Fraud labels arrive 60 days late. How do anomaly detection and supervised learning work together?
+<details><summary>Answer</summary><div class="answer">Anomaly detection runs from day one (no labels needed) and feeds analyst review, creating early labels and catching novel patterns. The supervised model trains on matured labels with a time-based split, using the anomaly score as a feature. Both are evaluated on matured labels at the team's alert capacity. See interview Q4 for the full answer.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A point has mean distance 2 to its own cluster and 5 to the nearest other cluster. What's its silhouette? What if the numbers were swapped?
+<details><summary>Answer</summary><div class="answer">s = (5 − 2)/max(2, 5) = <strong>0.6</strong>. Swapped (a = 5, b = 2): s = (2 − 5)/5 = <strong>−0.6</strong>; the point is closer to another cluster than to its own and is probably misassigned.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> DBSCAN with eps = 1.5 and min_samples = 3 on points 1, 2, 3, 10, 11, 12, 30. Label each point core, border or noise.
+<details><summary>Answer</summary><div class="answer">Core: 2 and 11 (each has 3 points, itself included, within 1.5). Border: 1, 3, 10, 12 (fewer than 3 neighbours, but within 1.5 of a core point). Noise: 30. Two clusters: {1, 2, 3} and {10, 11, 12}.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Your K-Means segmentation puts 3 extremely wealthy customers in their own cluster and lumps everyone else into 3 clusters. What went wrong, and what would you change?
+<details><summary>Answer</summary><div class="answer">Skewed, unscaled (or un-logged) monetary features: the whales' squared distances dominate inertia, so K-Means spends a cluster on them. Fix: log-transform amounts, then standardize (or use RobustScaler), possibly cap extreme values (winsorize), and consider handling ultra-high-net-worth customers as a separate rule-based segment.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/modules/clustering.html">scikit-learn user guide: Clustering</a> <span class="src">(the comparison figure at the top, then §2.3.2 K-Means, §2.3.6 hierarchical, §2.3.7 DBSCAN, §2.3.11 evaluation)</span></li>
+<li><a href="https://scikit-learn.org/stable/auto_examples/cluster/plot_kmeans_silhouette_analysis.html">scikit-learn example: Selecting k with silhouette analysis</a> <span class="src">(the per-cluster silhouette plots)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/outlier_detection.html">scikit-learn user guide: Novelty and outlier detection</a> <span class="src">(§2.7.3.2 Isolation Forest and the comparison of detectors)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/mixture.html">scikit-learn user guide: Gaussian mixture models</a> <span class="src">(§2.1.1, including BIC model selection)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/K-means%2B%2B">Wikipedia: k-means++</a> <span class="src">(the seeding algorithm and why it helps)</span></li>
+</ul>
+
+<div class="pager"><a href="day-30.html">← Day 30: Support vector machines</a><a href="day-32.html">Day 32: PCA &amp; dimensionality reduction →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 31 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

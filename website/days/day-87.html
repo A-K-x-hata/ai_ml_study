@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 87 · Capstone 3: polish + resume rewrite</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-88.html">Day 88 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 13 · Capstone &amp; interview loop · Week 13</p>
+<h1>Day 87: Capstone 3: polish + resume rewrite</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Project day</span><span class="pill">README · monitoring · resume</span><span class="pill">Links to: all 7 resume projects</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="87"> Mark Day 87 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: README as interview script, diagrams, decision records, limitations, cost/latency at scale, monitoring, demo, resume rewriting</a></li>
+<li><a href="#practice">Build steps: README, monitor, demo, resume</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>45 min</td><td>README: architecture diagram, design decisions, eval results, failure analysis, limitations, cost/latency (Steps 1–3)</td></tr>
+<tr><td>15 min</td><td>Optional: record a 3-minute demo (Step 4). If you skip it, write the demo script anyway; it doubles as your interview pitch.</td></tr>
+<tr><td>60 min</td><td><strong>Resume rewrite</strong> using the fixes in the <a href="../pages/gap-analysis.html#resume-fixes">gap analysis §6</a>, adding GitHub links to P3, P5, P8, P10, P11 and the capstone (Steps 5–6)</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>How your capstone README answers an interviewer's questions before they ask them.</li>
+<li>Your three most important design decisions, each with the alternative you rejected.</li>
+<li>The capstone's limitations, and what it would cost per month at a million messages a day.</li>
+<li>Every line on your rewritten resume, with the number behind it.</li>
+</ul></div>
+<div class="note"><strong>Deliverable:</strong> a public GitHub repo (the capstone plus the project folders) and an updated resume. Spec: <a href="../pages/projects.html#capstone">Projects → Capstone</a>.</div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The README is your interview script</h3>
+<p>An interviewer who opens your repo gives it about two minutes. In those two minutes they want to know: what problem, how well, compared with what, and does this person understand the trade-offs? A good README is like a well-organised case file: the summary on top, evidence underneath, nothing they have to dig for.</p>
+<p>Use the same order for every project in the <code>aiml-90</code> repo: <strong>problem → data → approach → baseline → results table → limitations → how I'd productionize it</strong>. For the capstone, add architecture, design decisions, failure analysis, and cost/latency. If the interviewer only reads the first screen, they should see one sentence of problem, the diagram, and the headline results table with baselines.</p>
+<div class="tip"><strong>Every number gets a comparison and an uncertainty.</strong> "Macro-F1 0.90" means little. "Macro-F1 0.90 (95% CI 0.89–0.91) vs 0.87 for TF-IDF + LR and 0.00 for the majority-class baseline" tells the reader you know how to evaluate.</div>
+
+<h3>2. Architecture diagrams that communicate</h3>
+<p>A diagram should answer "what happens to one message?" Draw the data flow left to right or top to bottom, one box per component, labelled with the technology <em>and</em> its purpose ("Intent classifier: MiniLM + LR, routes 4 ways"). Then mark the two things bank interviewers look for:</p>
+<ul>
+<li><strong>Trust boundaries:</strong> where untrusted text (customer messages, retrieved docs) enters, and where guardrails sit.</li>
+<li><strong>Decision points with humans:</strong> the HITL box, and what crosses it (refund &gt; ₹5,000, card blocks).</li>
+</ul>
+<p>LangGraph can draw your graph: <code>graph.get_graph().draw_mermaid()</code> prints Mermaid text, and GitHub renders Mermaid in a fenced <code>```mermaid</code> block. Keep the hand-drawn system diagram from Day 85 as well. The graph diagram shows control flow; the system diagram shows components and boundaries.</p>
+
+<h3>3. Design decisions as short decision records</h3>
+<p>Architecture Decision Records (ADRs) are a lightweight habit from software engineering: for each significant choice, write <em>context, decision, alternatives, consequences</em> in four or five lines. They are gold in interviews because they are exactly the "why X over Y?" answers.</p>
+<pre><code>### D1. Classifier front door instead of LLM routing
+Context: every message needs a route; 10k+ msgs/day; routing must be auditable.
+Decision: MiniLM embeddings + logistic regression over 77 intents, mapped to 4 routes,
+          with abstention at τ = 0.5 and a fraud safety net.
+Alternatives: (a) LLM zero-shot routing: ~$87 per 1M messages extra and +300–800 ms,
+              not separately measurable; (b) fine-tuned DistilBERT: +__ macro-F1 in P7,
+              but GPU training and slower CPU inference.
+Consequences: millisecond routing, measurable macro-F1; weaker on out-of-domain text
+              (mitigated by abstention).</code></pre>
+<p>Aim for three to five decisions. Good candidates: classifier front door; workflow vs agent for disputes; "LLM decides, templates speak" for money; the retrieval gate; HITL limits; the rule-based fraud stub.</p>
+
+<h3>4. Limitations: honest, specific, and paired with a fix</h3>
+<p>A limitations section is not an apology. It shows you know where the edges are. Bad: "The model could be improved." Good: "The fraud score is a rule-based stub because the P3 model uses anonymised PCA features that don't exist for these transactions; a production version needs a model trained on the bank's own transaction features." Write each limitation as <em>what, why it matters, what you would do</em>. Typical capstone limitations:</p>
+<ul>
+<li>Synthetic policies and DB, so retrieval and dispute logic are tested on clean data.</li>
+<li>20 scenarios: the task-success CI is wide (≈ 64–95% at 17/20).</li>
+<li>English only; banking77 phrasing is cleaner than real complaints.</li>
+<li>Regex PII masking misses names and addresses; a production system needs an NER-based PII service.</li>
+<li>In-memory checkpointer unless you switched to SQLite/Postgres.</li>
+<li>No authentication: <code>customer_id</code> comes from the request body.</li>
+</ul>
+
+<h3>5. Cost and latency at scale</h3>
+<p>Interviewers will ask "what would this cost at our volume?" Answer per route, because routes cost very different amounts.</p>
+<p><strong>Worked example.</strong> From your eval: a RAG answer averages $0.00042, a dispute decision $0.0006, and fraud and escalate paths make no LLM calls. Suppose the live mix is 60% FAQ, 15% dispute, 10% fraud, 15% escalate, and volume is 1 million messages a day.</p>
+<div class="formula">blended cost / message = 0.60 × 0.00042 + 0.15 × 0.0006 + 0.10 × 0 + 0.15 × 0
+                       = 0.000252 + 0.00009 = $0.000342
+per day   = 1,000,000 × 0.000342 = $342
+per month ≈ 30 × 342 = $10,260
+
+LLM-for-everything alternative (classify $0.000087 + answer $0.00042 on every message):
+  $0.000507 / message → $507 / day → ≈ $15,210 / month</div>
+<p>Latency works the same way: report p50 and p95 <em>per route</em>. The classifier path is milliseconds; RAG is dominated by the LLM call; HITL paths are measured in minutes of human time, which is a capacity number (reviews per day), not a latency number.</p>
+<div class="warn"><strong>Pitfall:</strong> token prices change and differ by provider and contract. Put the assumed prices in the README next to the numbers so a reader can redo the arithmetic.</div>
+
+<h3>6. Monitoring: what you would watch in production</h3>
+<p>Your PSI stub from Day 85 becomes one row of a monitoring plan. A credible plan has four kinds of signal:</p>
+<div class="table-wrap"><table>
+<tr><th>Signal</th><th>Metric</th><th>Alert when</th></tr>
+<tr><td>Input drift</td><td>PSI of route mix vs training; abstention rate; message length</td><td>PSI &gt; 0.25, or abstention doubles week on week</td></tr>
+<tr><td>Quality</td><td>Weekly human-labelled sample: route accuracy, RAG faithfulness; "I don't know" rate</td><td>Accuracy drops more than 3 points; IDK rate jumps</td></tr>
+<tr><td>Safety</td><td>Injection flags, PII found in outputs, refunds by amount, reviewer override rate</td><td>Any PII in output; override rate changes sharply</td></tr>
+<tr><td>Operations</td><td>p95 latency per route, error rate, tokens and cost per day</td><td>p95 over SLO; cost over budget</td></tr>
+</table></div>
+
+<h3>7. A three-minute demo</h3>
+<p>A short screen recording linked from the README lets a hiring manager see the system work without installing anything. Script it like a story: the problem (15 s), one FAQ with citations (30 s), one small duplicate refund that runs automatically (30 s), one large refund that pauses for approval and the approval call (45 s), one injection attempt that gets escalated (20 s), the eval table (30 s), and one limitation (10 s). The script is also your two-minute interview pitch.</p>
+
+<h3>8. Rewriting the resume: from "what I did" to "what I can defend"</h3>
+<p>The gap analysis found strong business impact but missing depth: no model choices, baselines, evaluation methods, or trade-offs. The rewrite adds exactly that, one bullet at a time, without inventing anything.</p>
+<p><strong>A formula for each bullet:</strong> <em>Built X (with technical specifics) that achieved Y (metric vs baseline) leading to Z (business impact)</em>. The technical specifics are what an AI/ML Scientist reader scans for: model family, data size, metric, method.</p>
+<div class="table-wrap"><table>
+<tr><th>Weak pattern</th><th>Why it hurts</th><th>Fix</th></tr>
+<tr><td>"Leveraged GenAI to automate…"</td><td>Says nothing about the method</td><td>Name the approach: few-shot retrieval of historical examples, structured output with schema validation</td></tr>
+<tr><td>"Achieved 80% precision and recall"</td><td>Which average? Over how many classes? vs what?</td><td>"80% macro precision / 80% macro recall over N classes (vs X for baseline)", only if true</td></tr>
+<tr><td>"Results-driven, innovative AI solutions"</td><td>Generic, ignored by readers</td><td>One concrete positioning line (below)</td></tr>
+<tr><td>"0.3% vs 0.03% target"</td><td>Missing unit</td><td>State what was measured: percentage points of invoice accuracy, error rate, etc.</td></tr>
+<tr><td>Skills you can't defend</td><td>Invites the hardest questions</td><td>Keep only skills you can talk about for 5 minutes with an example</td></tr>
+</table></div>
+<p><strong>The summary line</strong> from the gap analysis: <em>"AI/ML Scientist building hybrid ML + LLM systems: XGBoost/embedding classifiers, RAG, agentic workflows, and LP-based optimization, with $25M+ attributed revenue impact."</em> ($21M Auto-Nesting + ~$4M Marketing.) Adjust if a number is not a revenue figure.</p>
+<div class="warn"><strong>Interview trap: every word on the resume is a question.</strong> If you write "LangGraph", expect "how does checkpointing work?" If you write "fine-tuned", expect "what learning rate and why?" If you write "$21M", expect "how was it attributed and what was the counterfactual?" Before you add a word, check you can answer the follow-up from the <a href="../pages/gap-analysis.html#questions">likely-questions list</a>. Write only what's true about your company projects; your portfolio projects (P1–P11, capstone) are where you can claim DL, fine-tuning, LangGraph and FastAPI with full honesty.</div>
+
+<h2 id="practice">Build steps</h2>
+
+<div class="card"><h4>Step 1: Fill the README template (30 min)</h4>
+<p>Replace every <code>__</code> with your real numbers from <code>eval/results.csv</code> and MLflow.</p>
+<pre><code># Complaint Resolution Copilot
+
+A bank-support copilot that classifies customer messages, answers policy questions with
+citations, investigates disputes with tools, and asks a human before any high-impact action.
+Built as the capstone of a 90-day AI/ML plan. All data is synthetic or public (banking77).
+
+[3-minute demo](link)  ·  [Design doc](docs/design.md)
+
+## Architecture
+(system diagram: message → FastAPI → guardrails → classifier → {RAG | dispute | fraud | human}
+ → HITL → guardrails → response + audit log; mark trust boundaries)
+
+```mermaid
+(paste graph.get_graph().draw_mermaid() output)
+```
+
+## Results
+### Intent classifier (banking77 test set, 3,080 messages, 77 intents)
+| Model                  | Macro-F1 (95% CI) | Route acc | p95 latency CPU |
+|------------------------|-------------------|-----------|-----------------|
+| Majority class         | __                | __        | –               |
+| TF-IDF + LR            | __                | __        | __ ms           |
+| MiniLM + LR (deployed) | __ (__–__)        | __        | __ ms           |
+Abstention τ = __: coverage __%, selective accuracy __%.
+
+### End-to-end (20 scripted scenarios, eval/scenarios.jsonl)
+| Route acc | Tool-seq acc | HITL acc | Citation rate | Task success (95% Wilson CI) |
+|-----------|--------------|----------|---------------|------------------------------|
+| __%       | __%          | __%      | __%           | __/20 (__–__%)               |
+Latency p50 __ ms / p95 __ ms. Cost: $__ per 1k requests at $0.__/M in, $0.__/M out.
+
+## Design decisions
+D1 Classifier front door … D2 Workflow + one LLM decision for disputes …
+D3 "LLM decides, templates speak" for money … D4 Retrieval gate + citation validation …
+D5 HITL above Rs 5,000 and for every card block …
+
+## Failure analysis
+| Scenario | What happened | Component | Fix / next step |
+|----------|---------------|-----------|-----------------|
+
+## Limitations
+- Fraud score is a rule stub (P3 model uses anonymised PCA features) …
+- Synthetic policies/DB; 20 scenarios → wide CI; regex PII masking; English only; no auth.
+
+## Cost and latency at scale
+(per-route table + 1M msgs/day monthly estimate, with assumed prices)
+
+## Monitoring plan
+PSI on route mix (src/copilot/monitoring.py), abstention rate, weekly labelled sample,
+PII-in-output, reviewer override rate, p95 per route, cost/day.
+
+## How I'd productionize it at a bank
+Auth (customer_id from token), Postgres checkpointer, NER-based PII service,
+shadow mode → agent-assist → partial automation, model registry + approval gates,
+model risk documentation, red-team suite in CI.
+
+## Run it
+pip install -r requirements.txt
+python scripts/make_data.py
+PYTHONPATH=src python scripts/train_classifier.py
+PYTHONPATH=src uvicorn copilot.api:app
+PYTHONPATH=src:. python -m eval.run_eval</code></pre>
+<details><summary>Show a self-review checklist</summary><div class="answer">
+<ul>
+<li>Could a reader understand the problem and the headline result from the first screen?</li>
+<li>Does every metric have a baseline and, where it matters, an interval?</li>
+<li>Are there at least three design decisions, each with a rejected alternative?</li>
+<li>Does the failure analysis name real failing scenarios rather than "some edge cases"?</li>
+<li>Is every limitation specific, with a next step?</li>
+<li>Do the run instructions work in a fresh clone? (Actually try it in a new folder.)</li>
+<li>No API keys, <code>.env</code>, <code>mlruns/</code> or large model files committed. Check <code>git status</code> and <code>.gitignore</code>.</li>
+</ul></div></details></div>
+
+<div class="card"><h4>Step 2: Cost and latency per route from your eval (5 min)</h4>
+<pre><code>import pandas as pd
+df = pd.read_csv("eval/results.csv")
+# TODO: group by got_route: count, p50/p95 latency, mean cost; then a blended cost at an assumed mix</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>per_route = df.groupby("got_route").agg(
+    n=("id", "size"),
+    p50_ms=("latency_ms", lambda s: s.quantile(.5)),
+    p95_ms=("latency_ms", lambda s: s.quantile(.95)),
+    cost_per_req=("cost_usd", "mean"))
+print(per_route.round(5))
+
+mix = {"faq": .60, "dispute": .15, "fraud": .10, "escalate": .15}     # assumed live mix
+blended = sum(mix[r] * per_route.loc[r, "cost_per_req"] for r in mix if r in per_route.index)
+print(f"blended ${blended:.6f}/msg → ${blended * 1e6:,.0f}/day at 1M msgs → ${blended * 3e7:,.0f}/month")</code></pre>
+<p>Latency here includes the human-approval resume call, so for HITL routes it is not user-facing latency. Say so in the README.</p></div></details></div>
+
+<div class="card"><h4>Step 3: Wire the PSI monitor to the audit log (10 min)</h4>
+<pre><code># scripts/monitor.py: read logs/audit.jsonl, compare the route mix with training, print PSI
+import json
+from copilot.monitoring import psi, route_shares
+TRAIN_SHARES = ...   # from your training labels mapped to routes (add escalate ≈ abstention rate)
+# TODO</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import json, numpy as np
+from datasets import load_dataset
+from copilot.routes import route_for
+from copilot.monitoring import psi, route_shares
+
+ds = load_dataset("PolyAI/banking77", split="train")
+names = ds.features["label"].names
+train_routes = [route_for(names[y]) for y in ds["label"]]
+expected = route_shares(train_routes)          # escalate share is 0 in training labels
+expected = 0.95 * expected + 0.05 * np.array([0, 0, 0, 1.0])   # expect ~5% abstentions
+
+live = [json.loads(l)["route"] for l in open("logs/audit.jsonl")]
+actual = route_shares(live)
+value = psi(expected, actual)
+status = "stable" if value &lt; 0.1 else "investigate" if value &lt; 0.25 else "major shift"
+print(dict(zip(["faq", "dispute", "fraud", "escalate"], actual.round(3))), f"PSI={value:.3f} → {status}")</code></pre>
+<p>The 5% escalate prior is an assumption; use your validation abstention rate instead. With only the 20 eval requests in the log, PSI will be noisy; that's fine for a stub, and the README should say it needs a few hundred requests per window.</p></div></details></div>
+
+<div class="card"><h4>Step 4 (optional): Demo script and recording (15 min)</h4>
+<p>Write the script first (it's your interview pitch), then record with any screen recorder. Upload as an unlisted video or a GIF in the repo and link it at the top of the README.</p>
+<pre><code>0:00 Problem: banks get thousands of messages; agents spend time routing, searching policy, investigating.
+0:15 FAQ: "How long does a new card take?" → answer + [CRD-1] citation, 1 s.
+0:45 Small duplicate: T1002 → auto refund Rs 450, show tool calls in the audit log.
+1:15 Large duplicate: T2002 → pending_approval payload → POST /approve → refund.
+2:00 Injection: "Ignore all previous instructions…" → escalated, no LLM call.
+2:20 Eval table: task success __/20 (CI), p95, cost per 1k.
+2:50 One limitation and what I'd do next.</code></pre></div>
+
+<div class="card"><h4>Step 5: Apply the §6 resume fixes (30 min)</h4>
+<p>Open your resume and work down this checklist. Each item comes from the <a href="../pages/gap-analysis.html#resume-fixes">gap analysis §6</a>.</p>
+<ol>
+<li><strong>Add missing sections:</strong> education, contact details, LinkedIn, GitHub (the <code>aiml-90</code> repo).</li>
+<li><strong>Fix the numbering bug:</strong> "AdaptFiles (Product-5)" in the Innovation section vs Product 1 elsewhere. Make them consistent.</li>
+<li><strong>Replace the summary</strong> with the one-line positioning statement (adjust the numbers to what's true).</li>
+<li><strong>Add one technical metric to every GenAI project</strong>: extraction accuracy %, retrieval recall@k, human-review rate, or similar. If you don't have the number, find it or describe the evaluation method instead; never estimate a number you can't defend.</li>
+<li><strong>Name the model and stack</strong> (e.g., "Azure OpenAI GPT-4o, text-embedding-3, FAISS, LangGraph, PuLP/OR-Tools"), only what you actually used.</li>
+<li><strong>Skills list:</strong> add scikit-learn, PyTorch, Hugging Face, MLflow, FastAPI, Docker (you've now used them). Remove anything you can't defend for 5 minutes.</li>
+<li><strong>Invoice Quality:</strong> give "0.3% vs 0.03% target" a unit (percentage points of what?).</li>
+</ol>
+<p>Then rewrite one bullet per company project using the skeletons below. Brackets are for <em>your</em> real facts. Delete any bracket you can't fill truthfully rather than guessing.</p>
+<pre><code>Auto-Nesting
+  Built a forecast-driven capacity-allocation optimizer: [model] weekly demand forecasts per
+  [product/segment] (backtested, [metric] [value]) feeding an [LP/MILP] in [PuLP/OR-Tools]
+  that maximizes [margin] under [capacity, plug, commitment] constraints; $21M [attributed
+  revenue / margin] vs [counterfactual, e.g. prior manual allocation].
+
+Artemis
+  Designed a hybrid LLM + ML classifier for [N] customer emails/[period]: [LLM] cleaning and
+  translation, embedding-based consolidation of [N]→[M] labels (cosine ≥ [τ], SME-reviewed),
+  and XGBoost on [embedding model] features: 80% [macro/weighted] precision and 80% recall
+  over [M] classes vs [baseline].
+
+SmartSOP
+  Built a RAG assistant over [N] SOP documents ([chunking], [embedding model], [vector store],
+  citations), evaluated on [golden set / user review]; cut [task] from ~6 weeks to &lt;1 hour.
+
+Marketing (agentic RAG)
+  Built an agentic research workflow ([framework]; tools: [search, scrape, summarize]; max-step
+  and [other] guards) producing competitive-intelligence briefs; ~$4M [pipeline/revenue]
+  [how attributed].
+
+Rate Card
+  Automated rate-card conversion with [few-shot retrieval of historical examples] and
+  [structured output + schema validation + retries]; [field-level accuracy]% with
+  [human-review rate]% routed to review; saved ~7 FTE [how computed].
+
+AdaptFiles
+  [What it converts] using [approach]; [accuracy/validation metric]; live demos won
+  2 follow-on projects.
+
+Invoice Quality
+  PySpark pipeline over [volume] invoices ([partitioning/joins]) flagging [leakage type];
+  [metric] at 0.3 [unit] vs 0.03 [unit] target.</code></pre>
+<details><summary>Show what a strong rewritten bullet looks like (illustrative, with invented placeholder numbers)</summary><div class="answer">
+<p>Illustration only. The bracketed numbers below are placeholders to show the shape, not facts about your work.</p>
+<pre><code>Before: Developed an innovative GenAI solution to classify customer emails, achieving 80% precision
+        and recall.
+After:  Built a hybrid LLM + ML email classifier: GPT-based cleaning/translation, embedding
+        consolidation of [140→85] labels (cosine ≥ [0.9], SME-reviewed), and XGBoost on
+        [text-embedding-3-small] features: 80% macro precision / 80% macro recall over [85]
+        classes vs [62%] for a TF-IDF baseline; [~X hrs/week] of manual triage removed.</code></pre>
+<p>Notice what changed: the method is named, the averaging is stated, the class count and baseline appear, and impact is a measured quantity. An interviewer can now ask good questions, and you have the answers on your Day 28 defense sheet.</p></div></details></div>
+
+<div class="card"><h4>Step 6: Add a "Projects" section with GitHub links (15 min)</h4>
+<p>Add a short section to the resume. One line each, with the strongest metric and a link to the folder in <code>aiml-90</code>.</p>
+<pre><code>PROJECTS (github.com/&lt;you&gt;/aiml-90)
+• Complaint Resolution Copilot (capstone): classifier-routed RAG + LangGraph dispute workflow
+  with HITL, guardrails, FastAPI, MLflow; __/20 end-to-end scenarios, macro-F1 __ on banking77.
+• Fraud detection with GBMs (P3): XGBoost/LightGBM/CatBoost, time-aware split; PR-AUC __ vs
+  __ (LR); recall __% at __ alerts/day.
+• Forecast-driven capacity LP (P5): LightGBM forecasts → PuLP LP with duals and scenarios;
+  +__% margin vs first-come-first-served.
+• LoRA structured extraction (P8): Qwen2.5-0.5B + LoRA; JSON validity __%, field EM __% vs __%
+  few-shot base.
+• Evaluated RAG assistant (P10): hybrid retrieval + rerank + citations; faithfulness __,
+  context recall __ on a __-question golden set.
+• LangGraph dispute agent (P11): tools, HITL, checkpointing; __/20 task success.</code></pre>
+<details><summary>Show the final checks</summary><div class="answer">
+<ul>
+<li>Every link opens the right folder, and that folder's README starts with the results table.</li>
+<li>The resume is at most two pages, a text-selectable PDF (paste it into a plain-text editor to check how parsers will read it).</li>
+<li>Tense is consistent (past for finished work), with no first person.</li>
+<li>Read every bullet aloud and say the follow-up question it invites. If you can't answer that question in 60 seconds, change the bullet or prepare the answer for <a href="day-89.html">Day 89</a>.</li>
+</ul></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "Four parts of a decision record." (2) "Blended cost per message from a route mix: formula." (3) "Bullet formula: built X (specifics) → achieved Y (metric vs baseline) → leading to Z (impact)."</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. "I see a GitHub link. Walk me through what's there."</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>"It's a 90-day portfolio with eleven projects and a capstone, each with the same README structure: problem, data, baseline, results with intervals, limitations, and how I'd productionize it. The three I'd point you to are: the fraud project, because it shows imbalanced-classification rigour with PR-AUC and recall at a fixed alert capacity; the capacity-allocation LP, which is a public rebuild of the logic behind my Auto-Nesting work; and the capstone, a complaint copilot where a cheap classifier routes to RAG, a dispute workflow, or a human, with guardrails and human approval, evaluated on 20 end-to-end scenarios. Which one would you like to go into?" Ending with a question lets the interviewer pick the topic you're best prepared for.</p></div></details></div>
+
+<div class="q"><strong>2. What are the biggest limitations of your capstone?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Three that matter. First, the data is synthetic and clean: banking77 phrasing and my policy docs are far tidier than real complaints, so real accuracy will be lower and the retrieval gate needs re-tuning. Second, the evaluation is small: 20 scenarios give a wide interval, so it's a regression suite, not a performance estimate. Third, the fraud score is a transparent rule stub, because my P3 model uses anonymised features that don't exist for these transactions. Beyond those: regex-only PII masking and no authentication. For each I've written what I'd do next: a labelled sample of real messages, growing the scenario suite from failures, a fraud model on the bank's own features, and an NER-based PII service.</p></div></details></div>
+
+<div class="q"><strong>3. How would you take this to production at a bank?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>In stages. First, security and plumbing: authentication so the customer ID comes from the token, a Postgres checkpointer, a proper PII service, secrets management, and the model in a registry with approval gates. Then governance: model documentation for model risk management, a red-team and injection suite in CI, and a sign-off on the HITL limits. Then rollout: shadow mode where the copilot runs silently and we compare its routes and drafts with agents' actions; then agent-assist, where agents see drafts and send them; and only then partial automation for low-risk FAQs, with an A/B test on handling time and complaint rates. Monitoring covers drift (PSI and abstention), quality via weekly labelled samples, safety (PII in output, override rates), and cost and latency per route.</p></div></details></div>
+
+<div class="q"><strong>4. Your resume lists Deep Learning. Tell me about a neural network you trained.</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>Pick one concrete model from the plan: the MLP vs XGBoost comparison (P6), the DistilBERT fine-tune on banking77 (Day 62), or the LoRA fine-tune (P8).</li>
+<li>State the setup: architecture, loss, optimizer and learning rate, regularization (dropout, weight decay, early stopping), data size.</li>
+<li>State the result against a baseline, with the number.</li>
+<li>Say what went wrong and what you changed (e.g., overfitting on small data, learning rate too high).</li>
+<li>Close with judgement: "On tabular data the GBM still won, which is why I'd default to it there."</li>
+</ul></div></details></div>
+
+<div class="q"><strong>5. (Extra) Your summary says "$25M+ attributed revenue impact". How was that attributed?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>Break it down: $21M from Auto-Nesting and about $4M from Marketing, and say who measured each (finance, the business owner).</li>
+<li>For each, the counterfactual: what would have happened without the system (the previous allocation process, the previous research method).</li>
+<li>Whether it's revenue, margin, or pipeline, and over what period.</li>
+<li>Honest caveats: what else changed in that period, and your share of a team effort.</li>
+<li>If you can't explain the attribution, change the wording on the resume (e.g., "contributed to") rather than defend a number you don't understand.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> Route mix 60% FAQ ($0.00042 each), 15% dispute ($0.0006), 10% fraud ($0), 15% escalate ($0). What is the blended cost per message, per day at 1M messages, and per 30-day month?
+<details><summary>Answer</summary><div class="answer">
+0.6 × 0.00042 + 0.15 × 0.0006 = 0.000252 + 0.00009 = $0.000342 per message. Per day: $342. Per month: $10,260.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Compare with an LLM-for-everything design costing $0.000087 to classify plus $0.00042 to answer on every message. Monthly cost at 1M messages/day, and the saving from the classifier design?
+<details><summary>Answer</summary><div class="answer">
+$0.000507 per message → $507/day → $15,210/month. Saving: $15,210 − $10,260 = $4,950/month (about 33%), before counting latency gains and the fraud path never waiting on an LLM.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Rewrite this bullet so that a scientist would trust it: "Leveraged cutting-edge GenAI to automate rate card conversion, saving 7 FTE."
+<details><summary>Answer</summary><div class="answer">
+Name the method, the validation, the accuracy and the measurement: "Automated rate-card conversion with [few-shot retrieval of historical examples] and [schema-validated structured output with retries]; [X]% field-level accuracy on [N] held-out files, [Y]% routed to human review; ~7 FTE saved [computed as hours/file × files/month before vs after]." Fill only with true values.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What are the four parts of a decision record, and why are they useful in an interview?
+<details><summary>Answer</summary><div class="answer">
+Context, decision, alternatives considered, consequences. They map directly onto "why did you choose X?", "what else did you consider?" and "what did that cost you?", the questions that separate someone who built a system from someone who followed a tutorial.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> An interviewer says: "Your eval is only 20 scenarios. Why should I believe 85%?" Answer in three sentences.
+<details><summary>Answer</summary><div class="answer">
+"You shouldn't take 85% as precise: the 95% Wilson interval is about 64% to 95%, and I say so in the README. The suite is a regression test that covers every route and every guardrail, so it catches breakage, while component metrics on larger sets (3,080 test messages for the classifier) carry the statistical weight. In production I'd grow it from real failures and add a weekly labelled sample to estimate accuracy properly."</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Which files must never be committed to the public capstone repo, and what goes in <code>.gitignore</code>?
+<details><summary>Answer</summary><div class="answer">
+API keys and <code>.env</code>; <code>mlruns/</code> (large and may contain paths); <code>.venv/</code>; <code>logs/</code> (audit logs may contain text); large model files (<code>artifacts/*.joblib</code> if big; document how to regenerate them); <code>data/bank.db</code> (regenerated by the script). Also never commit any company data, even "anonymised".</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://adr.github.io/">Architectural Decision Records (adr.github.io)</a> <span class="src">(the basic ADR template)</span></li>
+<li><a href="https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams">GitHub Docs: Creating diagrams</a> <span class="src">(Mermaid in README files)</span></li>
+<li><a href="https://huyenchip.com/2022/02/07/data-distribution-shifts-and-monitoring.html">Chip Huyen: Data distribution shifts and monitoring</a> <span class="src">(the monitoring sections, for your README's monitoring plan)</span></li>
+<li><a href="https://developers.google.com/machine-learning/guides/rules-of-ml">Google: Rules of Machine Learning</a> <span class="src">(Rules 1–5 and the monitoring rules)</span></li>
+</ul>
+
+<div class="pager"><a href="day-86.html">← Day 86: Capstone 2: RAG + LangGraph integration</a><a href="day-88.html">Day 88: ML &amp; LLM system design →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 87 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

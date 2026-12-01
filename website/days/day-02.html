@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 2 · Matrices &amp; matrix multiplication</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-03.html">Day 3 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 1 · Math foundations · Week 1</p>
+<h1>Day 2: Matrices &amp; matrix multiplication</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Linear algebra</span><span class="pill">Links to: neural-net layers, batch embedding, shape bugs</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="2"> Mark Day 2 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: matrices, shapes, matmul, transpose, identity, broadcasting, X @ w</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: go through yesterday's 3 flashcards. Compute cos θ for [1, 0] and [1, 1] without looking anything up.</td></tr>
+<tr><td>40 min</td><td>Read the 7 sections below. Multiply the small example matrices by hand.</td></tr>
+<tr><td>45 min</td><td>Practice tasks 1–5 in NumPy</td></tr>
+<tr><td>10 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Why <code>X @ w</code> produces a prediction for every row at once.</li>
+<li>What a neural-network layer is in matrix form (<code>Y = XW + b</code>) and how to read its shapes.</li>
+<li>The (m×n)(n×p) rule, and what a shape error is telling you.</li>
+<li>The difference between element-wise <code>*</code> and matrix <code>@</code>, and how broadcasting can silently produce wrong answers.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. A matrix: a table of numbers and a machine that moves vectors</h3>
+<p>A matrix is a rectangular grid of numbers with <strong>m rows and n columns</strong>, written as shape <code>(m, n)</code> or m×n. Like vectors yesterday, it helps to hold two pictures at once.</p>
+<ul>
+<li><strong>As a table of data.</strong> Your dataset is a matrix <code>X</code> of shape (n, d): one row per customer or transaction, one column per feature. A batch of 32 sentence embeddings from MiniLM is a (32, 384) matrix.</li>
+<li><strong>As a transformation.</strong> A matrix <code>A</code> of shape (m, n) is a machine that takes an n-dimensional vector in and gives an m-dimensional vector out: <code>y = A x</code>. It can rotate, stretch, squash, flip, or project vectors. Crucially, it does this <em>linearly</em>: straight lines stay straight, and the origin stays put.</li>
+</ul>
+<p>The transformation view has a very useful trick: <strong>the columns of A tell you where the basis vectors land</strong>. In 2-D, the basis vectors are e₁ = [1, 0] and e₂ = [0, 1]. Then <code>A e₁</code> is the first column of A and <code>A e₂</code> is the second column. Every other vector is a combination of e₁ and e₂, so it moves in a predictable way.</p>
+<p><strong>Worked example: a 90° rotation.</strong></p>
+<div class="formula">R = [[0, −1],
+     [1,  0]]
+
+R · [1, 0] = [0, 1]      (the x-axis arrow now points up)
+R · [0, 1] = [−1, 0]     (the y-axis arrow now points left)
+R · [2, 1] = [0·2 + (−1)·1, 1·2 + 0·1] = [−1, 2]</div>
+<p>The general rotation by angle θ is <code>[[cos θ, −sin θ], [sin θ, cos θ]]</code>. With θ = 90°, cos = 0 and sin = 1, which gives R above. A rotation keeps lengths: ‖[2, 1]‖ = √5 and ‖[−1, 2]‖ = √5.</p>
+<p>A <strong>scaling matrix</strong> like <code>[[2, 0], [0, 0.5]]</code> stretches x by 2 and squashes y by half. A neural network layer is a learned matrix that moves your data into a space where the next step (a classifier, another layer) works better.</p>
+
+<h3>2. Shapes and the (m×n)(n×p) rule</h3>
+<p>You can multiply A (m×n) by B (n×p) only when the <strong>inner dimensions match</strong>. The result has the <strong>outer dimensions</strong>:</p>
+<div class="formula">(m × n) @ (n × p)  →  (m × p)
+      └──┘ must match
+ └─────────────┘ give the result shape</div>
+<p>Examples:</p>
+<div class="table-wrap"><table>
+<tr><th>Left</th><th>Right</th><th>Result</th><th>What it means</th></tr>
+<tr><td>(32, 10)</td><td>(10, 64)</td><td>(32, 64)</td><td>32 examples, 10 input features, mapped to 64 hidden units</td></tr>
+<tr><td>(1000, 5)</td><td>(5,)</td><td>(1000,)</td><td>1000 predictions from a linear model with 5 weights</td></tr>
+<tr><td>(32, 384)</td><td>(384, 77)</td><td>(32, 77)</td><td>32 embeddings scored against 77 classes (BANKING77)</td></tr>
+<tr><td>(32, 10)</td><td>(64, 10)</td><td>error</td><td>inner dims 10 vs 64 don't match: you probably need W.T</td></tr>
+</table></div>
+<p><strong>Cost.</strong> Each of the m×p output entries is a dot product of length n, so a matmul costs <strong>m·n·p multiply-adds</strong>. For (32×10)@(10×64), that's 32 × 64 × 10 = 20,480 multiply-adds. This formula is how people estimate the compute of a model: it's almost all matmuls.</p>
+<div class="tip"><strong>Habit that saves hours:</strong> write the shape next to every line of tensor code as a comment, e.g. <code>H = X @ W  # (32,10)@(10,64) -&gt; (32,64)</code>. Most deep learning bugs are shape bugs, and most shape bugs become obvious when you do this.</div>
+
+<h3>3. Matrix multiplication as many dot products</h3>
+<p>This is the single most useful way to think about matmul:</p>
+<div class="formula">C = A B      C[i, j] = (row i of A) · (column j of B) = Σₖ A[i,k] · B[k,j]</div>
+<p><strong>Worked example.</strong></p>
+<div class="formula">A = [[1, 2],      B = [[5, 6],
+     [3, 4]]           [7, 8]]
+
+C[0,0] = [1,2]·[5,7] = 5 + 14  = 19
+C[0,1] = [1,2]·[6,8] = 6 + 16  = 22
+C[1,0] = [3,4]·[5,7] = 15 + 28 = 43
+C[1,1] = [3,4]·[6,8] = 18 + 32 = 50
+
+AB = [[19, 22],
+      [43, 50]]</div>
+<p>Now try the other order: <code>BA = [[23, 34], [31, 46]]</code>. Different. <strong>Matrix multiplication is not commutative.</strong> In the transformation view this makes sense: "rotate then stretch" is not the same as "stretch then rotate". It is, however, <em>associative</em>: (AB)C = A(BC). The order of grouping can change the cost a lot, which is why libraries sometimes reorder chained matmuls.</p>
+<p>Other views of the same operation, each useful in its place:</p>
+<ul>
+<li><strong>Column view:</strong> <code>A x</code> is a weighted sum of A's columns, with weights from x. "The output is a mix of the columns."</li>
+<li><strong>Row view:</strong> each output row of <code>X W</code> is that input row transformed by W. That's why one matmul transforms a whole batch.</li>
+<li><strong>Similarity view:</strong> if rows of A and columns of B are both normalized embeddings, <code>A @ B</code> is a full table of cosine similarities. <code>E @ E.T</code> on normalized embeddings gave you yesterday's 10×10 heatmap in one line.</li>
+</ul>
+
+<h3>4. Transpose and the identity</h3>
+<p>The <strong>transpose</strong> <code>Aᵀ</code> swaps rows and columns: <code>Aᵀ[i, j] = A[j, i]</code>. A (3, 2) matrix becomes (2, 3). Facts you'll use constantly:</p>
+<div class="formula">(Aᵀ)ᵀ = A
+(AB)ᵀ = Bᵀ Aᵀ          (note the order flips)
+a · b  = aᵀ b          (a dot product is a (1×n)(n×1) matmul)
+XᵀX                    (d×n)(n×d) → (d×d): appears in least squares tomorrow</div>
+<p>A matrix with <code>A = Aᵀ</code> is <strong>symmetric</strong>. Covariance matrices (Day 4) and <code>XᵀX</code> are always symmetric.</p>
+<p>The <strong>identity</strong> <code>I</code> has 1s on the diagonal and 0s elsewhere. It's the "do nothing" transformation: <code>I x = x</code> and <code>A I = A</code>. In NumPy: <code>np.eye(3)</code>. You'll meet it in ridge regression (<code>XᵀX + λI</code>, Day 17) and in residual connections in transformers (output = x + f(x), which is "identity plus a learned change").</p>
+
+<h3>5. Element-wise vs matrix multiplication</h3>
+<p>NumPy and PyTorch have two different multiplications, and mixing them up is a classic bug.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th><code>A * B</code> (element-wise, Hadamard)</th><th><code>A @ B</code> (matrix product)</th></tr>
+<tr><td>Shape rule</td><td>Same shapes (or broadcastable)</td><td>Inner dims must match</td></tr>
+<tr><td>Result for the 2×2 example</td><td>[[5, 12], [21, 32]]</td><td>[[19, 22], [43, 50]]</td></tr>
+<tr><td>Typical ML use</td><td>Masks, gating (LSTM gates), scaling features, dropout</td><td>Layers, projections, similarities</td></tr>
+</table></div>
+<div class="warn"><strong>Trap:</strong> if A and B are both square and the same shape, <code>A * B</code> runs without error and returns the wrong thing. Shape checks can't catch this. Only knowing which operation you meant can. (Old code sometimes uses <code>np.matrix</code>, where <code>*</code> means matmul. Avoid <code>np.matrix</code>; it's deprecated in spirit.)</div>
+
+<h3>6. Broadcasting: convenient and dangerous</h3>
+<p><strong>Broadcasting</strong> is NumPy's rule for combining arrays of different shapes without copying data. Compare shapes from the <em>right</em>. Two dimensions are compatible if they're equal or one of them is 1. Missing leading dimensions are treated as 1. A size-1 dimension is "stretched" to match.</p>
+<div class="formula">(32, 64) + (64,)      → (32, 64)    bias added to every row        ✓ intended
+(1000, 5) - (5,)      → (1000, 5)   subtract column means          ✓ intended
+(32, 1)   - (32,)     → (32, 32)    every pred minus every target  ✗ silent bug</div>
+<p><strong>Worked example: centering.</strong> X = [[1, 2], [3, 4], [5, 6]]. <code>X.mean(axis=0)</code> = [3, 4] (shape (2,)). <code>X - X.mean(axis=0)</code> broadcasts the (2,) across all 3 rows and gives [[−2, −2], [0, 0], [2, 2]]. No loop.</p>
+<p><strong>Worked example: the silent bug.</strong> Your model returns <code>y_pred</code> with shape (32, 1), which is common for a final <code>Linear(…, 1)</code> layer. Your labels <code>y</code> have shape (32,). Then <code>y_pred - y</code> is (32, 32): all 1,024 pairwise differences. <code>np.mean((y_pred - y)**2)</code> still returns a single number, so nothing crashes, but your loss is meaningless. Fix: <code>y_pred.ravel()</code> or <code>y_pred.squeeze(-1)</code>, or make <code>y</code> shape (32, 1). PyTorch's <code>MSELoss</code> prints a warning for this; NumPy doesn't.</p>
+<div class="tip">Use <code>keepdims=True</code> when reducing if you want to broadcast back: <code>X / np.linalg.norm(X, axis=1, keepdims=True)</code> gives shape (n, 1) norms that divide each row correctly. Without keepdims you'd get (n,), which broadcasts against columns instead of rows, and fails or (when n = d) silently does the wrong thing.</div>
+
+<h3>7. A dataset as X, a model as Xw, a layer as XW + b</h3>
+<p>Put the ideas together. Stack n examples with d features into X (n×d). A linear model has a weight vector w (d,) and bias b. Then:</p>
+<div class="formula">ŷ = X w + b        (n×d)(d,) → (n,)    then + scalar b broadcast to all n</div>
+<p>Each entry ŷᵢ = xᵢ · w + b is one dot product, exactly Day 1's linear prediction. The matmul does all n at once, in optimized compiled code.</p>
+<p><strong>Worked example.</strong> X = [[1, 2], [3, 4], [5, 6]], w = [0.5, −1], b = 10.</p>
+<div class="formula">Xw = [1·0.5 + 2·(−1), 3·0.5 + 4·(−1), 5·0.5 + 6·(−1)] = [−1.5, −2.5, −3.5]
+Xw + b = [8.5, 7.5, 6.5]</div>
+<p>A <strong>neural-network dense layer</strong> generalizes this to many outputs. Instead of one weight vector, use a matrix W (d_in × d_out), one column per output unit, and a bias vector b (d_out,):</p>
+<div class="formula">H = activation(X W + b)       (n×d_in)(d_in×d_out) + (d_out,) → (n×d_out)
+parameters = d_in·d_out + d_out</div>
+<p>For d_in = 10 and d_out = 64: 640 weights + 64 biases = 704 parameters. PyTorch's <code>nn.Linear(10, 64)</code> stores its weight as shape (64, 10) and computes <code>X @ W.T + b</code>, so don't be surprised by the transposed storage.</p>
+<p><strong>Why GPUs.</strong> A matmul is thousands of independent dot products. Nothing in C[0,0] depends on C[5,7]. GPUs have thousands of simple cores and very high memory bandwidth, built for exactly this kind of parallel arithmetic (originally for graphics, which is also matrix math). Modern GPUs add tensor cores that do small matrix-multiply blocks in one instruction. That's the whole reason deep learning got practical.</p>
+<div class="note"><strong>In banking:</strong> scoring a portfolio of 2 million loans with a logistic regression is one matmul <code>X @ w</code> plus a sigmoid. Batch scoring jobs are fast for this reason. A fraud model scoring one card swipe at a time can't batch, so latency is dominated by overhead (network, feature lookup), not the math.</div>
+<div class="warn"><strong>Interview trap / project connection (Artemis, SmartSOP).</strong> You embedded emails or documents in batches. Expect: "What's the shape of your embedding matrix? How do you find the top-k similar items for 10,000 queries against 1 million documents?" A strong answer: normalize, then <code>Q @ D.T</code> gives a (10k × 1M) score matrix, which is 10¹⁰ floats (40 GB in float32), so you chunk the queries or use an approximate-nearest-neighbour index (FAISS, a vector DB) instead of a full matmul. Knowing the m·n·p cost lets you size this on the spot.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week01/day02_matrices.ipynb</code>.</p>
+
+<div class="card"><h4>Task 1: Matmul by hand, then check (5 min)</h4>
+<p>Compute AB and BA for A = [[1, 2], [3, 4]], B = [[5, 6], [7, 8]] on paper. Then check, and compare <code>A * B</code>.</p>
+<pre><code>import numpy as np
+A = np.array([[1, 2], [3, 4]]); B = np.array([[5, 6], [7, 8]])
+print(A @ B); print(B @ A); print(A * B)
+print(np.array_equal((A @ B).T, B.T @ A.T))   # True</code></pre>
+<p>Expected: AB = [[19, 22], [43, 50]], BA = [[23, 34], [31, 46]], A*B = [[5, 12], [21, 32]].</p></div>
+
+<div class="card"><h4>Task 2: Build a dense layer and check every shape (10 min)</h4>
+<p>Create X (32×10), W (10×64), b (64,). Compute <code>Y = relu(X @ W + b)</code>. Assert the shape, count parameters, then reproduce it with <code>torch.nn.Linear</code> and the same weights.</p>
+<pre><code>rng = np.random.default_rng(0)
+X = rng.normal(size=(32, 10))
+W = rng.normal(size=(10, 64)) * 0.1
+b = np.zeros(64)
+
+def dense(X, W, b):
+    ...   # return relu(XW + b)
+
+Y = dense(X, W, b)
+assert Y.shape == (32, 64)
+# now: torch.nn.Linear(10, 64), copy W and b in, compare outputs</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def dense(X, W, b):
+    return np.maximum(0, X @ W + b)       # (32,10)@(10,64)+(64,) -&gt; (32,64)
+
+Y = dense(X, W, b)
+print(Y.shape, W.size + b.size)          # (32, 64) 704
+
+import torch
+lin = torch.nn.Linear(10, 64)
+with torch.no_grad():
+    lin.weight.copy_(torch.tensor(W.T))   # torch stores (out, in) = (64, 10)
+    lin.bias.copy_(torch.tensor(b))
+Yt = torch.relu(lin(torch.tensor(X, dtype=torch.float32))).detach().numpy()
+print(np.allclose(Y, Yt, atol=1e-5))      # True</code></pre></div></details></div>
+
+<div class="card"><h4>Task 3: Rotate 2-D points and plot (10 min)</h4>
+<p>Make a small shape (e.g., the 5 corners of a house outline), rotate it by 30° with a rotation matrix, and plot before/after. Points are stored as rows, shape (n, 2).</p>
+<pre><code>import matplotlib.pyplot as plt
+P = np.array([[0, 0], [2, 0], [2, 2], [1, 3], [0, 2], [0, 0]], dtype=float)  # (6, 2)
+theta = np.deg2rad(30)
+R = ...   # 2x2 rotation matrix
+P_rot = ...   # careful: points are rows</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>R = np.array([[np.cos(theta), -np.sin(theta)],
+              [np.sin(theta),  np.cos(theta)]])
+P_rot = P @ R.T            # rows: (R p)ᵀ = pᵀ Rᵀ  -&gt; (6,2)@(2,2) = (6,2)
+plt.plot(*P.T, "o-", label="original")
+plt.plot(*P_rot.T, "o-", label="rotated 30°")
+plt.axis("equal"); plt.legend(); plt.show()
+print(np.linalg.norm(P, axis=1).round(3), np.linalg.norm(P_rot, axis=1).round(3))  # equal: rotation keeps length</code></pre>
+<p>Key point: when points are <em>rows</em>, you multiply by <code>R.T</code> on the right. Using <code>P @ R</code> rotates by −30°.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Python loop vs <code>@</code> (10 min)</h4>
+<p>Write a triple-loop matmul and time it against <code>@</code> for 200×200 matrices.</p>
+<pre><code>import time
+def matmul_loop(A, B):
+    m, n = A.shape; n2, p = B.shape
+    assert n == n2
+    C = np.zeros((m, p))
+    ...   # three nested loops
+    return C
+
+A = rng.normal(size=(200, 200)); B = rng.normal(size=(200, 200))</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def matmul_loop(A, B):
+    m, n = A.shape; _, p = B.shape
+    C = np.zeros((m, p))
+    for i in range(m):
+        for j in range(p):
+            s = 0.0
+            for k in range(n):
+                s += A[i, k] * B[k, j]
+            C[i, j] = s
+    return C
+
+t = time.perf_counter(); C1 = matmul_loop(A, B); t_loop = time.perf_counter() - t
+t = time.perf_counter(); C2 = A @ B;            t_np = time.perf_counter() - t
+print(np.allclose(C1, C2), t_loop, t_np, t_loop / t_np)</code></pre>
+<p>What to observe: the loop does 8 million multiply-adds and takes a few seconds; <code>@</code> takes well under a millisecond. Speed-ups of 1,000× to 10,000× are typical. The reason isn't just "C vs Python"; NumPy calls a BLAS library that uses SIMD instructions, cache-friendly blocking, and multiple cores.</p></div></details></div>
+
+<div class="card"><h4>Task 5: Reproduce and fix the broadcasting bug (5 min)</h4>
+<pre><code>y = rng.normal(size=32)
+y_pred = (y + rng.normal(scale=0.1, size=32)).reshape(32, 1)   # like a model's (32,1) output
+print((y_pred - y).shape, np.mean((y_pred - y)**2))   # observe the shape and a "too big" loss
+# fix it and recompute</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>print((y_pred.ravel() - y).shape, np.mean((y_pred.ravel() - y)**2))   # (32,), ~0.01</code></pre>
+<p>The buggy version is about 2 (roughly twice the variance of y, since it compares every prediction with every label). The fixed loss is about 0.01, the noise variance. Same code, no error, an answer a few hundred times too large.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "Shape and cost of (m×n)@(n×p)?" → (m×p), m·n·p multiply-adds. "(AB)ᵀ = ?" → BᵀAᵀ. "(32,1) − (32,) gives?" → (32,32), a silent broadcasting bug.</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Explain matrix multiplication in terms of dot products.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>For C = AB with A (m×n) and B (n×p), each entry C[i, j] is the dot product of row i of A with column j of B. So the inner dimension n has to match, because you're dotting two length-n vectors, and the output is m×p, one entry per (row, column) pair. Total cost is m·n·p multiply-adds. In ML terms: if A is a batch of inputs and B is a weight matrix, each output entry is one neuron's weighted sum for one example. If both are normalized embeddings, AB is a table of cosine similarities. It's not commutative (AB ≠ BA in general) but it is associative.</p></div></details></div>
+
+<div class="q"><strong>2. What's broadcasting, and where can it silently cause bugs?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Broadcasting lets NumPy/PyTorch combine arrays of different shapes by aligning dimensions from the right and stretching any size-1 dimension, without copying memory. It's how you add a bias vector to every row or subtract column means in one line. The danger is that it turns shape mismatches into valid operations. The classic case: predictions of shape (n, 1) minus targets of shape (n,) gives an (n, n) matrix, and the mean squared error is still a single number, so training runs with a wrong loss. Another: normalizing rows with norms of shape (n,) instead of (n, 1), which divides columns instead of rows. Defences: assert shapes, use <code>keepdims=True</code>, squeeze model outputs explicitly, and pay attention to PyTorch's size-mismatch warnings.</p></div></details></div>
+
+<div class="q"><strong>3. Why are GPUs good at deep learning?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Training and inference are dominated by matrix multiplications (and convolutions, which reduce to them). A matmul is a huge number of independent multiply-adds: every output entry can be computed in parallel. GPUs have thousands of simple cores, very high memory bandwidth, and specialized tensor cores that do small matrix blocks in one step, often in lower precision (FP16/BF16). CPUs have a few powerful cores optimized for branching, sequential logic. So for the same power budget, a GPU delivers far more matmul throughput. The caveat: GPUs only win when the work is big enough to keep them busy. Small batches or many small operations are limited by memory transfer and kernel-launch overhead, which is why batching matters for both training and serving.</p></div></details></div>
+
+<div class="q"><strong>4. Your network's output layer is <code>nn.Linear(256, 77)</code> and the input batch is 64. What are the shapes of the weight, the bias, the input, and the output? How many parameters?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Input (64, 256). PyTorch stores weight as (77, 256) and bias as (77,), and computes x @ Wᵀ + b, so the output is (64, 77): one score (logit) per class per example. Parameters: 256 × 77 + 77 = 19,789. Being able to do this quickly shows you can debug shapes and estimate model size.</p></div></details></div>
+
+<div class="q"><strong>5. You need cosine similarity between 10,000 query embeddings and 1 million document embeddings (dimension 768). How do you compute it?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Normalize both sets of rows to unit length; then the cosine matrix is Q @ Dᵀ. But that's 10⁴ × 10⁶ = 10¹⁰ scores, 40 GB in float32, and about 7.7 × 10¹² multiply-adds. So I wouldn't materialize it. Options: process queries in chunks and keep only the top-k per query (<code>np.argpartition</code>), run it on a GPU, or, if this is a recurring search problem, use an approximate-nearest-neighbour index like FAISS (IVF or HNSW) that trades a little recall for orders-of-magnitude speed. I'd measure recall@k of the approximate index against exact search on a sample.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> What is the shape of (32×10)@(10×64)? How many multiply-adds does it take?
+<details><summary>Answer</summary><div class="answer">Shape (32, 64). Each of the 32 × 64 = 2,048 outputs is a length-10 dot product, so 2,048 × 10 = <strong>20,480 multiply-adds</strong> (m·n·p = 32·10·64).</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Is AB = BA in general? Give a reason and an example.
+<details><summary>Answer</summary><div class="answer">No. The shapes may not even allow BA (e.g., A is 2×3 and B is 3×4). Even for square matrices: with A = [[1,2],[3,4]] and B = [[5,6],[7,8]], AB = [[19,22],[43,50]] but BA = [[23,34],[31,46]]. Geometrically, "rotate then stretch" differs from "stretch then rotate". Special cases commute (e.g., anything with I, or two rotations in 2-D).</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Given X of shape (n, d), compute the column means and center X without loops.
+<details><summary>Answer</summary><div class="answer"><code>mu = X.mean(axis=0)  # (d,)</code> then <code>Xc = X - mu  # (n,d) - (d,) broadcasts over rows</code>. Check with <code>np.allclose(Xc.mean(axis=0), 0)</code>. (<code>axis=0</code> collapses the rows, giving one value per column.)</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your model output has shape (32, 32) instead of (32, 1). What probably happened?
+<details><summary>Answer</summary><div class="answer">Broadcasting. Most likely you computed something like <code>y_pred - y</code> (or a loss) with y_pred of shape (32, 1) and y of shape (32,), giving all pairwise differences. Other causes: a final layer with 32 outputs instead of 1, or a transposed weight (e.g., multiplying by a (32, 32) matrix). Fix: print shapes at each step, squeeze the output to (32,), or reshape y to (32, 1).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> X = [[1, 2], [3, 4], [5, 6]], w = [0.5, −1], b = 10. Compute Xw + b.
+<details><summary>Answer</summary><div class="answer">Row by row: 0.5 − 2 = −1.5; 1.5 − 4 = −2.5; 2.5 − 6 = −3.5. Adding 10: <strong>[8.5, 7.5, 6.5]</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What's the shape of XᵀX if X is (1000, 5)? Is it symmetric? Why?
+<details><summary>Answer</summary><div class="answer">(5, 1000)@(1000, 5) = (5, 5). Yes: (XᵀX)ᵀ = Xᵀ(Xᵀ)ᵀ = XᵀX. Entry [i, j] is the dot product of feature column i with feature column j, which is the same as [j, i]. You'll use it tomorrow in the normal equation.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Rotate the point [2, 1] by 90° counter-clockwise. Check that the length is unchanged.
+<details><summary>Answer</summary><div class="answer">R = [[0, −1], [1, 0]]. R·[2, 1] = [0·2 − 1·1, 1·2 + 0·1] = <strong>[−1, 2]</strong>. Lengths: √(4+1) = √5 and √(1+4) = √5. Rotations preserve length.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://www.3blue1brown.com/topics/linear-algebra">3Blue1Brown: Essence of Linear Algebra</a> <span class="src">(chapters 3–4: linear transformations and matrix multiplication as composition)</span></li>
+<li><a href="https://numpy.org/doc/stable/user/basics.broadcasting.html">NumPy: Broadcasting</a> <span class="src">(the rules and the diagrams; 10 minutes)</span></li>
+<li><a href="https://d2l.ai/chapter_preliminaries/linear-algebra.html">Dive into Deep Learning §2.3: Linear Algebra</a> <span class="src">(matrix-vector and matrix-matrix products in code)</span></li>
+<li><a href="https://mml-book.github.io/">Mathematics for Machine Learning (free book)</a> <span class="src">(Ch. 2.2: matrices, multiplication, transpose, identity)</span></li>
+<li><a href="https://pytorch.org/docs/stable/generated/torch.nn.Linear.html">PyTorch <code>nn.Linear</code> docs</a> <span class="src">(note the weight shape (out, in) and the formula xAᵀ + b)</span></li>
+</ul>
+
+<div class="pager"><a href="day-01.html">← Day 1: Vectors, dot products &amp; similarity</a><a href="day-03.html">Day 3: Linear systems, rank, least squares →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 2 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

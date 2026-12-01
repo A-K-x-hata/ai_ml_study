@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 90 · Final mock loop + next steps</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 4 · Capstone &amp; interview readiness · Week 13</p>
+<h1>Day 90: Final mock loop + next steps</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Final mock loop</span><span class="pill">Links to: everything</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="90"> Mark Day 90 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#rules">Ground rules for the mock</a></li>
+<li><a href="#python">Round 1: Python (25 min)</a></li>
+<li><a href="#sql">Round 2: SQL (20 min)</a></li>
+<li><a href="#theory">Round 3: ML / DL / NLP rapid-fire (30 min)</a></li>
+<li><a href="#design">Round 4: Mini system design (30 min)</a></li>
+<li><a href="#behavioral">Round 5: Behavioral (15 min)</a></li>
+<li><a href="#scorecard">Readiness scorecard and rubric</a></li>
+<li><a href="#maintenance">30-day maintenance plan</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>25 min</td><td>Round 1: Python coding (3 problems)</td></tr>
+<tr><td>20 min</td><td>Round 2: SQL (3 problems)</td></tr>
+<tr><td>30 min</td><td>Round 3: ML / DL / NLP theory rapid-fire (24 questions)</td></tr>
+<tr><td>30 min</td><td>Round 4: mini system design (one prompt)</td></tr>
+<tr><td>15 min</td><td>Round 5: behavioral (STAR)</td></tr>
+<tr><td>Inside each round</td><td>Score yourself with the scorecard right after each round while it is fresh. Then pick the 5 weakest topics and fill in the 30-day plan as a follow-up session today or tomorrow.</td></tr>
+</table></div>
+<p class="note">The round times add up to the full 120 minutes. Scoring takes about 2 minutes per round, so trim Round 3 to about 20 questions if you want to finish the scorecard in the same sitting.</p>
+
+<div class="card"><strong>By the end of today you have:</strong>
+<ul>
+<li>A 1-5 readiness score for every interview area, based on evidence from today, not feelings.</li>
+<li>A list of your 5 weakest topics, each mapped to the days that cover it.</li>
+<li>A 30-day maintenance plan: 2-3 sessions a week plus applications, so that 90 days of work does not decay.</li>
+</ul></div>
+
+<h2 id="rules">Ground rules for the mock</h2>
+<ul>
+<li><strong>Timer on, hints off.</strong> Do not open any answer until the round's timer has ended or you have given up on that question.</li>
+<li><strong>Talk out loud.</strong> Interviewers score your reasoning. Say what you assume, what the edge cases are, and the complexity.</li>
+<li><strong>Write code in a plain editor</strong> with no autocomplete if you can, or in a notebook with Copilot disabled.</li>
+<li><strong>Be honest when scoring.</strong> "Right idea, wrong syntax" is a 3, not a 5. A mock only helps if it is harsher than the real thing.</li>
+</ul>
+
+<h2 id="python">Round 1: Python (25 min)</h2>
+<p>Three problems, about 8 minutes each. More practice problems are in the <a href="../pages/interview-bank.html#python">interview bank</a>.</p>
+
+<div class="card"><h4>1. Precision, recall and F1 from scratch</h4>
+<p>Write <code>prf(y_true, y_pred)</code> for binary labels (0/1) that returns <code>(precision, recall, f1)</code> using plain Python only. Return 0.0 for any ratio whose denominator is zero.</p>
+<pre><code>print(prf([1, 0, 1, 1, 0, 1], [1, 1, 0, 1, 0, 1]))   # expected (0.75, 0.75, 0.75)</code></pre>
+<details><summary>Show solution</summary><div class="answer"><pre><code>def prf(y_true, y_pred):
+    tp = sum(1 for t, p in zip(y_true, y_pred) if t == 1 and p == 1)
+    fp = sum(1 for t, p in zip(y_true, y_pred) if t == 0 and p == 1)
+    fn = sum(1 for t, p in zip(y_true, y_pred) if t == 1 and p == 0)
+    precision = tp / (tp + fp) if tp + fp else 0.0
+    recall = tp / (tp + fn) if tp + fn else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    return precision, recall, f1</code></pre>
+<p>Here TP = 3 (positions 0, 3, 5), FP = 1 (position 1), FN = 1 (position 2). Precision = 3/4, recall = 3/4, so F1 = 0.75. Complexity O(n). Edge cases handled: no predicted positives, no actual positives. Follow-up: how would you extend it to macro-F1 over K classes? Compute per-class one-vs-rest and average the K values with equal weight.</p></div></details></div>
+
+<div class="card"><h4>2. Latest transaction and total per customer (pandas)</h4>
+<p>For each customer, return the amount of their most recent transaction and their total spend.</p>
+<pre><code>import pandas as pd
+tx = pd.DataFrame({
+    "customer_id": [1, 1, 2, 2, 2],
+    "ts": pd.to_datetime(["2026-01-01", "2026-01-05", "2026-01-02", "2026-01-03", "2026-01-09"]),
+    "amount": [10, 20, 5, 7, 9],
+})
+# expected:
+#  customer_id  latest_amount  total
+#            1             20     30
+#            2              9     21</code></pre>
+<details><summary>Show solution</summary><div class="answer"><pre><code>latest = (tx.sort_values("ts")
+            .groupby("customer_id")
+            .agg(latest_amount=("amount", "last"), total=("amount", "sum"))
+            .reset_index())
+print(latest)</code></pre>
+<p>Sorting by <code>ts</code> first makes <code>"last"</code> mean "most recent". Customer 1: latest is 2026-01-05 with 20, total 10+20 = 30. Customer 2: latest is 2026-01-09 with 9, total 5+7+9 = 21. Alternative: <code>tx.loc[tx.groupby("customer_id")["ts"].idxmax()]</code> for the latest row, then merge totals. Mention that <code>"last"</code> skips nulls in some versions, so use <code>idxmax</code> if the latest amount could be null.</p></div></details></div>
+
+<div class="card"><h4>3. Numerically stable softmax (NumPy)</h4>
+<p>Implement <code>softmax(z)</code> for a 1-D array. It must not overflow for <code>z = [1000, 1001, 1002]</code>. Explain why your version is safe.</p>
+<details><summary>Show solution</summary><div class="answer"><pre><code>import numpy as np
+def softmax(z):
+    z = np.asarray(z, dtype=float)
+    e = np.exp(z - z.max())
+    return e / e.sum()
+
+print(softmax([1000, 1001, 1002]))   # about [0.0900, 0.2447, 0.6652]</code></pre>
+<p>Softmax is unchanged if you subtract the same constant from every logit (the factor e^(-c) cancels top and bottom). Subtracting the max makes the largest exponent e^0 = 1, so nothing overflows. The result equals softmax([0, 1, 2]) = [1, 2.718, 7.389] / 11.107 = [0.0900, 0.2447, 0.6652]. Naive <code>np.exp(1000)</code> is <code>inf</code>, giving NaN.</p></div></details></div>
+
+<h2 id="sql">Round 2: SQL (20 min)</h2>
+<p>Run these in SQLite (3.25 or later for window functions) or any SQL engine. Three problems, about 6 minutes each.</p>
+
+<div class="card"><h4>1. Top earner(s) per department, ties included</h4>
+<pre><code>CREATE TABLE emp (id INTEGER, name TEXT, dept TEXT, salary INTEGER);
+INSERT INTO emp VALUES (1,'A','Eng',100),(2,'B','Eng',120),(3,'C','Eng',120),
+                       (4,'D','Ops',80),(5,'E','Ops',90);
+-- expected: B and C (Eng, 120), E (Ops, 90)</code></pre>
+<details><summary>Show solution</summary><div class="answer"><pre><code>SELECT name, dept, salary
+FROM (
+  SELECT name, dept, salary,
+         RANK() OVER (PARTITION BY dept ORDER BY salary DESC) AS rnk
+  FROM emp
+) t
+WHERE rnk = 1
+ORDER BY dept, name;</code></pre>
+<p>Result: B Eng 120, C Eng 120, E Ops 90. <code>RANK</code> gives both tied employees rank 1; <code>ROW_NUMBER</code> would drop one of them. Window functions can't be filtered in the same <code>SELECT</code>'s <code>WHERE</code>, so wrap in a subquery or CTE. For the "top 3 salaries" variant use <code>DENSE_RANK() &lt;= 3</code>.</p></div></details></div>
+
+<div class="card"><h4>2. Running total of daily amounts</h4>
+<pre><code>CREATE TABLE daily (day TEXT, amount INTEGER);
+INSERT INTO daily VALUES ('2026-01-01',100),('2026-01-02',50),('2026-01-03',-20),('2026-01-04',70);
+-- expected running_total: 100, 150, 130, 200</code></pre>
+<details><summary>Show solution</summary><div class="answer"><pre><code>SELECT day, amount,
+       SUM(amount) OVER (ORDER BY day
+                         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_total
+FROM daily
+ORDER BY day;</code></pre>
+<p>Running totals: 100, 100+50 = 150, 150-20 = 130, 130+70 = 200. Writing the <code>ROWS</code> frame explicitly avoids the default <code>RANGE</code> frame, which treats ties on the ORDER BY key as one group.</p></div></details></div>
+
+<div class="card"><h4>3. Fraud rate by merchant, with a minimum volume</h4>
+<p>Show each merchant with at least 3 transactions, its transaction count and fraud rate (rounded to 2 decimals), highest rate first.</p>
+<pre><code>CREATE TABLE txn (id INTEGER, merchant TEXT, is_fraud INTEGER);
+INSERT INTO txn VALUES (1,'M1',0),(2,'M1',1),(3,'M1',0),(4,'M1',0),
+                       (5,'M2',1),(6,'M2',1),
+                       (7,'M3',0),(8,'M3',0),(9,'M3',0);
+-- expected: M1 4 0.25 ; M3 3 0.0   (M2 excluded: only 2 transactions)</code></pre>
+<details><summary>Show solution</summary><div class="answer"><pre><code>SELECT merchant,
+       COUNT(*) AS n_txn,
+       ROUND(AVG(is_fraud), 2) AS fraud_rate
+FROM txn
+GROUP BY merchant
+HAVING COUNT(*) &gt;= 3
+ORDER BY fraud_rate DESC;</code></pre>
+<p><code>HAVING</code> filters after aggregation (<code>WHERE</code> cannot see <code>COUNT(*)</code>). The average of a 0/1 column is the rate. M1: 1/4 = 0.25. M3: 0/3 = 0.0. M2 is dropped by the minimum-volume rule, which matters because a rate on 2 events is noise. Mention the same idea as a Bayesian shrinkage or a confidence interval on small samples.</p></div></details></div>
+
+<h2 id="theory">Round 3: ML / DL / NLP rapid-fire (30 min)</h2>
+<p>24 questions, about 75 seconds each. Say your answer out loud in 2-3 sentences, then open the answer. Mark each one: <strong>2</strong> = correct and concise, <strong>1</strong> = partly right, <strong>0</strong> = missed. Total out of 48. The sections tell you which days to revisit.</p>
+<div class="q"><span class="tag">Q1</span> Bias and variance: what does each look like in train vs validation error?
+<details><summary>Answer</summary><div class="answer">High bias: train and validation error are both high and close together (underfit). High variance: train error low, validation error much higher (overfit). Fix bias with a richer model or features; fix variance with more data, regularization, or simpler models. <a href="../days/day-17.html">Day 17</a></div></details></div>
+<div class="q"><span class="tag">Q2</span> L1 vs L2 regularization: effect on weights and when you'd choose each?
+<details><summary>Answer</summary><div class="answer">L1 (lasso) adds the sum of |w| and drives some weights to exactly zero, so it selects features. L2 (ridge) adds the sum of w² and shrinks weights smoothly, handling correlated features better. Elastic net mixes both. <a href="../days/day-17.html">Day 17</a></div></details></div>
+<div class="q"><span class="tag">Q3</span> Why is accuracy a poor metric for fraud, and what do you use instead?
+<details><summary>Answer</summary><div class="answer">With 0.2% fraud, predicting all-legit is 99.8% accurate and useless. Use precision, recall, PR-AUC, and recall at a fixed alert capacity, and choose the threshold by cost. <a href="../days/day-19.html">Day 19</a>, <a href="../days/day-27.html">Day 27</a></div></details></div>
+<div class="q"><span class="tag">Q4</span> A fraud model has 90% recall and a 5% false-positive rate; prevalence is 1%. What is the precision?
+<details><summary>Answer</summary><div class="answer">TP rate: 0.9 x 0.01 = 0.009. FP rate: 0.05 x 0.99 = 0.0495. Precision = 0.009 / (0.009 + 0.0495) = 0.009 / 0.0585 = about 15.4%. A low base rate makes precision low even with a good classifier. <a href="../days/day-08.html">Day 8</a></div></details></div>
+<div class="q"><span class="tag">Q5</span> What does ROC-AUC mean, and why can it mislead on imbalanced data?
+<details><summary>Answer</summary><div class="answer">It is the probability that a random positive is scored above a random negative. With a huge negative class, a small false-positive <em>rate</em> is still many false alarms, so ROC-AUC can look great while precision is poor. PR-AUC reflects that. <a href="../days/day-19.html">Day 19</a></div></details></div>
+<div class="q"><span class="tag">Q6</span> Logistic regression vs gradient boosting: when would a bank choose LR?
+<details><summary>Answer</summary><div class="answer">When interpretability, stability, regulatory acceptance and ease of monitoring matter more than a point or two of AUC. LR coefficients are directly explainable as odds ratios; GBMs need SHAP and more model-risk work. <a href="../days/day-18.html">Day 18</a>, <a href="../days/day-34.html">Day 34</a></div></details></div>
+<div class="q"><span class="tag">Q7</span> How does gradient boosting work, in two sentences?
+<details><summary>Answer</summary><div class="answer">It builds trees sequentially; each new tree fits the negative gradient (the residual errors, for squared loss) of the current ensemble, and its predictions are added with a learning rate. Shrinkage, subsampling and tree depth control overfitting. <a href="../days/day-24.html">Day 24</a></div></details></div>
+<div class="q"><span class="tag">Q8</span> Random forest vs boosting: variance and bias?
+<details><summary>Answer</summary><div class="answer">Random forests average many deep, decorrelated trees, mostly reducing variance. Boosting adds shallow trees sequentially to reduce bias (and needs more care to avoid overfitting). <a href="../days/day-23.html">Day 23</a></div></details></div>
+<div class="q"><span class="tag">Q9</span> What is data leakage? Give two examples.
+<details><summary>Answer</summary><div class="answer">Information in training that would not be available at prediction time. Examples: fitting a scaler or imputer on the full dataset before splitting; using a feature created after the outcome (e.g. a &quot;chargeback flag&quot; for fraud); a random split of time-ordered data. Fix with pipelines and time-based splits. <a href="../days/day-36.html">Day 36</a></div></details></div>
+<div class="q"><span class="tag">Q10</span> How do you pick a threshold for a classifier?
+<details><summary>Answer</summary><div class="answer">Use the business cost: minimise expected cost = C_FP x FP + C_FN x FN, or maximise recall at a fixed review capacity. Calibrate probabilities first if you use them as probabilities. <a href="../days/day-19.html">Day 19</a>, <a href="../days/day-27.html">Day 27</a></div></details></div>
+<div class="q"><span class="tag">Q11</span> What is cross-validation, and what changes for time series?
+<details><summary>Answer</summary><div class="answer">Split data into K folds; train on K-1 and validate on 1, rotating. For time series use forward-chaining (expanding window) so the model never trains on the future. <a href="../days/day-20.html">Day 20</a>, <a href="../days/day-37.html">Day 37</a></div></details></div>
+<div class="q"><span class="tag">Q12</span> SHAP in one minute: what does it give you, and what's the catch?
+<details><summary>Answer</summary><div class="answer">Per-prediction contributions of each feature that add up to the prediction minus the baseline, based on Shapley values. Good for adverse-action reasons and debugging. Catches: it explains the model, not causality; correlated features share credit; it can be slow on big data. <a href="../days/day-34.html">Day 34</a></div></details></div>
+<div class="q"><span class="tag">Q13</span> PCA: what does it do and when is it a bad idea?
+<details><summary>Answer</summary><div class="answer">It rotates data to orthogonal directions of maximum variance (eigenvectors of the covariance matrix) and keeps the top k. Bad when you need interpretable features, when important signal sits in low-variance directions, or when you forgot to standardise. <a href="../days/day-04.html">Day 4</a>, <a href="../days/day-32.html">Day 32</a></div></details></div>
+<div class="q"><span class="tag">Q14</span> Isolation Forest: how does it detect anomalies?
+<details><summary>Answer</summary><div class="answer">It randomly splits features; anomalies are isolated in fewer splits, so shorter average path length means higher anomaly score. No labels required. <a href="../days/day-31.html">Day 31</a></div></details></div>
+<div class="q"><span class="tag">Q15</span> Explain backpropagation in two sentences.
+<details><summary>Answer</summary><div class="answer">It applies the chain rule layer by layer, from the loss backward, to compute the gradient of the loss with respect to every weight in one pass, reusing intermediate results. An optimizer then uses those gradients to update the weights. <a href="../days/day-44.html">Day 44</a></div></details></div>
+<div class="q"><span class="tag">Q16</span> Why batch norm, dropout and early stopping? One line each.
+<details><summary>Answer</summary><div class="answer">Batch norm stabilises and speeds training by normalising layer inputs. Dropout randomly zeroes units to reduce co-adaptation (regularization). Early stopping halts when validation loss stops improving. <a href="../days/day-47.html">Day 47</a></div></details></div>
+<div class="q"><span class="tag">Q17</span> When would you not use deep learning?
+<details><summary>Answer</summary><div class="answer">Small tabular data, strong need for interpretability, tight latency or cost limits, or when GBMs match it. On tabular problems, gradient boosting is usually the stronger baseline. <a href="../days/day-49.html">Day 49</a></div></details></div>
+<div class="q"><span class="tag">Q18</span> TF-IDF vs embeddings vs fine-tuned transformer for text classification?
+<details><summary>Answer</summary><div class="answer">TF-IDF + LR: fast, strong baseline, interpretable, no semantics. Frozen embeddings + a light classifier: good semantics, cheap. Fine-tuned transformer: best accuracy usually, but more compute and ops. Always compare on your data. <a href="../days/day-52.html">Day 52</a>, <a href="../days/day-56.html">Day 56</a></div></details></div>
+<div class="q"><span class="tag">Q19</span> Self-attention: what are Q, K and V, and why divide by √d_k?
+<details><summary>Answer</summary><div class="answer">Each token is projected into a query, key and value. Attention weights = softmax(QKᵀ/√d_k), then a weighted sum of values. Dividing by √d_k keeps dot products from growing with dimension, which would push softmax into saturated regions with tiny gradients. <a href="../days/day-57.html">Day 57</a></div></details></div>
+<div class="q"><span class="tag">Q20</span> Temperature and top-p: what do they do?
+<details><summary>Answer</summary><div class="answer">Temperature rescales logits before softmax: lower is more deterministic, higher is more random. Top-p (nucleus) samples only from the smallest set of tokens whose cumulative probability exceeds p. <a href="../days/day-61.html">Day 61</a></div></details></div>
+<div class="q"><span class="tag">Q21</span> LoRA: how many trainable parameters for one 4096x4096 weight matrix with rank 8?
+<details><summary>Answer</summary><div class="answer">Full matrix: 4096 x 4096 = 16,777,216 parameters. LoRA trains two low-rank factors, 4096x8 and 8x4096: 8 x (4096 + 4096) = 65,536 parameters, about 0.39% of the full matrix. <a href="../days/day-64.html">Day 64</a></div></details></div>
+<div class="q"><span class="tag">Q22</span> RAG vs fine-tuning: how do you choose?
+<details><summary>Answer</summary><div class="answer">RAG for knowledge that changes, must be cited, or is private: update the index, not the model. Fine-tuning for style, format, or task behaviour that prompts can't reliably get. They combine well. <a href="../days/day-71.html">Day 71</a>, <a href="../days/day-65.html">Day 65</a></div></details></div>
+<div class="q"><span class="tag">Q23</span> How do you evaluate a RAG system?
+<details><summary>Answer</summary><div class="answer">Evaluate retrieval (recall@k, MRR, nDCG) and generation (faithfulness to context, answer correctness, citation accuracy) separately, on a golden question set, and debug retrieval first. <a href="../days/day-73.html">Day 73</a></div></details></div>
+<div class="q"><span class="tag">Q24</span> When is an agent the wrong choice?
+<details><summary>Answer</summary><div class="answer">When the steps are known and fixed (use a workflow), when latency, cost or determinism matter, or when errors are costly and unreviewable. Start with a workflow and add agentic loops only where the next step is unpredictable. <a href="../days/day-76.html">Day 76</a></div></details></div>
+
+<div class="tip"><strong>Scoring Round 3:</strong> 40-48 = 5 (strong), 32-39 = 4, 24-31 = 3, 16-23 = 2, below 16 = 1. Group your 0s and 1s by topic: those are your weak areas.</div>
+
+<h2 id="design">Round 4: Mini system design (30 min)</h2>
+<div class="card"><h4>Prompt: real-time card fraud scoring</h4>
+<p>A bank wants to score every card transaction for fraud at the point of authorization, within a 100 ms budget. Fraud is about 0.1% of transactions. Design the system. Spend 5 min on requirements, 15 on the design, 10 on evaluation, monitoring and trade-offs. Draw the boxes.</p>
+<details><summary>Show a strong answer outline</summary><div class="answer"><p><strong>1. Clarify.</strong> Latency budget (100 ms end to end, so model inference needs a few ms), volume (peak TPS), what action a score triggers (approve, step-up authentication, decline, send to analyst), analyst capacity per day, cost of a missed fraud vs a false decline, regulatory requirements (explanations, audit).</p>
+<p><strong>2. Architecture.</strong> Transaction stream, then a feature service combining (a) online features from a low-latency store (customer's 1h / 24h velocity counts, merchant risk, device history), (b) request features (amount, merchant category, geography), then the model service, then a decision engine that applies business rules and thresholds, then the action, and an audit log. Batch pipeline: training data built from the warehouse with point-in-time-correct joins, and a feature store so training and serving use one definition.</p>
+<p><strong>3. Model.</strong> A gradient-boosted tree model as the main scorer (fast, strong on tabular, easy to serve), logistic regression as the baseline, plus hard rules for known patterns. Optionally an anomaly score as an extra feature. Handle imbalance with class weights or sampling in training, then calibrate and choose the threshold by cost or by alert capacity.</p>
+<p><strong>4. Labels and delay.</strong> Confirmed fraud labels arrive days or weeks later (chargebacks), so training uses a time-based split with a label-maturity cutoff, and recent data is under-labelled. Analyst decisions give faster but biased labels (only reviewed cases).</p>
+<p><strong>5. Evaluation.</strong> Offline: PR-AUC, recall at a fixed alert rate, cost curve, backtest on the most recent period. Online: shadow mode first, then a canary or A/B test with a holdout and guard-rail metrics (false-decline rate, customer complaints).</p>
+<p><strong>6. Monitoring.</strong> Feature and score drift (PSI), alert volume, latency p99, precision from analyst feedback, delayed-label recall, data-quality checks on features. Retrain on a schedule or on triggers; keep rollback to the previous model.</p>
+<p><strong>7. Trade-offs to mention.</strong> Latency vs feature richness (precompute heavy aggregates), false declines vs fraud losses (customer experience), explainability (reason codes via SHAP, model risk management), fairness checks, adversarial adaptation by fraudsters (concept drift is fast), and graceful degradation: if the feature store is down, fall back to rules or a lighter model.</p>
+<p><strong>What interviewers score:</strong> did you ask clarifying questions, state numbers, separate online and offline paths, handle delayed labels and imbalance, define success metrics and monitoring, and name trade-offs. See <a href="day-88.html">Day 88</a> for the framework and the capstone design.</p></div></details></div>
+<p class="src">Next time, try these prompts from the <a href="../pages/interview-bank.html#design">interview bank</a>, or invent your own: a support copilot with RAG; a document extraction pipeline; a customer-churn early-warning system.</p>
+
+<h2 id="behavioral">Round 5: Behavioral (15 min)</h2>
+<p>Answer three of the five prompts out loud in 2-3 minutes each using STAR (Situation, Task, Action, Result). Use your real stories. The boxes say what a strong answer contains.</p>
+<div class="q"><span class="tag">Behavioral</span> Tell me about a time you disagreed with a stakeholder or teammate on a technical approach.
+<details><summary>What a strong answer contains</summary><div class="answer">A specific disagreement, the other person's reasoning stated fairly, what data or experiment you used to resolve it, and the outcome (including if you were wrong). Avoid blaming.</div></details></div>
+<div class="q"><span class="tag">Behavioral</span> Tell me about a project that did not go as planned.
+<details><summary>What a strong answer contains</summary><div class="answer">Your honest diagnosis (not &quot;external factors&quot;), what you changed during and after, and a lesson you now apply (a golden set first, an earlier baseline, a clearer success metric).</div></details></div>
+<div class="q"><span class="tag">Behavioral</span> Describe a time you explained a technical result to a non-technical audience.
+<details><summary>What a strong answer contains</summary><div class="answer">The audience, what you simplified and how (an analogy, a single chart, a decision framed as cost trade-off), and evidence it worked (a decision made, a demo that won). You have demo experience to draw on.</div></details></div>
+<div class="q"><span class="tag">Behavioral</span> Tell me about a time you had to learn something quickly to deliver.
+<details><summary>What a strong answer contains</summary><div class="answer">What you had to learn, your method (read docs, built a small prototype, asked an expert), the deadline pressure, and the result. This 90-day plan itself is a good example; use it if it fits.</div></details></div>
+<div class="q"><span class="tag">Behavioral</span> Why this role, and why do you want to move toward AI/ML science work?
+<details><summary>What a strong answer contains</summary><div class="answer">A reason connected to the work (measurable models and evaluation, regulated high-stakes decisions), evidence you have been preparing (projects, this plan), and what you want to grow into. Be concrete about the company and team.</div></details></div>
+
+<h2 id="scorecard">Readiness scorecard and rubric</h2>
+<p>Score each area 1-5 using the rubric. Give yourself the lower score when between two. Copy the table into <code>scorecard.md</code> and date it, so you can compare in 30 days.</p>
+<h3>Rubric</h3>
+<div class="table-wrap"><table>
+<tr><th>Score</th><th>Meaning</th><th>Evidence</th></tr>
+<tr><td>5</td><td>Interview-ready</td><td>Correct, fast, and you can handle the follow-up and trade-off questions without prompts.</td></tr>
+<tr><td>4</td><td>Solid</td><td>Correct with minor slips; one follow-up level deep.</td></tr>
+<tr><td>3</td><td>Passable</td><td>Right idea but slow, vague, or needing a hint; fails the second follow-up.</td></tr>
+<tr><td>2</td><td>Weak</td><td>Partial; would likely lose points. Needs targeted review.</td></tr>
+<tr><td>1</td><td>Not ready</td><td>Couldn't start, or the answer was wrong in a basic way.</td></tr>
+</table></div>
+<h3>Scorecard</h3>
+<div class="table-wrap"><table>
+<tr><th>Area</th><th>How to score it today</th><th>Score (1-5)</th><th>If below 4, revisit</th></tr>
+<tr><td>Python coding</td><td>Round 1: all three solved in time with edge cases = 5; two = 4; one = 3.</td><td>[ ]</td><td><a href="../pages/interview-bank.html#python">Interview bank: Python</a></td></tr>
+<tr><td>SQL</td><td>Round 2: all three correct without help = 5. Window functions are the usual stumbling block.</td><td>[ ]</td><td><a href="../days/day-07.html">Day 7</a>, <a href="../days/day-14.html">Day 14</a>, <a href="../days/day-21.html">Day 21</a>, <a href="../days/day-49.html">Day 49</a></td></tr>
+<tr><td>Statistics and experimentation</td><td>Can you explain a CI, a p-value, power, SRM, and run a two-proportion z-test?</td><td>[ ]</td><td><a href="../days/day-08.html">Days 8</a>-<a href="../days/day-14.html">14</a></td></tr>
+<tr><td>ML fundamentals</td><td>Round 3 questions 1-14 (out of 28 points).</td><td>[ ]</td><td><a href="../days/day-15.html">Days 15</a>-<a href="../days/day-36.html">36</a></td></tr>
+<tr><td>Deep learning and NLP</td><td>Round 3 questions 15-20 (12 points).</td><td>[ ]</td><td><a href="../days/day-43.html">Days 43</a>-<a href="../days/day-62.html">62</a></td></tr>
+<tr><td>LLMs, RAG and agents</td><td>Round 3 questions 21-24 (8 points), plus how well you answered the RAG and agent design follow-ups.</td><td>[ ]</td><td><a href="../days/day-64.html">Days 64</a>-<a href="../days/day-81.html">81</a></td></tr>
+<tr><td>ML system design</td><td>Round 4: did you cover requirements, data/labels, model, evaluation, monitoring, trade-offs?</td><td>[ ]</td><td><a href="../days/day-82.html">Day 82</a>, <a href="../days/day-83.html">Day 83</a>, <a href="../days/day-88.html">Day 88</a></td></tr>
+<tr><td>Behavioral</td><td>Round 5: 3 STAR stories, each with a measurable result and a lesson, each under 3 minutes.</td><td>[ ]</td><td><a href="../pages/interview-bank.html#behavioral">Interview bank: behavioral</a></td></tr>
+<tr><td>Resume defense</td><td>Day 89: how many of the 7 projects can you defend in 3 minutes with no red answers?</td><td>[ ]</td><td><a href="../days/day-89.html">Day 89</a></td></tr>
+<tr><td>Responsible AI / model risk</td><td>Can you discuss SHAP reason codes, fairness, model governance, prompt injection?</td><td>[ ]</td><td><a href="../days/day-34.html">Day 34</a>, <a href="../days/day-84.html">Day 84</a></td></tr>
+</table></div>
+<div class="note"><strong>Reading your scorecard.</strong> An average of 4 or more with no area below 3 means you're ready to interview now. Any 1 or 2 is a gap that costs offers: fix it before applying to roles that test it. Don't wait for all 5s; applying while you maintain is how you find out what you're missing.</div>
+<h3>Your 5 weakest topics</h3>
+<div class="table-wrap"><table>
+<tr><th>#</th><th>Topic (be specific: &quot;window frames&quot;, not &quot;SQL&quot;)</th><th>Day page to reread</th><th>One practice task</th></tr>
+<tr><td>1</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+<tr><td>2</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+<tr><td>3</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+<tr><td>4</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+<tr><td>5</td><td>[ ]</td><td>[ ]</td><td>[ ]</td></tr>
+</table></div>
+
+<h2 id="maintenance">30-day maintenance plan</h2>
+<p>Knowledge decays without use. The goal now is 2-3 sessions a week (about 60-90 minutes each) of retrieval practice plus job applications, instead of more new material. Adjust the dates to your interview pipeline.</p>
+<div class="table-wrap"><table>
+<tr><th>Week</th><th>Focus</th><th>Sessions</th></tr>
+<tr><td>1 (days 1-7)</td><td><strong>Fix the 5 weakest topics.</strong> Reread the day pages, redo the practice tasks, write 3 flashcards for each. Publish your repo: clean READMEs for the projects, pinned on GitHub. Apply the resume fixes from the <a href="../pages/gap-analysis.html#resume-fixes">gap analysis</a> if not done. Send the first 5 applications.</td><td>3: weak topic A; weak topic B and C; repo and resume polish</td></tr>
+<tr><td>2 (days 8-14)</td><td><strong>Coding and SQL cadence.</strong> 3 Python and 3 SQL problems from the <a href="../pages/interview-bank.html">interview bank</a>, timed. Flashcard review. Apply to 5 more roles. Do one mock interview with a friend or a recorded self-mock.</td><td>3: SQL, Python, mock</td></tr>
+<tr><td>3 (days 15-21)</td><td><strong>Design and defense.</strong> Two system designs from the interview bank or <a href="day-88.html">Day 88</a>, out loud and drawn. Redo the 3-minute defense for your top 3 projects. Tailor the resume to each application. Apply to 5 more.</td><td>2-3: design x2, defense</td></tr>
+<tr><td>4 (days 22-30)</td><td><strong>Full mock and re-score.</strong> Repeat today's mock loop with new problems, re-fill the scorecard, compare. Pick one deeper topic to build a small public project around (e.g. extend the capstone with a drift dashboard). Follow up on applications.</td><td>3: mock loop, re-score, deep topic</td></tr>
+</table></div>
+<h3>Every week, regardless</h3>
+<ul>
+<li><strong>Flashcards:</strong> 10 minutes, 4-5 days a week (spaced repetition; use your <code>flashcards.md</code>).</li>
+<li><strong>Applications:</strong> a target number per week (for example 5) and a tracker: company, role, date applied, stage, notes, follow-up date.</li>
+<li><strong>One story refresh:</strong> after any real interview, write down the questions you were asked and your weak answers within an hour, then add them to the weakest-topics list.</li>
+<li><strong>Stay current lightly:</strong> skim one blog or paper summary a week, not deep reading.</li>
+</ul>
+<div class="tip"><strong>After 30 days:</strong> if you're getting interviews but no offers, the scorecard tells you which round to target. If you're not getting interviews, the problem is the resume and the application mix, not your knowledge: revisit the resume rewrite from <a href="day-87.html">Day 87</a> and widen the roles you target.</div>
+<div class="warn"><strong>Interview trap:</strong> do not spend the 30 days only learning new libraries. Offers for AI/ML Scientist roles at banks are decided by depth on fundamentals, honest evaluation, and your ability to defend your own projects.</div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://huyenchip.com/ml-interviews-book/">Chip Huyen: Introduction to Machine Learning Interviews</a> <span class="src">(the list of question types and how companies evaluate)</span></li>
+<li><a href="https://developers.google.com/machine-learning/guides/rules-of-ml">Google: Rules of Machine Learning</a> <span class="src">(reread the section on monitoring and training-serving skew before system design rounds)</span></li>
+<li><a href="https://eugeneyan.com/writing/llm-patterns/">Eugene Yan: Patterns for Building LLM-based Systems &amp; Products</a> <span class="src">(a quick review of LLM system patterns)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/model_evaluation.html">scikit-learn: Metrics and scoring</a> <span class="src">(for refreshing the metric definitions)</span></li>
+<li><a href="../index.html">Back to the home page</a> <span class="src">(review your progress across all 90 days)</span></li>
+</ul>
+<div class="pager"><a href="day-89.html">← Day 89: Resume defense day</a><a href="../index.html">Back to Home</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 90 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 74 · Advanced RAG</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-75.html">Day 75 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 11 · RAG, LangChain, agents · Week 11</p>
+<h1>Day 74: Advanced RAG</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Query transformation · parent-document · reranking</span><span class="pill">Fix ↔ failure mapping</span><span class="pill">Links to: SmartSOP, Marketing</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="74"> Mark Day 74 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: which fix for which failure, query transformation, parent-document retrieval, contextual chunks and compression, reranking, filtering and routing, agentic RAG, GraphRAG, long context vs RAG vs fine-tuning, caching and freshness</a></li>
+<li><a href="#practice">Hands-on practice: add techniques, re-run the Day 73 eval, build an ablation table</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 73's failure taxonomy and metrics, from memory. Open your eval output.</td></tr>
+<tr><td>40 min</td><td>Read the 10 sections below</td></tr>
+<tr><td>45 min</td><td>Practice tasks 1–4 (task 5 optional)</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Which technique fixes which failure mode (not just a list of names), and which metric should move.</li>
+<li>How multi-query, HyDE, decomposition and rewriting differ, and when each hurts.</li>
+<li>What parent-document retrieval trades off, and what contextual chunk headers do.</li>
+<li>How to size a reranking pipeline (candidate pool, final k) and what it costs.</li>
+<li>When agentic RAG, GraphRAG, long context or fine-tuning is the right tool, and when it is overkill.</li>
+<li>How to keep an index fresh without breaking answers.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Start from the failure, not the technique</h3>
+<p>"Advanced RAG" is a menu of tricks, and the common mistake is to add them all. Each trick has a cost (latency, money, complexity, new failure modes) and fixes <em>one</em> kind of failure. So the order of work is: run the Day 73 eval, label the failures, pick the fix that targets the biggest label, re-run, and keep the change only if the metric moves.</p>
+<div class="table-wrap"><table>
+<tr><th>Failure you see</th><th>Likely cause</th><th>Technique</th><th>Metric that should move</th></tr>
+<tr><td>Vague or conversational question, nothing relevant retrieved</td><td>Query and document use different words</td><td>Query rewriting, multi-query, HyDE</td><td>Recall@k on vague questions</td></tr>
+<tr><td>Exact codes, names, numbers missed</td><td>Dense embeddings blur exact tokens</td><td>Hybrid search (Day 68/72)</td><td>Recall@k on lookup questions</td></tr>
+<tr><td>Right document, wrong chunk ranked first</td><td>Bi-encoder ranks roughly, many near-duplicates</td><td>Cross-encoder reranker; contextual headers</td><td>MRR, precision@k, correctness</td></tr>
+<tr><td>Answer needs two or three sections</td><td>Top-k fills with near copies of one section</td><td>Decomposition, multi-query, larger k then rerank</td><td>Recall on multi-section questions</td></tr>
+<tr><td>Chunk matches but is too short to answer</td><td>Small chunks lose context</td><td>Parent-document (small-to-big)</td><td>Correctness, "incomplete" count</td></tr>
+<tr><td>Too much noise in the prompt, model picks the wrong number</td><td>Large chunks, large k</td><td>Reranking to fewer chunks; contextual compression</td><td>Faithfulness, context tokens</td></tr>
+<tr><td>Question for only one product line / user group</td><td>Search doesn't know the scope</td><td>Metadata filters, routing</td><td>Precision@k</td></tr>
+<tr><td>Open-ended, unpredictable investigation</td><td>One retrieval isn't enough</td><td>Agentic RAG</td><td>Task success (and cost, which rises)</td></tr>
+<tr><td>Answers quote an old policy</td><td>Stale or duplicate versions in the index</td><td>Version metadata, re-indexing, filters</td><td>"Outdated" count</td></tr>
+</table></div>
+
+<h3>2. Query transformation</h3>
+<p>Customers don't write like policy documents. "My money got deducted twice" and "Duplicate merchant charge … disputes must be raised within 30 days of the statement date" share almost no words. Query transformation puts a cheap LLM call <em>before</em> retrieval to close that gap. There are four variants:</p>
+<ul>
+<li><strong>Rewriting (standalone question).</strong> In a chat, "and for seniors?" means nothing alone. Rewrite it using the history into "What is the FD interest rate for senior citizens for a 2-year deposit?". It is essential for any conversational RAG. Always rewrite before retrieval, and keep the original for the answer prompt so the model sees what the user really said.</li>
+<li><strong>Multi-query.</strong> Generate 3–4 differently worded queries (including formal policy vocabulary), retrieve for each, and fuse the lists with RRF. It's a cheap way to increase recall on vague or ambiguous questions. The cost is N retrievals plus one LLM call, and the risk is that a bad paraphrase drags in noise (RRF limits this).</li>
+<li><strong>HyDE (Hypothetical Document Embeddings).</strong> Ask the LLM to write a short <em>hypothetical answer</em> to the question, then embed <em>that</em> and search. The idea: a made-up answer looks like a document passage, so it lands near the real passage in embedding space even if the question's wording does not. The facts in the hypothetical answer can be wrong, and that's fine because it's only used for search and never shown to the user. It helps when questions are short and documents are long and formal. It fails when the LLM knows nothing about the domain (it writes plausible nonsense that points in the wrong direction), and it adds a generation call to every query.</li>
+<li><strong>Decomposition.</strong> "How much does it cost to send Rs 3 lakh by IMPS, and how many ATM withdrawals are free?" is two questions in two sections. Ask the LLM to split it into sub-questions, retrieve for each, merge, then answer once with all the evidence. Step-back prompting is a cousin: also generate a more general question ("What are the fund transfer charges?").</li>
+</ul>
+<p><strong>The RRF fusion, with numbers.</strong> Reciprocal Rank Fusion scores a document by <code>Σ 1/(k + rank)</code> over every list it appears in (k = 60 is the usual constant), then sorts. It uses only ranks, so it doesn't matter that BM25 scores and cosine similarities live on different scales. Worked example, two lists: L1 = [d1, d2, d3, d4], L2 = [d3, d1, d5]:</p>
+<div class="formula">d1: 1/61 + 1/62 = 0.01639 + 0.01613 = 0.03252
+d3: 1/63 + 1/61 = 0.01587 + 0.01639 = 0.03227
+d2: 1/62 = 0.01613      d5: 1/63 = 0.01587      d4: 1/64 = 0.01562
+final order: d1, d3, d2, d5, d4</div>
+<p>d1 wins by being high in both lists, even though d3 is first in L2. Documents that appear in many lists rise. That's the whole point, and it's why RRF works as a "vote" across query variants as well as across retrievers.</p>
+<div class="warn"><strong>Pitfall: transformed queries can drift.</strong> A rewriter that "improves" "Form 60" into "Form 60 PAN account opening document" helps. One that turns "reported on the 5th day" into a generic "reporting an unauthorised transaction" drops the number that decides the answer. Tell the rewriter to keep numbers, names and IDs, and always compare against the untransformed baseline on your golden set. Multi-query helps vague questions and can slightly hurt precise ones.</div>
+
+<h3>3. Parent-document (small-to-big) retrieval</h3>
+<p>Day 71's trade-off: small chunks match precisely but lack context; large chunks have context but a blurry embedding. Parent-document retrieval breaks the trade-off by using <em>two</em> sizes. You embed small <strong>child</strong> chunks (say 200 characters, one or two sentences) because they match a question sharply. Each child points to its <strong>parent</strong>, a larger unit (the whole section). At query time you search children, collect their parents (de-duplicated), and send the <em>parents</em> to the LLM.</p>
+<p><strong>Worked example.</strong> The fixed-deposit "Premature withdrawal" section is about 250 tokens. As children (about 60 tokens each) it becomes four chunks. The question "Can I withdraw a tax-saver FD early?" matches the child "Tax-saver fixed deposits cannot be withdrawn before 5 years" very precisely (a sharp match). But a child alone would drop "No interest is paid on deposits withdrawn within 7 days", which matters to the follow-up. Sending the parent gives the model the whole rule set. If you retrieve 12 children and they come from 3 sections, you send 3 × 250 = 750 tokens of parents, versus 12 × 60 = 720 tokens of children but with fragmentation and duplicates. So the context size is similar, but each parent is coherent.</p>
+<p><strong>What it trades off.</strong> Gain: precise matching and complete context. Costs: a second structure to maintain (children, parents, links); larger prompts than children alone (4 parents × 250 = 1,000 tokens versus 4 children × 60 = 240); and if parents are very large you reintroduce noise and the model's attention gets diluted. Choose the parent as "the unit that answers a question on its own": a section for policies, a clause for contracts. On a corpus where sections are already short (like ours), expect small gains. The mechanism matters more than the numbers today. In LangChain 1.x the ready-made <code>ParentDocumentRetriever</code> lives in the legacy <code>langchain-classic</code> package, and it's about 20 lines to write yourself, which you'll do.</p>
+
+<h3>4. Contextual chunk headers and compression</h3>
+<p><strong>Contextual headers.</strong> A chunk that says "This charge is waived for senior citizens" can't be matched to anything, because it doesn't say <em>which</em> charge or <em>which</em> product. Prepend a header with where the chunk comes from: <code>Schedule of Charges &gt; Debit card fees</code>. You already do this in Day 72's <code>load_and_split</code>. A stronger version, called <em>contextual retrieval</em> (Anthropic's term), asks an LLM to write one or two sentences situating each chunk within its whole document ("This chunk is from the savings account fee schedule v4.2 and covers debit card charges") and prepends that to the chunk before embedding and BM25 indexing. It's computed once at indexing time, so it adds no query-time latency, only an indexing cost. Anthropic reports sizeable reductions in failed retrievals from it (see the link below). The caveat is the same as ever: measure on your own set.</p>
+<p><strong>Contextual compression.</strong> After retrieval, a second step trims each chunk to just the sentences relevant to the question (by an LLM, or an embedding filter that drops low-similarity sentences). It reduces prompt tokens and noise. The risk is that the compressor deletes a qualifier ("except for senior citizens") that changes the answer. For policy text, where exceptions matter, prefer reranking and sending fewer whole chunks over LLM summarising of chunks. If you compress, compare faithfulness and correctness before and after.</p>
+
+<h3>5. Reranking, a recap with the design numbers</h3>
+<p>A bi-encoder (the embedding model) encodes the question and each chunk separately, so it is fast and approximate. A <strong>cross-encoder</strong> reads the question and one chunk together and outputs a relevance score, which is slower and much sharper (Day 68). The standard pattern is two stages: retrieve a generous pool (20–50) with hybrid search, rerank with the cross-encoder, and keep the top 3–5 for the prompt.</p>
+<p>The design decisions are the pool size and final k. A bigger pool raises the chance that the gold chunk is a candidate (recall of stage one), but linearly increases reranker time (a cross-encoder runs once per pair). A smaller final k cuts prompt tokens and noise but risks dropping multi-section answers. Tune both on your golden set, and measure end-to-end latency, not just quality. A reranker mainly improves <em>ranking</em> quality (MRR, precision@k), and it improves recall@5 only when the gold chunk was in the pool but ranked below 5. It cannot recover a chunk that stage one never returned. On answer quality the gain shows up as fewer distractor chunks, which usually raises faithfulness.</p>
+
+<h3>6. Metadata filtering, self-query and routing</h3>
+<p>A lot of "retrieval" is really <em>scoping</em>. If the user asks about credit cards, the debit card chunks are just noise. Metadata filters (Day 71) express that scope: product, document type, language, effective date, the user's entitlements.</p>
+<ul>
+<li><strong>Self-query.</strong> An LLM turns "FD rates for seniors updated after 2025" into a semantic query plus a structured filter (<code>doc_type = FD, effective &gt;= 2025</code>), using a schema of the allowed metadata fields. Validate the filter against that schema so the model can't invent fields.</li>
+<li><strong>Routing.</strong> Several indexes (fees, disputes, KYC, FD) and a cheap classifier or LLM picks which to search, or searches several. It's the RAG version of "pick the right tool", and it keeps each index smaller and more precise. The risk: a wrong route means zero chance of the right chunk, so route to the top two when uncertain and measure routing accuracy on its own.</li>
+<li><strong>Access control is not a retrieval trick.</strong> Entitlement filters must be enforced in the retrieval layer (pre-filter), never by asking the LLM to "only use documents the user may see".</li>
+</ul>
+
+<h3>7. Agentic RAG</h3>
+<p>Plain RAG retrieves once. <strong>Agentic RAG</strong> lets the model decide whether to retrieve, what to search for, and whether to search again after seeing the results. It can run several searches, look at a different index, or stop when it has enough. You'd build it with retrieval as a <em>tool</em> inside an agent loop (Day 76 teaches the loop).</p>
+<p>It earns its cost when questions are multi-hop ("Compare the penalty for early FD withdrawal with the fee for a loan against the same FD"), when the right index or query isn't predictable, or when results need to be verified before answering. It's overkill when questions are single-lookup (most FAQ traffic), when latency and cost budgets are tight (each loop turn is a model call plus a retrieval), or when you can get the same coverage from multi-query plus decomposition inside a fixed workflow. The honest rule: try fixed multi-query and decomposition first, and escalate to an agent only for the questions that still fail. Day 76's decision ladder is exactly this argument.</p>
+
+<h3>8. GraphRAG, in one section</h3>
+<p>Standard RAG retrieves isolated passages. It struggles with questions about a whole corpus ("What are the main themes across these 10,000 complaints?") or about relationships between entities across documents. <strong>GraphRAG</strong> extracts entities and relations with an LLM during indexing, builds a graph (often with community summaries), and answers by traversing it or by retrieving summaries. It helps with global, multi-hop and relationship-heavy questions. It costs a lot at indexing time (many LLM calls per document), is harder to update, and adds a pipeline to maintain. For a policy lookup assistant it is almost never the right first step. Know the name, the problem it solves, and the cost.</p>
+
+<h3>9. Long context vs RAG vs fine-tuning</h3>
+<div class="table-wrap"><table>
+<tr><th></th><th>Long-context (stuff everything)</th><th>RAG</th><th>Fine-tuning</th></tr>
+<tr><td>Good at</td><td>Small, stable corpora; whole-document reasoning</td><td>Large or changing knowledge; citations; per-user access</td><td>Style, format, domain vocabulary, task behaviour</td></tr>
+<tr><td>Poor at</td><td>Cost and latency at scale; middle-of-context recall</td><td>Questions needing the whole corpus; retrieval misses</td><td>Adding facts reliably; staying current; citations</td></tr>
+<tr><td>Freshness</td><td>Re-send every time</td><td>Update the index</td><td>Retrain</td></tr>
+<tr><td>Traceability</td><td>Weak</td><td>Strong (cite chunks)</td><td>None</td></tr>
+<tr><td>Cost model</td><td>Pay for the whole corpus per query</td><td>Pay for retrieved chunks per query</td><td>Training cost once, cheap inference</td></tr>
+</table></div>
+<p><strong>The cost arithmetic.</strong> Suppose input tokens cost $0.15 per million (an illustrative price; check current ones). Stuffing a 200,000-token policy library into every query costs 200,000 / 1,000,000 × 0.15 = $0.03 per query, which at 100,000 queries a day is $3,000 a day. A RAG prompt of 2,000 tokens costs $0.0003 per query, or $30 a day, 100 times less. Prompt caching can cut repeated-prefix cost and changes this picture for a small, stable corpus, but the quality and access-control points stay.</p>
+<p><strong>For a bank's policy assistant:</strong> RAG, with fine-tuning (if anything) for tone or a fixed output format. Policies change, answers must cite the clause, and different staff may see different documents. Fine-tuning a model on policy text risks memorised, out-of-date, un-citable answers. These three also combine: RAG for facts, a small fine-tune for format and refusal behaviour, long context for whole-document tasks (summarise this one 40-page policy).</p>
+
+<h3>10. Caching, freshness and re-indexing</h3>
+<ul>
+<li><strong>Caching.</strong> Cache embeddings of documents (never re-embed unchanged text), cache the retrieval results or LLM outputs for exact repeated queries, and use provider prompt caching for the long static system prompt. A <em>semantic</em> cache (return a stored answer for a "similar enough" question) is riskier: "What is the fee for an IMPS transfer of Rs 500?" and "...of Rs 50,000?" are similar and have different answers. If you use one, set a high threshold and never cache numeric or personalised answers.</li>
+<li><strong>Freshness.</strong> Every chunk carries <code>version</code> and <code>effective_date</code>. Retrieval filters to the current version (or ranks it first), and old versions are archived, not mixed in. Without this, a new fee schedule and the old one both match the question, and the model blends the numbers.</li>
+<li><strong>Re-indexing.</strong> Hash each source document. On a change, re-chunk and re-embed only that document, delete its old chunks by ID (stable chunk IDs from Day 72 make this possible), and run the golden-set regression test before serving the new index. Changing the embedding model means re-embedding everything, so build the new index alongside the old one and switch over (blue-green), instead of editing in place.</li>
+<li><strong>Deletions matter.</strong> If a document is withdrawn, its chunks must go, or the assistant will keep quoting it.</li>
+</ul>
+
+<div class="warn"><strong>Interview trap / project connection: SmartSOP and Marketing.</strong> Questions you'll face: "What did you do to improve retrieval quality, and how did you know it helped?", "Did you use reranking or hybrid search?", "How did you keep the SOP index fresh when documents changed?" Strong answers name the failure that motivated each change and the metric that moved (which you now have for P10). For Marketing (agentic RAG over public web data) add: why retrieval needed to be iterative (you couldn't know in advance which sources or searches would be needed), how you bounded the loop, and how you kept recency and reliability under control. Don't claim techniques you didn't use. Say instead "we had X; the next thing I'd measure is Y".</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Everything builds on Days 72–73 files in <code>week11/</code>: <code>rag72.py</code>, <code>golden.py</code>, <code>evalkit.py</code>. Create <code>rag74.py</code> for today's techniques and <code>ablation74.py</code> to run the comparison. Retrieval metrics need no LLM, so the ablation is cheap except for the techniques that call one.</p>
+<pre><code>pip install -U sentence-transformers rank_bm25 langchain-text-splitters</code></pre>
+
+<div class="card"><h4>Task 1: A harder test set, plus query transformation (12 min)</h4>
+<p>Your Day 73 questions share vocabulary with the policies, so they flatter retrieval. Write <code>golden_hard.py</code> with 8 vague or multi-part questions (<code>HARD</code>, same fields as <code>GOLDEN</code>, ids <code>h1…h8</code>), and <code>ALL = GOLDEN + HARD</code>. Examples: "someone else used my card, am I going to lose money?", "money was deducted twice for one purchase", "I'm 64, where do I get the best return for 8 months?". Then in <code>rag74.py</code> write <code>rrf(ranked_lists, k_rrf, top_n)</code> for N lists keyed by <code>chunk_id</code>, and three retriever factories that return Runnables: <code>make_multi_query(base, llm)</code>, <code>make_hyde(vs, llm)</code> and <code>make_decompose(base, llm)</code>. Use <code>with_structured_output</code> with a Pydantic <code>Queries</code> model for the multi-query and decompose steps.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># golden_hard.py
+from golden import GOLDEN, G, FEE, DSP, GRV, FD, KYC
+HARD = [
+ G("someone else used my card, am I going to lose money?", "vague", [DSP+"customer-liability-for-unauthorised-transactions"], [r"3 working days"],
+   "Depends on how fast you report: zero within 3 working days of the alert; the lower of the amount or Rs 10,000 within 4 to 7; case by case after."),
+ G("money was deducted twice for one purchase", "vague", [DSP+"time-limits-for-raising-a-dispute"], [r"30 days"],
+   "Raise a duplicate-charge dispute within 30 days of the statement date."),
+ G("what happens if I don't keep enough money in my account", "vague", [FEE+"charges-for-not-maintaining-the-balance"], [r"5%"],
+   "5% of the shortfall, capped at Rs 500 (metro) or Rs 300 elsewhere, per month."),
+ G("I'm 64, where do I get the best return for 8 months?", "vague", [FD+"interest-rates"], [r"6\.25"],
+   "An FD of 46 days to 1 year: senior citizen rate 6.25%."),
+ G("can I get cash against my deposit without breaking it?", "vague", [FD+"loans-against-deposits"], [r"90%"],
+   "Yes, a loan up to 90% of the deposit value."),
+ G("how long does the bank take to reply to a complaint and who do I go to if I'm unhappy?", "multi",
+   [GRV+"level-1-customer-care-and-branches", GRV+"level-2-grievance-redressal-officer"], [r"7 working days|24 hours", r"Grievance Redressal Officer|GRO"],
+   "Acknowledged in 24 hours, most resolved in 7 working days; then escalate to the GRO."),
+ G("my KYC is overdue, can I still receive my salary?", "vague", [KYC+"account-restrictions"], [r"credit"],
+   "A partial freeze allows credits but blocks debits."),
+ G("how much does it cost to send Rs 3 lakh by IMPS and how many ATM withdrawals are free?", "multi",
+   [FEE+"fund-transfers", FEE+"atm-withdrawals"], [r"Rs\.? ?15\b", r"\b5\b"],
+   "IMPS above Rs 1 lakh up to Rs 5 lakh costs Rs 15; 5 free transactions at Northwind ATMs."),
+]
+for i, g in enumerate(HARD, 1): g["id"] = f"h{i}"
+ALL = GOLDEN + HARD</code></pre>
+<pre><code># rag74.py
+import numpy as np
+from pydantic import BaseModel
+from langchain_core.documents import Document
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableLambda
+from langchain_core.vectorstores import InMemoryVectorStore
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from sentence_transformers import CrossEncoder
+
+def rrf(ranked_lists, k_rrf=60, top_n=5):
+    scores, keep = {}, {}
+    for docs in ranked_lists:
+        for rank, d in enumerate(docs, start=1):
+            cid = d.metadata["chunk_id"]
+            scores[cid] = scores.get(cid, 0.0) + 1.0 / (k_rrf + rank)
+            keep[cid] = d
+    best = sorted(scores, key=scores.get, reverse=True)[:top_n]
+    return [keep[c] for c in best]
+
+class Queries(BaseModel):
+    queries: list[str]
+
+MQ = ChatPromptTemplate.from_messages([
+    ("system", "Rewrite the customer's question as {n} different search queries for a bank policy knowledge base. "
+               "Use formal policy vocabulary (e.g. unauthorised transaction, liability, tenure, charges). "
+               "Keep every number, name and ID from the question."),
+    ("human", "{q}")])
+DECOMP = ChatPromptTemplate.from_messages([
+    ("system", "Split the question into the smallest independent sub-questions needed to answer it, each phrased "
+               "as a standalone search query. If it is already a single question, return it unchanged."),
+    ("human", "{q}")])
+
+def make_multi_query(base, llm, n=3, top_n=5):
+    gen = MQ | llm.with_structured_output(Queries)
+    def run(q):
+        qs = [q] + gen.invoke({"q": q, "n": n}).queries[:n]       # always keep the original query
+        return rrf([base.invoke(x) for x in qs], top_n=top_n)
+    return RunnableLambda(run)
+
+def make_decompose(base, llm, top_n=6):
+    gen = DECOMP | llm.with_structured_output(Queries)
+    def run(q):
+        qs = gen.invoke({"q": q}).queries or [q]
+        return rrf([base.invoke(x) for x in qs] + [base.invoke(q)], top_n=top_n)
+    return RunnableLambda(run)
+
+HYDE = ChatPromptTemplate.from_messages([
+    ("system", "Write a short passage (2-3 sentences) in the style of a bank policy document that would answer "
+               "the question. Details may be invented: it is only used for search."),
+    ("human", "{q}")])
+
+def make_hyde(vs, llm, k=5):
+    hypo = HYDE | llm | StrOutputParser()
+    return RunnableLambda(lambda q: vs.similarity_search(hypo.invoke({"q": q}), k=k))</code></pre>
+<p>Test: <code>make_multi_query(hybrid_k10, llm).invoke("money was deducted twice for one purchase")</code>. Print the generated queries once (add a <code>print(qs)</code> inside <code>run</code>) and read them. Do they keep the meaning? Where <code>base</code> comes from: <code>vs, dense, hybrid_k10 = build_retrievers(chunks, k=10)</code>, a wider candidate pool that RRF then narrows.</p></div></details></div>
+
+<div class="card"><h4>Task 2: A cross-encoder reranker stage (8 min)</h4>
+<p>Write <code>make_reranker(candidates, top_n=5, model="cross-encoder/ms-marco-MiniLM-L-6-v2")</code>. It takes a retriever that returns a pool, scores every (question, chunk) pair with <code>CrossEncoder.predict</code>, and returns the best <code>top_n</code>. Build a pipeline: hybrid with k = 20 → reranker → 5. Measure how long 38 questions take with and without it.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def make_reranker(candidates, top_n=5, model="cross-encoder/ms-marco-MiniLM-L-6-v2"):
+    ce = CrossEncoder(model)                      # downloads ~90 MB once; runs on CPU
+    def run(q):
+        docs = candidates.invoke(q)
+        scores = ce.predict([(q, d.page_content) for d in docs])
+        order = np.argsort(-scores)[:top_n]
+        return [docs[i] for i in order]
+    return RunnableLambda(run)
+
+# vs, dense, hybrid20 = build_retrievers(chunks, k=20)
+# reranked = make_reranker(hybrid20, top_n=5)</code></pre>
+<p>With only 29 chunks, a pool of 20 is about 70% of the whole corpus, so the reranker is effectively re-sorting the corpus. In a real index with 100,000 chunks the pool is 0.02% of it, and recall of the first stage becomes the limit. Time it with <code>time.perf_counter()</code> around the loop, and divide by the number of questions for per-query latency.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Parent-document retrieval, written from scratch (10 min)</h4>
+<p>Write <code>make_parent_retriever(parents, child_size=200, child_overlap=30, k_children=12, top_n=4)</code>. Split each parent (a section chunk from <code>load_and_split</code>) into children with <code>RecursiveCharacterTextSplitter</code>, prepend the parent's header line (the "title &gt; section" line) to each child so it keeps its context, and store each child with <code>parent_id</code> metadata in an <code>InMemoryVectorStore</code>. The retriever searches children, de-duplicates their parents in rank order, and returns the top <code>top_n</code> <em>parents</em>. Compare context size (<code>ctx_chars</code>) with the plain retriever.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def make_parent_retriever(parents, child_size=200, child_overlap=30, k_children=12, top_n=4):
+    emb = HuggingFaceEmbeddings(model_name="BAAI/bge-small-en-v1.5",
+                                encode_kwargs={"normalize_embeddings": True})
+    splitter = RecursiveCharacterTextSplitter(chunk_size=child_size, chunk_overlap=child_overlap)
+    children = []
+    for p in parents:
+        header = p.page_content.split("\n", 1)[0]               # "title &gt; section"
+        for j, text in enumerate(splitter.split_text(p.page_content)):
+            text = text if text.startswith(header) else header + "\n" + text
+            children.append(Document(page_content=text, metadata={
+                **p.metadata, "parent_id": p.metadata["chunk_id"],
+                "chunk_id": f"{p.metadata['chunk_id']}~c{j}"}))
+    cvs = InMemoryVectorStore.from_documents(children, emb)
+    by_id = {p.metadata["chunk_id"]: p for p in parents}
+
+    def run(q):
+        order = []
+        for h in cvs.similarity_search(q, k=k_children):          # best child first
+            pid = h.metadata["parent_id"]
+            if pid not in order:
+                order.append(pid)
+        return [by_id[i] for i in order[:top_n]]
+    return RunnableLambda(run)
+
+# parent = make_parent_retriever(chunks)</code></pre>
+<p>The retriever returns parents (with their original <code>chunk_id</code>), so <code>section_of</code> and the Day 73 metrics work unchanged. Expect small differences on this corpus because the parents are already short sections. The point is to see the mechanism, and to see that <code>ctx_chars</code> rises relative to returning children. If you want to see a real effect, rebuild with <code>load_and_split(chunk_size=3000)</code> so parents are very large and compare.</p></div></details></div>
+
+<div class="card"><h4>Task 4: The ablation table (15 min)</h4>
+<p>Build the variants and evaluate each with <code>retrieval_eval(..., ALL, k=5)</code> from Day 73. Print a table with recall, hit, MRR and average context characters, overall and for the <code>HARD</code> subset only. Then add a combined pipeline: multi-query → hybrid pool (k = 15) → cross-encoder → top 5. Finally run <code>generation_eval</code> from Day 73 on the baseline and the best variant, and write in your notes <em>which change moved which metric</em>, and which failure labels shrank.</p>
+<pre><code>variants = {
+  "A dense (k=5)":            ...,
+  "B hybrid (k=5)":           ...,
+  "C hybrid + multi-query":   ...,
+  "D hybrid + HyDE":          ...,
+  "E hybrid20 + rerank":      ...,
+  "F hybrid + parent-doc":    ...,
+  "G multi-query + rerank":   ...,
+}</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code># ablation74.py
+import pandas as pd
+from golden_hard import ALL, HARD
+from rag72 import load_and_split, build_retrievers
+from evalkit import retrieval_eval, get_llm
+from rag74 import make_multi_query, make_hyde, make_reranker, make_parent_retriever
+from langchain_core.runnables import RunnableLambda
+
+chunks = load_and_split()
+llm = get_llm()
+vs, dense5, hybrid5 = build_retrievers(chunks, k=5)
+_, _, hybrid10 = build_retrievers(chunks, k=10)
+_, _, hybrid15 = build_retrievers(chunks, k=15)
+_, _, hybrid20 = build_retrievers(chunks, k=20)
+
+variants = {
+  "A dense (k=5)":          dense5,
+  "B hybrid (k=5)":         hybrid5,
+  "C hybrid + multi-query": make_multi_query(hybrid10, llm, top_n=5),
+  "D hybrid + HyDE":        make_hyde(vs, llm, k=5),
+  "E hybrid20 + rerank":    make_reranker(hybrid20, top_n=5),
+  "F hybrid + parent-doc":  make_parent_retriever(chunks, top_n=4),
+  "G multi-query + rerank": make_reranker(make_multi_query(hybrid15, llm, top_n=15), top_n=5),
+}
+
+HARD_IDS = {g["id"] for g in HARD}
+rows = []
+for name, r in variants.items():
+    s, df = retrieval_eval(lambda q: r.invoke(q), ALL, k=5)
+    hard = df[df.id.isin(HARD_IDS)]
+    rows.append(dict(variant=name, recall=s["recall"], hit=s["hit"], mrr=s["rr"], ctx_chars=round(s["ctx_chars"]),
+                     hard_recall=hard.recall.mean(), hard_mrr=hard.rr.mean()))
+print(pd.DataFrame(rows).round(3).to_string(index=False))</code></pre>
+<p>Then the generation comparison on the baseline and your best variant:</p>
+<pre><code>from rag72 import make_rag_chain
+from evalkit import generation_eval, diagnose
+judge = get_llm()
+for name in ["B hybrid (k=5)", "G multi-query + rerank"]:
+    gdf = generation_eval(make_rag_chain(variants[name], get_llm()), ALL, judge)
+    gdf["failure"] = gdf.apply(diagnose, axis=1)
+    print(name, gdf.verdict.value_counts().to_dict(), round(gdf.faith.mean(), 3))
+    print(gdf.failure.value_counts().to_dict())</code></pre>
+<p>(Add <code>diagnose</code> from Day 73 Task 4 to <code>evalkit.py</code> if you kept it in a notebook.) <strong>How to read the table:</strong> multi-query and HyDE should move <code>hard_recall</code> more than overall recall, because the original questions already match well. The reranker should move MRR and, via fewer distractors, faithfulness, without much change in recall. Parent-document changes <code>ctx_chars</code> and the "incomplete" label. Record your real numbers in a table like the one in your README tomorrow. If a technique doesn't move any metric, drop it. That's an acceptable result and a good interview story.</p></div></details></div>
+
+<div class="card"><h4>Task 5 (optional, 5 min): Freshness with a metadata filter</h4>
+<p>Create a second, <em>older</em> copy of the fixed-deposit chunks with <code>effective="1 April 2025"</code> and a different 2-year rate (say 6.80%). Add both versions to one <code>InMemoryVectorStore</code>. Ask "What is the 2-year FD rate?" with no filter and see what comes back. Then add a filter so that only the most recent <code>effective</code> date per source is used.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import copy
+from datetime import datetime
+
+old = []
+for d in chunks:
+    if d.metadata["source"] == "fixed_deposits":
+        o = copy.deepcopy(d)
+        o.metadata["effective"] = "1 April 2025"
+        o.metadata["chunk_id"] += "~old"
+        o.page_content = o.page_content.replace("7.00%", "6.80%")
+        old.append(o)
+
+emb = HuggingFaceEmbeddings(model_name="BAAI/bge-small-en-v1.5", encode_kwargs={"normalize_embeddings": True})
+both = InMemoryVectorStore.from_documents(chunks + old, emb)
+
+parse = lambda s: datetime.strptime(s, "%d %B %Y")
+latest = {}
+for d in chunks + old:
+    s = d.metadata["source"]; latest[s] = max(latest.get(s, parse(d.metadata["effective"])), parse(d.metadata["effective"]))
+is_current = lambda d: parse(d.metadata["effective"]) == latest[d.metadata["source"]]
+
+q = "What is the 2-year FD rate?"
+print([d.metadata["chunk_id"] for d in both.similarity_search(q, k=4)])                    # both versions appear
+print([d.metadata["chunk_id"] for d in both.similarity_search(q, k=4, filter=is_current)]) # current only</code></pre>
+<p>Without the filter the old and new rate chunks are near-identical and both appear, so the model sees two rates for the same question. In production, do this with a vector database's native pre-filter on <code>is_current</code> or <code>effective_date</code>, and archive old versions.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "Failure → fix: vague query, answer spans sections, right doc wrong chunk, multi-part question." (2) "RRF formula and what k=60 does." (3) "Parent-document retrieval: what it gains and what it costs."</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. What is HyDE and when does it help?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>HyDE stands for Hypothetical Document Embeddings. Instead of embedding the user's short question, I ask an LLM to write a plausible answer passage and embed that. A passage in the style of the documents lands closer to the real passage in embedding space than a terse question does. The invented facts don't matter, since the text is only used for search and never shown. It helps when queries are short or phrased very differently from formal documents, and when the corpus is long-form. It hurts when the model has no domain knowledge and writes plausible nonsense that drifts away from the right area, when queries contain exact identifiers that must be preserved (hybrid search handles those better), and it adds an LLM call to every query. I'd test it against multi-query and plain hybrid on a golden set before adopting it.</p></div></details></div>
+
+<div class="q"><strong>2. RAG vs long-context models: how do you decide?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>For a small, stable set of documents, long context is simpler and worth trying first. RAG wins at scale on four axes: cost and latency (every extra input token is paid on every query; 200k tokens versus 2k is about 100× the input cost), quality (models use the middle of very long contexts less reliably, so selecting evidence still helps), access control and freshness (retrieval can filter by permissions and version per query), and traceability (citing specific chunks). In practice I combine them: use retrieval to choose which sections matter, then send whole sections with a generous window. And I settle it empirically, with the golden set measuring both on quality, cost and latency.</p></div></details></div>
+
+<div class="q"><strong>3. RAG vs fine-tuning for a bank's policy assistant?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>RAG. Policies change often, answers need to cite the clause, different users may be entitled to different documents, and a regulator may ask where an answer came from. All of that needs retrieval at query time. Fine-tuning is poor at adding facts reliably (the model may blend or memorise old values), can't cite, and needs retraining to update. I'd use fine-tuning only for behaviour: a consistent tone, a strict output format, or a reliable abstain pattern, ideally after measuring that prompting isn't enough. The two combine well: a small fine-tune for format and refusal behaviour, RAG for the facts.</p></div></details></div>
+
+<div class="q"><strong>4. Which advanced RAG technique would you reach for first, and how would you decide?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I wouldn't pick by name. I'd run the golden-set eval, label the failures, and take the biggest bucket. Misses on exact terms mean hybrid search. Vague questions missing means multi-query or HyDE. Right document but the wrong chunk first means a reranker. Multi-part questions failing means decomposition. Answers that are incomplete because chunks are too small means parent-document retrieval. Then I re-run and keep the change only if the targeted metric moves enough to be worth its latency and complexity. I'd also track cost per query, since many of these multiply LLM or reranker calls.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) What did you do to improve retrieval in SmartSOP, and how did you know it helped?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>The specific techniques you actually used (chunking changes, hybrid search, reranking, metadata filters), each tied to the problem you saw that motivated it.</li>
+<li>The evidence: what you measured before and after (even informal user feedback or spot checks), stated honestly with the sample size.</li>
+<li>If the evidence was informal, say so and describe the ablation you now know how to run: the P10 table (baseline → hybrid → rerank → multi-query / parent-document) with recall@5, MRR and faithfulness, plus cost and latency.</li>
+<li>What you'd try next and why, and what you chose not to do (e.g., GraphRAG for a lookup use case) and why.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Scenario</span> Map each failure to a fix: (a) vague user queries; (b) the answer spans 2 sections; (c) right document, wrong chunk; (d) multi-part questions.
+<details><summary>Answer</summary><div class="answer"><strong>(a)</strong> Query rewriting, multi-query or HyDE: the question and the documents use different words. <strong>(b)</strong> Retrieve a larger candidate pool and rerank (so both sections reach the top 5), multi-query to pull different sections, or parent-document if the two parts live in neighbouring text. <strong>(c)</strong> A cross-encoder reranker, and contextual chunk headers so chunks carry their own context; also check chunk size. <strong>(d)</strong> Decomposition into sub-questions, retrieve for each, merge, answer once. Then measure: (a) recall on vague questions, (b) recall on multi-section questions, (c) MRR, (d) recall and "incomplete" labels.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does parent-document retrieval trade off?
+<details><summary>Answer</summary><div class="answer">It trades <strong>extra structure and larger prompts</strong> for <strong>precise matching plus full context</strong>. Small children give sharp embeddings; the parent supplies the surrounding rules so the answer isn't fragmentary. Costs: two stores or links to maintain, more tokens sent per hit (parents are bigger), and the risk of noise if parents are too large. The gain is largest when answers need surrounding context and chunks are otherwise too small to stand alone.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> When is agentic RAG overkill?
+<details><summary>Answer</summary><div class="answer">When questions are single-lookup (most FAQ traffic), when latency or cost budgets are tight (each loop turn is another model call and retrieval), when a fixed workflow of multi-query plus decomposition already gets the recall you need, or when predictability and auditability matter more than flexibility. Use it for multi-hop, open-ended questions where the next search depends on what the last one found, and consider it only for the questions that still fail with a fixed pipeline.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write an RRF fusion function for N ranked lists.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>def rrf(ranked_lists, k=60, top_n=5):
+    scores = {}
+    for lst in ranked_lists:                       # each list is best-first
+        for rank, doc_id in enumerate(lst, start=1):
+            scores[doc_id] = scores.get(doc_id, 0.0) + 1.0 / (k + rank)
+    return sorted(scores, key=scores.get, reverse=True)[:top_n]
+
+print(rrf([["a", "b", "c"], ["b", "c", "a"], ["d", "b", "a"]]))   # ['b', 'a', 'c', 'd']</code></pre>
+b = 1/62 + 1/61 + 1/62 = 0.04865; a = 1/61 + 1/63 + 1/63 = 0.04814; c = 1/63 + 1/62 = 0.03200; d = 1/61 = 0.01639 (rank 1 in one list only, but 1/(60+1)). Ranks are 1-based, which matters: a 0-based bug changes scores slightly and can reorder close ties.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> L1 = [d1, d2, d3, d4], L2 = [d3, d1, d5]. Compute the RRF score (k = 60) of d1 and d3 and give the final order.
+<details><summary>Answer</summary><div class="answer">d1 = 1/61 + 1/62 = 0.03252. d3 = 1/63 + 1/61 = 0.03227. d2 = 1/62 = 0.01613; d5 = 1/63 = 0.01587; d4 = 1/64 = 0.01562. Order: d1, d3, d2, d5, d4. d1 beats d3 because rank 1 + rank 2 is worth slightly more than rank 3 + rank 1 (the sum of reciprocals favours consistently high ranks).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> You retrieve 12 child chunks of about 60 tokens from 3 distinct parent sections of about 250 tokens each. How many tokens do you send with (i) the 12 children, (ii) the 3 parents? And at $0.15 per million input tokens and 100,000 queries a day, what do 200,000-token stuffing and 2,000-token RAG prompts cost per day?
+<details><summary>Answer</summary><div class="answer">(i) 12 × 60 = 720 tokens. (ii) 3 × 250 = 750 tokens, about the same amount, but coherent and de-duplicated. Stuffing: 200,000 / 1,000,000 × 0.15 = $0.03 per query × 100,000 = $3,000 a day. RAG: 2,000 / 1,000,000 × 0.15 = $0.0003 × 100,000 = $30 a day. 100× difference (prices are illustrative; the ratio is what matters).</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Adding a cross-encoder reranker lifts MRR from 0.62 to 0.78 and answer correctness by 4 points, but p95 latency goes from 1.8 s to 3.1 s against a 3 s SLA. What do you do?
+<details><summary>Answer</summary><div class="answer">The quality gain is real, so first reduce the cost, not the benefit. Shrink the candidate pool (50 → 20 candidates) and check what recall it costs; use a smaller or distilled reranker, or run it on GPU or batch it; truncate chunks to what the reranker needs; run retrieval and any query rewriting in parallel; stream the answer so perceived latency drops. Measure each change on the golden set and in p95 latency. If it still misses the SLA, rerank only when the first-stage scores are ambiguous (a cheap confidence gate), or renegotiate the SLA with the business using the quality number as evidence.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> HyDE lowers recall on your "lookup" questions ("What is the Form 60 requirement?") but raises it on vague ones. Why, and what do you do?
+<details><summary>Answer</summary><div class="answer">For precise lookups the original question already contains the exact tokens, and the hypothetical passage may rephrase or drift from them (it may omit "Form 60" or add invented terms), so the embedding moves away from the right chunk. For vague questions the hypothetical passage adds the vocabulary the question lacked. Fix: don't replace the query; <em>fuse</em> original and HyDE results with RRF, or route (use HyDE only for questions a cheap classifier marks vague). Measure per question type, which is why Day 73 tags them.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> The assistant gives the old 6.80% FD rate for a 2-year deposit after the policy was updated to 7.00%. List the likely causes and the fixes.
+<details><summary>Answer</summary><div class="answer">Likely: both versions are in the index and both match; or re-indexing didn't delete the old chunks (stable IDs missing); or a cache is serving a stored answer. Fixes: store <code>version</code> and <code>effective_date</code> on every chunk and filter to the current version at retrieval (pre-filter); on document change re-chunk and replace by ID and remove deleted documents; invalidate caches tied to that document; add a golden-set question for the changed fact so the regression suite fails if the old rate returns; and show the policy version in the citation so staff can spot staleness.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://arxiv.org/abs/2212.10496">Gao et al., Precise Zero-Shot Dense Retrieval without Relevance Labels (HyDE)</a> <span class="src">(abstract and the method figure)</span></li>
+<li><a href="https://www.anthropic.com/news/contextual-retrieval">Anthropic: Introducing Contextual Retrieval</a> <span class="src">(the chunk-context prompt and the failure-rate results with BM25 and reranking)</span></li>
+<li><a href="https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf">Cormack et al., Reciprocal Rank Fusion outperforms Condorcet and individual rank learning methods</a> <span class="src">(the two-page paper behind RRF)</span></li>
+<li><a href="https://arxiv.org/abs/2404.16130">Edge et al., From Local to Global: A Graph RAG Approach to Query-Focused Summarization</a> <span class="src">(abstract and introduction: the problem GraphRAG solves)</span></li>
+<li><a href="https://www.sbert.net/examples/applications/cross-encoder/README.html">Sentence-Transformers: Cross-Encoders</a> <span class="src">(retrieve and re-rank pattern, and the model list)</span></li>
+<li><a href="https://python.langchain.com/docs/concepts/retrievers/">LangChain: Retrievers (concepts)</a> <span class="src">(what a retriever interface requires, so you can wrap your own)</span></li>
+</ul>
+
+<div class="pager"><a href="day-73.html">← Day 73: RAG evaluation &amp; debugging</a><a href="day-75.html">Day 75: Project 10: Evaluated RAG + SmartSOP defense →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 74 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

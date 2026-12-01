@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 8 · Probability, conditional probability &amp; Bayes</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-09.html">Day 9 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 2 · Probability &amp; statistics · Week 2</p>
+<h1>Day 8: Probability, conditional probability &amp; Bayes</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Probability</span><span class="pill">Links to: precision, fraud alerts, Artemis rare classes</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="8"> Mark Day 8 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: events, joint/marginal/conditional, independence, total probability, Bayes, base rates</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: flashcards from Week 1 (cosine, eigenvectors, gradient descent)</td></tr>
+<tr><td>45 min</td><td>Read the 7 sections below. Redo every worked example on paper before reading the solution line.</td></tr>
+<tr><td>35 min</td><td>Practice tasks 1–4: simulations in a notebook</td></tr>
+<tr><td>15 min</td><td>Interview questions out loud, then the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>The difference between joint, marginal, and conditional probability, using a 2×2 table.</li>
+<li>Why P(A|B) and P(B|A) are different numbers, and how Bayes' theorem converts one into the other.</li>
+<li>Why a "99%-accurate" fraud test can be wrong about 91% of the time it fires (the base-rate fallacy), and how this is exactly the precision of a classifier.</li>
+<li>The difference between independent and mutually exclusive events.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Sample spaces, events, and the three rules everything rests on</h3>
+<p>Probability starts with an <strong>experiment</strong>: something with an uncertain outcome. Rolling a die, a customer deciding whether to repay a loan, a transaction turning out to be fraud or legitimate.</p>
+<ul>
+<li>The <strong>sample space</strong> Ω is the set of all possible outcomes. For one die, Ω = {1, 2, 3, 4, 5, 6}. For two dice, Ω has 36 ordered pairs like (2, 6).</li>
+<li>An <strong>event</strong> is a subset of outcomes you care about. "The sum is 8" is the event {(2,6), (3,5), (4,4), (5,3), (6,2)}.</li>
+<li>A <strong>probability</strong> P assigns a number from 0 to 1 to each event.</li>
+</ul>
+<p>When all outcomes are equally likely, probability is just counting: P(sum = 8) = 5/36 ≈ 0.139. Most real problems (fraud, default) don't have equally likely outcomes, so we estimate probabilities from data as frequencies.</p>
+<p>Three rules follow from the axioms, and you'll use them constantly:</p>
+<div class="formula">Complement:   P(not A) = 1 − P(A)
+Union:        P(A or B) = P(A) + P(B) − P(A and B)
+Bounds:       0 ≤ P(A) ≤ 1,   P(Ω) = 1</div>
+<p>The union rule subtracts P(A and B) because outcomes in both events would otherwise be counted twice. <strong>Worked example:</strong> 30% of card customers have a personal loan, 20% have a credit card overdraft, and 8% have both. P(loan or overdraft) = 0.30 + 0.20 − 0.08 = 0.42.</p>
+<div class="tip"><strong>The complement trick:</strong> "at least one" questions are almost always easier as 1 − P(none). The probability that at least one of 5 independent alerts fires, each with probability 0.1, is 1 − 0.9⁵ = 0.41. Adding 0.1 five times gives 0.5, which is wrong because it double-counts overlaps.</div>
+
+<h3>2. Joint, marginal, and conditional probability</h3>
+<p>The cleanest way to see these three ideas is a contingency table. Suppose a bank reviews 10,000 card transactions:</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Fraud</th><th>Legit</th><th>Row total</th></tr>
+<tr><td>International</td><td>20</td><td>980</td><td>1,000</td></tr>
+<tr><td>Domestic</td><td>30</td><td>8,970</td><td>9,000</td></tr>
+<tr><td>Column total</td><td>50</td><td>9,950</td><td>10,000</td></tr>
+</table></div>
+<ul>
+<li><strong>Joint probability</strong> P(A and B), also written P(A, B) or P(A ∩ B): both things happen. P(international and fraud) = 20/10,000 = 0.002. It's one inner cell divided by the grand total.</li>
+<li><strong>Marginal probability</strong> P(A): one variable, ignoring the other. P(fraud) = 50/10,000 = 0.005. It's a row or column total (the "margin" of the table, hence the name) divided by the grand total.</li>
+<li><strong>Conditional probability</strong> P(A | B), read "A given B": we restrict attention to the rows (or columns) where B is true, and ask how often A happens there.</li>
+</ul>
+<div class="formula">P(A | B) = P(A and B) / P(B)          (defined when P(B) &gt; 0)</div>
+<p>From the table:</p>
+<div class="formula">P(fraud | international) = 20 / 1,000  = 0.020     (2%)
+P(fraud | domestic)      = 30 / 9,000  ≈ 0.0033    (0.33%)
+P(international | fraud) = 20 / 50     = 0.40      (40%)</div>
+<p>Look at the last two lines. "Given fraud, how likely is international?" (40%) is a completely different question from "given international, how likely is fraud?" (2%). Conditioning changes the <em>denominator</em>: the group you're looking inside. This confusion, called the <strong>inverse fallacy</strong> or "confusion of the inverse", is behind most probability mistakes in business conversations.</p>
+<p>Rearranging the definition gives the <strong>multiplication rule</strong>, which builds joint probabilities step by step:</p>
+<div class="formula">P(A and B) = P(A | B) · P(B) = P(B | A) · P(A)</div>
+<p>Check: P(fraud | intl) · P(intl) = 0.02 × 0.10 = 0.002 ✓.</p>
+<div class="note"><strong>In ML language:</strong> a classifier that outputs a probability is estimating a conditional probability, P(y = 1 | x). Logistic regression, XGBoost with <code>predict_proba</code>, and a softmax over Banking77 intents all model "probability of the label <em>given</em> these features". Precision is P(actually positive | predicted positive). Recall is P(predicted positive | actually positive). They're inverse conditionals of each other, which is why they can be wildly different.</div>
+
+<h3>3. Independence vs mutually exclusive</h3>
+<p>Two events are <strong>independent</strong> if knowing one happened tells you nothing about the other:</p>
+<div class="formula">A, B independent  ⇔  P(A | B) = P(A)  ⇔  P(A and B) = P(A) · P(B)</div>
+<p>In the table, is "international" independent of "fraud"? If it were, P(intl and fraud) would be P(intl) · P(fraud) = 0.10 × 0.005 = 0.0005. The actual value is 0.002, four times larger. So they're dependent: international transactions are riskier. That dependence is exactly what makes "is_international" a useful fraud feature. A feature that is independent of the label is useless on its own.</p>
+<p>Two events are <strong>mutually exclusive</strong> (disjoint) if they can't both happen: P(A and B) = 0. "This loan defaulted" and "this loan was repaid in full" are mutually exclusive.</p>
+<p>People confuse these two constantly, but they're almost opposites. If A and B are mutually exclusive and both have positive probability, then knowing A happened tells you B definitely did <em>not</em> happen. That's maximal dependence. Formally, P(A)·P(B) &gt; 0 but P(A and B) = 0, so the product rule fails.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Independent</th><th>Mutually exclusive</th></tr>
+<tr><td>Definition</td><td>P(A and B) = P(A)·P(B)</td><td>P(A and B) = 0</td></tr>
+<tr><td>Knowing A happened…</td><td>doesn't change P(B)</td><td>makes P(B) = 0</td></tr>
+<tr><td>Picture (Venn)</td><td>Circles overlap, in proportion</td><td>Circles don't touch</td></tr>
+<tr><td>Example</td><td>Two different customers' coin-flip-like events (roughly)</td><td>"Approved" vs "rejected" for the same application</td></tr>
+<tr><td>Can both hold?</td><td colspan="2">Only if at least one event has probability 0</td></tr>
+</table></div>
+<div class="warn"><strong>Interview trap: independence assumptions hide in models.</strong> Naive Bayes (Day 29) assumes features are independent given the class. Multiplying probabilities of "independent" alerts assumes the alerts don't share a cause. Two fraud rules that both fire on "new device + high amount" are not independent, so their combined evidence is weaker than the product suggests. When you multiply probabilities, say out loud that you're assuming independence and whether it's plausible.</div>
+
+<h3>4. The law of total probability</h3>
+<p>Sometimes you know the conditional probabilities within groups and need the overall probability. If the groups B₁, B₂, …, Bₖ split the population into non-overlapping pieces that cover everything (a <strong>partition</strong>), then:</p>
+<div class="formula">P(A) = Σᵢ P(A | Bᵢ) · P(Bᵢ)</div>
+<p>It's a weighted average of the group rates, weighted by group size.</p>
+<p><strong>Worked example (loan book).</strong> A lender's borrowers are 60% salaried (default rate 2%), 30% self-employed (5%), and 10% students (8%).</p>
+<div class="formula">P(default) = 0.60·0.02 + 0.30·0.05 + 0.10·0.08
+           = 0.012 + 0.015 + 0.008
+           = 0.035   (3.5%)</div>
+<p>Now flip it with Bayes. Given that a borrower defaulted, how likely is it they were a student?</p>
+<div class="formula">P(student | default) = P(default | student)·P(student) / P(default)
+                     = 0.008 / 0.035 ≈ 0.229</div>
+<p>Students are 10% of borrowers but about 23% of defaults. That's useful for portfolio reporting, and it's the same calculation as the fraud problem below.</p>
+<div class="tip"><strong>Why this matters for A/B tests (Day 14):</strong> the overall conversion rate is a weighted average of segment rates. If one arm of an experiment ends up with a different segment mix, the overall rate can move even when no segment's rate changes. That's Simpson's paradox, and you'll plant one on purpose in Project 1.</div>
+
+<h3>5. Bayes' theorem: prior, likelihood, posterior</h3>
+<p>Bayes' theorem is just the multiplication rule written twice and divided:</p>
+<div class="formula">P(H | E) = P(E | H) · P(H) / P(E)
+
+posterior = likelihood × prior / evidence
+
+where  P(E) = P(E | H)·P(H) + P(E | not H)·P(not H)     (law of total probability)</div>
+<ul>
+<li><strong>H</strong> is a hypothesis ("this transaction is fraud"). <strong>E</strong> is evidence ("the detector flagged it").</li>
+<li><strong>Prior</strong> P(H): what you believed before seeing the evidence. Here, the base rate of fraud.</li>
+<li><strong>Likelihood</strong> P(E | H): how probable the evidence is if the hypothesis is true. Here, the detector's sensitivity (recall).</li>
+<li><strong>Evidence</strong> P(E): how probable the evidence is overall, across all hypotheses. It normalizes the answer so probabilities sum to 1.</li>
+<li><strong>Posterior</strong> P(H | E): your updated belief after the evidence.</li>
+</ul>
+<p><strong>Intuition.</strong> Evidence doesn't replace your prior; it <em>reweights</em> it. If an event is rare, it takes strong evidence to make it likely.</p>
+
+<h4>The classic fraud-test problem, fully worked</h4>
+<p>Fraud prevalence is 0.1%. A detector catches 99% of fraud (sensitivity = 0.99) and wrongly flags 1% of legitimate transactions (false-positive rate = 0.01). A transaction is flagged. What's the probability it's fraud?</p>
+<div class="formula">Prior:        P(F)       = 0.001         P(not F) = 0.999
+Likelihoods:  P(flag | F) = 0.99         P(flag | not F) = 0.01
+
+P(flag) = 0.99 × 0.001 + 0.01 × 0.999
+        = 0.00099 + 0.00999
+        = 0.01098
+
+P(F | flag) = 0.00099 / 0.01098 ≈ 0.0902      (about 9%)</div>
+<p>About 91% of flags are false alarms, from a "99% accurate" detector.</p>
+
+<h4>The natural-frequency picture (the way to explain it to a business audience)</h4>
+<p>Imagine 1,000,000 transactions:</p>
+<div class="formula">1,000,000 transactions
+├── 1,000 fraud          → 99% flagged  →    990 true alerts
+└── 999,000 legitimate   →  1% flagged  →  9,990 false alerts
+
+Total flagged = 10,980.   Fraud among flagged = 990 / 10,980 ≈ 9.0%</div>
+<p>The false alarms win because 1% of a huge number (999,000) is bigger than 99% of a small number (1,000). Draw this tree in an interview. It makes the point land in 20 seconds.</p>
+
+<h4>Odds form: a quick mental shortcut</h4>
+<p>Bayes is simplest in <strong>odds</strong> (odds = p / (1 − p)):</p>
+<div class="formula">posterior odds = prior odds × likelihood ratio
+likelihood ratio LR = P(E | H) / P(E | not H)
+
+Fraud example: prior odds = 0.001/0.999 = 1/999
+               LR = 0.99 / 0.01 = 99
+               posterior odds = 99/999 ≈ 0.0991  →  p = 0.0991/1.0991 ≈ 0.090</div>
+<p>This form shows why rare events need strong evidence: an LR of 99 only moves odds from 1:999 to roughly 1:10. It also connects to logistic regression (Day 18), where the model is additive in <em>log-odds</em>: each feature adds its log-likelihood-ratio-like contribution.</p>
+
+<h4>Sequential updating</h4>
+<p>Yesterday's posterior is today's prior. If a flagged transaction goes through a <em>second</em>, independent detector with the same characteristics and is flagged again:</p>
+<div class="formula">new prior = 0.0902
+P(F | 2 flags) = 0.99·0.0902 / (0.99·0.0902 + 0.01·0.9098) ≈ 0.9075</div>
+<p>Two flags take you from 9% to about 91%. This is the logic behind two-stage fraud systems: a cheap high-recall screen, then an expensive high-precision check. The catch is the word "independent": two models trained on the same features make correlated mistakes, so the real gain is smaller.</p>
+
+<h3>6. Base rates, the base-rate fallacy, and precision</h3>
+<p>The <strong>base-rate fallacy</strong> is ignoring the prior and reading P(flag | fraud) = 99% as if it were P(fraud | flag). Translate the fraud problem into classifier language:</p>
+<div class="table-wrap"><table>
+<tr><th>Bayes term</th><th>Classifier term</th><th>Value above</th></tr>
+<tr><td>P(F), the prior</td><td>Prevalence / class balance</td><td>0.1%</td></tr>
+<tr><td>P(flag | F)</td><td>Recall (sensitivity, TPR)</td><td>99%</td></tr>
+<tr><td>P(flag | not F)</td><td>False-positive rate (1 − specificity)</td><td>1%</td></tr>
+<tr><td>P(F | flag), the posterior</td><td><strong>Precision</strong> (PPV)</td><td>9%</td></tr>
+</table></div>
+<p>So <strong>precision = Bayes' posterior</strong>. Recall and FPR are properties of the model. Precision also depends on the prevalence of the population you deploy on. Keep the detector fixed and change only the prevalence:</p>
+<div class="table-wrap"><table>
+<tr><th>Prevalence</th><th>Precision with recall 99%, FPR 1%</th></tr>
+<tr><td>0.1%</td><td>9.0%</td></tr>
+<tr><td>1%</td><td>50.0%</td></tr>
+<tr><td>5%</td><td>83.9%</td></tr>
+</table></div>
+<p>Practical consequences:</p>
+<ul>
+<li><strong>Accuracy is meaningless for rare events.</strong> "Always predict legit" scores 99.9% accuracy at 0.1% prevalence and catches nothing.</li>
+<li><strong>Precision measured on a balanced or oversampled test set is inflated.</strong> If you evaluated on a 50/50 sample, precision would look great and collapse in production.</li>
+<li><strong>Precision drifts when prevalence drifts</strong>, even if the model is unchanged. A fraud wave raises precision; a quiet month lowers it.</li>
+<li>That's why fraud teams talk about <strong>PR-AUC</strong> and <strong>alerts per day at a fixed analyst capacity</strong> (Days 19 and 27), not accuracy or ROC-AUC alone.</li>
+</ul>
+<div class="warn"><strong>Project connection: Artemis rare classes.</strong> Your Artemis email classifier reported around 80% precision/recall. An interviewer may ask:
+<ul>
+<li>Was that macro or weighted across classes? For a rare category (say 0.5% of emails), even a good per-class FPR can give low precision, by exactly this Bayes argument.</li>
+<li>Was the evaluation set drawn from the same class distribution as live email traffic? If you balanced or filtered it, production precision on rare classes will differ.</li>
+<li>If the label mix changes (a product incident causes a flood of one category), what happens to per-class precision without retraining?</li>
+</ul>
+A strong answer names the prevalence, says how the test set was sampled, and reports per-class precision for the rare classes.</div>
+
+<h3>7. Common pitfalls, in one place</h3>
+<ul>
+<li><strong>Confusing P(A|B) with P(B|A).</strong> "Most frauds are international" (P(intl | fraud) = 40%) does not mean "most international transactions are fraud" (P(fraud | intl) = 2%).</li>
+<li><strong>Multiplying probabilities that aren't independent.</strong> Correlated signals give less combined evidence than the product suggests.</li>
+<li><strong>Adding probabilities of events that overlap.</strong> Use the union rule or the complement.</li>
+<li><strong>Using the wrong prior.</strong> The prior is the prevalence <em>in the population you'll actually score</em>. Rules that pre-filter traffic change it. If a rule engine sends only risky-looking transactions to the model, prevalence in that stream might be 2%, not 0.1%.</li>
+<li><strong>The prosecutor's fallacy.</strong> "The chance an innocent customer matches this pattern is 1 in 10,000, so this customer is guilty with 99.99% probability." Wrong: with 10 million customers, about 1,000 innocent ones match.</li>
+</ul>
+<div class="note"><strong>The birthday problem (you'll simulate it).</strong> In a room of 23 people, P(at least two share a birthday) ≈ 0.507. It's the complement trick: P(all different) = (365/365)·(364/365)·…·(343/365). It feels too high because you think about matches with <em>you</em>, but there are 23·22/2 = 253 pairs. The same "many pairs" effect is why hash collisions and duplicate-detection false matches happen sooner than people expect.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week02/day08_probability.ipynb</code>. Only NumPy, pandas, and matplotlib are needed.</p>
+
+<div class="card"><h4>Task 1: Monte-Carlo the fraud test (15 min)</h4>
+<p>Simulate 1,000,000 transactions with 0.1% fraud, a detector with 99% recall and a 1% false-positive rate. Estimate P(fraud | flagged) and compare with the Bayes answer, 0.0902.</p>
+<pre><code>import numpy as np
+rng = np.random.default_rng(42)
+N = 1_000_000
+prevalence, recall, fpr = 0.001, 0.99, 0.01
+
+is_fraud = rng.random(N) &lt; prevalence
+# flagged depends on is_fraud: use recall for fraud rows, fpr for legit rows
+flagged = ...
+
+print("frauds:", is_fraud.sum(), " flags:", flagged.sum())
+print("P(fraud | flagged) ≈", ...)
+print("Bayes:", prevalence*recall / (prevalence*recall + (1-prevalence)*fpr))</code></pre>
+<p><strong>Expect:</strong> about 1,000 frauds, about 11,000 flags, and an estimate within about ±0.01 of 0.090 (it changes with the seed because only about 1,000 frauds exist). Rerun with N = 10,000,000 and watch it tighten.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>u = rng.random(N)
+flagged = np.where(is_fraud, u &lt; recall, u &lt; fpr)
+print("P(fraud | flagged) ≈", is_fraud[flagged].mean())</code></pre>
+<p><code>is_fraud[flagged]</code> keeps only flagged rows. Its mean is the fraction of those that are fraud: the empirical precision. That's the "restrict to the condition, then count" definition of conditional probability.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Precision vs prevalence curve (10 min)</h4>
+<p>Keep recall = 0.99 and FPR = 0.01. For prevalence from 0.0001 to 0.5 (log-spaced), compute precision with Bayes and plot it on a log x-axis. Mark 0.1%, 1%, and 5%.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import matplotlib.pyplot as plt
+prev = np.logspace(-4, np.log10(0.5), 200)
+precision = prev*recall / (prev*recall + (1-prev)*fpr)
+plt.semilogx(prev, precision)
+for p in (0.001, 0.01, 0.05):
+    pr = p*recall / (p*recall + (1-p)*fpr)
+    plt.scatter(p, pr); plt.annotate(f"{pr:.2f}", (p, pr))
+plt.xlabel("prevalence"); plt.ylabel("precision"); plt.grid(True); plt.show()</code></pre>
+<p>You should see 0.09, 0.50, and 0.84. Precision only gets high once prevalence approaches the FPR and beyond.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Conditional probabilities from a DataFrame (10 min)</h4>
+<p>Generate a synthetic transaction table where international transactions are riskier, then compute joint, marginal, and conditional probabilities with <code>pd.crosstab</code> and test independence.</p>
+<pre><code>import pandas as pd
+rng = np.random.default_rng(0)
+n = 200_000
+intl = rng.random(n) &lt; 0.10
+p_fraud = np.where(intl, 0.02, 0.0033)
+fraud = rng.random(n) &lt; p_fraud
+df = pd.DataFrame({"international": intl, "fraud": fraud})
+
+# 1. joint table (proportions of the grand total)
+# 2. P(fraud | international) and P(international | fraud)
+# 3. compare P(intl and fraud) with P(intl)*P(fraud)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>joint = pd.crosstab(df.international, df.fraud, normalize="all")
+print(joint)
+p_f_given_i = pd.crosstab(df.international, df.fraud, normalize="index")   # rows sum to 1
+p_i_given_f = pd.crosstab(df.international, df.fraud, normalize="columns") # columns sum to 1
+print(p_f_given_i.loc[True, True], p_i_given_f.loc[True, True])
+p_joint = joint.loc[True, True]
+p_prod = df.international.mean() * df.fraud.mean()
+print(p_joint, p_prod, p_joint / p_prod)    # ratio ≈ 4, far from 1, so dependent</code></pre>
+<p><code>normalize="index"</code> conditions on the row variable; <code>normalize="columns"</code> conditions on the column variable. Expect P(fraud | intl) ≈ 0.02, P(intl | fraud) ≈ 0.40, and a joint/product ratio near 4.</p></div></details></div>
+
+<div class="card"><h4>Task 4: The birthday problem, simulated and exact (10 min)</h4>
+<p>For n = 2…60 people, compute the exact probability of at least one shared birthday, and also simulate it with 20,000 rooms per n. Plot both. Find the smallest n where the probability exceeds 0.5.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def exact(n):
+    return 1 - np.prod([(365 - i) / 365 for i in range(n)])
+
+def simulate(n, trials=20_000, rng=np.random.default_rng(1)):
+    b = rng.integers(0, 365, size=(trials, n))
+    b.sort(axis=1)
+    return (np.diff(b, axis=1) == 0).any(axis=1).mean()   # a repeat shows up as adjacent equal values
+
+ns = range(2, 61)
+plt.plot(ns, [exact(n) for n in ns], label="exact")
+plt.plot(ns, [simulate(n) for n in ns], "o", ms=3, label="simulated")
+plt.axhline(0.5, ls="--"); plt.legend(); plt.show()
+print(next(n for n in ns if exact(n) &gt; 0.5))   # 23  (exact(23) ≈ 0.507, exact(50) ≈ 0.970)</code></pre></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards to <code>flashcards.md</code>: "Bayes' theorem with the evidence term expanded", "Precision is which Bayes quantity?", "Independent vs mutually exclusive: one-line difference".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. State Bayes' theorem and give a fintech example.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>P(H | E) = P(E | H)·P(H) / P(E): the posterior equals the likelihood times the prior, normalized by the overall probability of the evidence. Fintech example: fraud prevalence is 0.1%, and a detector has 99% recall and a 1% false-positive rate. P(fraud | flag) = 0.99·0.001 / (0.99·0.001 + 0.01·0.999) ≈ 9%. So even a strong detector produces mostly false alarms on a rare event. That's why we judge fraud models by precision at a given alert volume, use a second-stage review, and never quote accuracy. The same logic applies to AML alerts, where false-positive rates above 90% are common, and to credit: P(default | missed payment) depends heavily on the base default rate of the segment.</p></div></details></div>
+
+<div class="q"><strong>2. What's the difference between P(A|B) and P(B|A)?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>They condition on different groups. P(A|B) looks only at cases where B happened and asks how often A happens; P(B|A) does the reverse. They're linked by Bayes: P(A|B) = P(B|A)·P(A)/P(B), so they're equal only when P(A) = P(B). Example: 40% of frauds are international (P(intl | fraud)), but only 2% of international transactions are fraud (P(fraud | intl)). In model terms, recall is P(predicted+ | actual+) and precision is P(actual+ | predicted+). Mixing them up is the base-rate fallacy.</p></div></details></div>
+
+<div class="q"><strong>3. Independent vs mutually exclusive events?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Independent means one event carries no information about the other: P(A and B) = P(A)P(B). Mutually exclusive means they can't co-occur: P(A and B) = 0. With non-zero probabilities, mutually exclusive events are strongly <em>dependent</em>, because if A happens you know B didn't. So two events with positive probability can never be both. Example: "loan approved" and "loan rejected" are mutually exclusive and dependent; two unrelated customers' default events are roughly independent (though in a recession they become correlated, which is the whole point of credit-portfolio stress testing).</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) Your fraud model has 95% precision in offline evaluation but only 30% in production. Give probability-based reasons.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>First suspect the base rate. If the offline test set was balanced or down-sampled (say 10% fraud) but production prevalence is 0.2%, precision falls even with identical recall and FPR, by Bayes. Second, the prior can differ because of upstream filtering: offline data may have come from transactions already flagged by rules, which have higher prevalence. Third, the FPR itself may be worse in production because of distribution shift (new merchants, new customer segments) or label leakage offline. To diagnose: compute expected production precision from offline recall/FPR and production prevalence; if that matches 30%, it's a base-rate issue and you need to re-pick the threshold. If it doesn't, investigate drift and leakage.</p></div></details></div>
+
+<div class="q"><strong>5. (Extra) Two fraud rules each flag about 1% of legit traffic. A product manager says requiring both rules gives a 0.01% false-positive rate. Do you agree?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Only if the rules fire independently on legitimate transactions, which is rarely true. If both rules key on similar signals (new device, high amount, night-time), they fire on the same legitimate customers, and the joint FPR could be close to 1%, not 0.01%. I'd measure it directly: P(rule A and rule B | legit) on recent labelled data. The same caution applies to recall: requiring both rules can lose a lot of fraud. Combining signals in a model, such as logistic regression or a GBM, learns the overlap from data instead of assuming independence.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> Fraud prevalence 0.1%, detector sensitivity 99%, false-positive rate 1%. What is P(fraud | flagged)?
+<details><summary>Answer</summary><div class="answer">P(flag) = 0.99·0.001 + 0.01·0.999 = 0.00099 + 0.00999 = 0.01098. P(fraud | flag) = 0.00099 / 0.01098 ≈ <strong>0.090 (9.0%)</strong>. Per million transactions: 990 true alerts and 9,990 false alerts.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Two fair dice. What is P(sum = 8 | first die is even)?
+<details><summary>Answer</summary><div class="answer">Condition: first die ∈ {2, 4, 6}, so 3 × 6 = 18 equally likely outcomes. Sum = 8 within those: (2,6), (4,4), (6,2), which is 3 outcomes. P = 3/18 = <strong>1/6 ≈ 0.167</strong>. Compare the unconditional P(sum = 8) = 5/36 ≈ 0.139, so the events are dependent.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Can two events be independent and mutually exclusive?
+<details><summary>Answer</summary><div class="answer">Only in the trivial case where at least one has probability 0. Mutually exclusive means P(A and B) = 0. Independence needs P(A and B) = P(A)P(B). Both hold only if P(A)P(B) = 0. With positive probabilities, mutually exclusive events are dependent: knowing A happened tells you B didn't.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A business lead says: "The model flags 1,000 transactions per day and it's 99% accurate, so about 990 of them are fraud." Respond.
+<details><summary>Answer</summary><div class="answer">"99% accurate" describes behaviour <em>given</em> the true class (recall, and 1 − FPR); the question is about P(fraud | flagged), which also depends on prevalence. With 0.1% prevalence, 99% recall and a 1% FPR, precision ≈ 9%, so about <strong>90 of the 1,000 flags</strong> are fraud and about 910 are false alarms. I'd show the natural-frequency tree, then propose measuring precision directly from analyst-reviewed alerts and choosing the threshold based on the cost of a missed fraud vs the cost of reviewing a false alarm.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Borrowers are 60% salaried (default 2%), 30% self-employed (5%), 10% students (8%). What's the overall default rate, and P(student | default)?
+<details><summary>Answer</summary><div class="answer">Total probability: 0.6·0.02 + 0.3·0.05 + 0.1·0.08 = 0.012 + 0.015 + 0.008 = <strong>0.035</strong>. Bayes: P(student | default) = 0.008 / 0.035 ≈ <strong>0.229</strong>. Students are 10% of borrowers but about 23% of defaults.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A flagged transaction (posterior 0.0902 from the first question) is sent to a second, independent detector with the same 99% recall and 1% FPR, and it's flagged again. What's the new probability of fraud?
+<details><summary>Answer</summary><div class="answer">Use 0.0902 as the prior: 0.99·0.0902 / (0.99·0.0902 + 0.01·0.9098) = 0.0893 / 0.0984 ≈ <strong>0.907</strong>. In odds form: prior odds 1:999, times LR 99 twice gives 9801:999 ≈ 9.81, so p = 9.81/10.81 ≈ 0.907. This assumes the detectors' errors are independent given the true class. Real models trained on similar features are correlated, so the true gain is smaller.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Given a DataFrame with boolean columns <code>flagged</code> and <code>fraud</code>, write one line each for precision and recall using conditional-probability logic.
+<details><summary>Answer</summary><div class="answer"><code>precision = df.loc[df.flagged, "fraud"].mean()</code> (P(fraud | flagged)) and <code>recall = df.loc[df.fraud, "flagged"].mean()</code> (P(flagged | fraud)). Each line restricts the rows to the condition, then takes the mean of a boolean column, which is the proportion that's True.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://seeing-theory.brown.edu/compound-probability/index.html">Seeing Theory: Compound probability</a> <span class="src">(interactive set operations, conditional probability; play with the Venn diagrams)</span></li>
+<li><a href="https://seeing-theory.brown.edu/bayesian-inference/index.html">Seeing Theory: Bayesian inference</a> <span class="src">(the "Bayes' theorem" panel: watch the posterior update)</span></li>
+<li><a href="https://www.3blue1brown.com/lessons/bayes-theorem">3Blue1Brown: Bayes' theorem</a> <span class="src">(the "representative sample" picture is the natural-frequency tree from section 5)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Base_rate_fallacy">Wikipedia: Base rate fallacy</a> <span class="src">(read the examples section; the drunk-driving example is the fraud problem in disguise)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Law_of_total_probability">Wikipedia: Law of total probability</a> <span class="src">(the statement and the first example only)</span></li>
+<li><a href="https://www.khanacademy.org/math/statistics-probability/probability-library">Khan Academy: Probability</a> <span class="src">(the units on conditional probability and independence, if you want more drill problems)</span></li>
+</ul>
+
+<div class="pager"><a href="day-07.html">← Day 7: Week 1 review + SQL basics</a><a href="day-09.html">Day 9: Random variables &amp; distributions →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 8 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

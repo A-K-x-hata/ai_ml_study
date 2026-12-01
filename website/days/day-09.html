@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 9 · Random variables &amp; distributions</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-10.html">Day 10 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 2 · Probability &amp; statistics · Week 2</p>
+<h1>Day 9: Random variables &amp; distributions</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Distributions · scipy.stats</span><span class="pill">Links to: feature transforms, anomaly alerts, loss functions</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="9"> Mark Day 9 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: random variables, PMF/PDF/CDF, seven distributions, choosing one</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Bayes' theorem, base-rate fallacy, independence (Day 8 flashcards)</td></tr>
+<tr><td>40 min</td><td>Read the sections below. For every distribution, say out loud: "what it counts, its parameters, its mean and variance, one banking example".</td></tr>
+<tr><td>40 min</td><td>Practice tasks 1–4 with <code>scipy.stats</code></td></tr>
+<tr><td>15 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>What a random variable is, and the difference between a PMF, a PDF, and a CDF.</li>
+<li>For Bernoulli, Binomial, Poisson, Uniform, Normal, Exponential, and log-normal: what each models, its parameters, mean, and variance.</li>
+<li>How to pick a distribution for a quantity (defaults, counts, waiting times, amounts), and how to check the choice with a QQ plot.</li>
+<li>Why transaction amounts are right-skewed and why log-transforming them helps.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Random variables: discrete vs continuous</h3>
+<p>A <strong>random variable</strong> (RV) is a rule that turns each outcome of an experiment into a number. "Did this customer default?" becomes X ∈ {0, 1}. "How many chargebacks today?" becomes X ∈ {0, 1, 2, …}. "How much was this transaction?" becomes X ∈ (0, ∞). Writing outcomes as numbers lets you compute averages, spreads, and probabilities with formulas.</p>
+<ul>
+<li><strong>Discrete</strong> RVs take countable values (0/1, counts). You can list the probability of each value.</li>
+<li><strong>Continuous</strong> RVs take any value in an interval (amounts, durations, scores). The probability of any <em>exact</em> value is 0. P(amount = ₹1,234.5678…) is zero. You can only ask about ranges, like P(1,000 &lt; amount &lt; 2,000).</li>
+</ul>
+<p>Convention: capital X is the random variable, lowercase x is a particular value it can take.</p>
+
+<h3>2. PMF, PDF, and CDF</h3>
+<p><strong>PMF (probability mass function)</strong>, for discrete RVs: p(x) = P(X = x). Each value gets a lump of probability, and the lumps sum to 1.</p>
+<p><strong>PDF (probability density function)</strong>, for continuous RVs: f(x) is a <em>density</em>, not a probability. Probabilities are areas under the curve:</p>
+<div class="formula">P(a ≤ X ≤ b) = ∫ₐᵇ f(x) dx          ∫ f(x) dx over everything = 1</div>
+<p>Because it's a density, f(x) can be bigger than 1. A Uniform(0, 0.5) has f(x) = 2 on [0, 0.5]. The area (2 × 0.5) is still 1. Think of density like population per km²: it can be huge in a small area without the total being huge.</p>
+<p><strong>CDF (cumulative distribution function)</strong>, for both kinds: F(x) = P(X ≤ x). It rises from 0 to 1 and never decreases.</p>
+<div class="formula">P(a &lt; X ≤ b) = F(b) − F(a)
+P(X &gt; x)     = 1 − F(x)          (the "survival function", sf in scipy)
+Continuous:  f(x) = dF/dx          (density is the slope of the CDF)</div>
+<p><strong>What the CDF gives you that the PDF doesn't (directly):</strong> probabilities of ranges and tails with one lookup, and <strong>quantiles</strong>. The inverse CDF (scipy's <code>ppf</code>, "percent point function") answers "what value is the 99th percentile?". That's how you set alert thresholds ("flag the top 1% of amounts"), compute Value-at-Risk, and find critical values like 1.96.</p>
+<div class="table-wrap"><table>
+<tr><th>scipy.stats method</th><th>Meaning</th><th>Example (standard normal)</th></tr>
+<tr><td><code>pmf(k)</code> / <code>pdf(x)</code></td><td>Mass / density at a point</td><td><code>norm.pdf(0)</code> = 0.399</td></tr>
+<tr><td><code>cdf(x)</code></td><td>P(X ≤ x)</td><td><code>norm.cdf(1.96)</code> = 0.975</td></tr>
+<tr><td><code>sf(x)</code></td><td>P(X &gt; x) = 1 − cdf, more accurate in far tails</td><td><code>norm.sf(1.96)</code> = 0.025</td></tr>
+<tr><td><code>ppf(q)</code></td><td>Inverse CDF: the value at quantile q</td><td><code>norm.ppf(0.975)</code> = 1.96</td></tr>
+<tr><td><code>rvs(size=…)</code></td><td>Draw random samples</td><td><code>norm.rvs(size=1000)</code></td></tr>
+</table></div>
+<div class="warn"><strong>scipy discrete trap:</strong> for discrete RVs, <code>sf(k)</code> is P(X &gt; k), not P(X ≥ k). P(X ≥ 10) is <code>poisson.sf(9, mu)</code>. Off-by-one mistakes here are very common in interview coding rounds.</div>
+
+<h3>3. Bernoulli and Binomial: yes/no outcomes</h3>
+<p><strong>Bernoulli(p)</strong>: a single yes/no trial. X = 1 with probability p, else 0. Mean p, variance p(1 − p). Each loan's default flag, each email's "is it a complaint" label, each user's conversion in an A/B test.</p>
+<p><strong>Binomial(n, p)</strong>: the number of successes in n independent Bernoulli(p) trials.</p>
+<div class="formula">P(X = k) = C(n, k) · pᵏ · (1 − p)ⁿ⁻ᵏ          C(n, k) = n! / (k!(n − k)!)
+Mean = np        Variance = np(1 − p)</div>
+<p>C(n, k) counts the ways to choose which k trials succeed; pᵏ(1 − p)ⁿ⁻ᵏ is the probability of any one such arrangement.</p>
+<p><strong>Worked example.</strong> 10 applicants, each approved independently with p = 0.2.</p>
+<div class="formula">P(X = 0) = 0.8¹⁰ ≈ 0.107
+P(X = 2) = C(10,2)·0.2²·0.8⁸ = 45 · 0.04 · 0.1678 ≈ 0.302
+P(X ≤ 2) ≈ 0.678          mean = 2,  variance = 1.6</div>
+<p><strong>Banking example.</strong> A portfolio of 1,000 loans, each with a 3% default probability: defaults ~ Binomial(1000, 0.03), mean 30, standard deviation √(1000 · 0.03 · 0.97) ≈ 5.4. So 40 defaults (almost 2 SD above the mean) is unusual but not shocking.</p>
+<div class="warn"><strong>The independence assumption breaks in credit.</strong> Defaults are correlated through the economy. In a recession, many loans default together, so the real spread of portfolio losses is much wider than the Binomial says. That's why banks use correlated-default models and stress tests rather than a plain Binomial.</div>
+
+<h3>4. Poisson: counts of rare events in a fixed window</h3>
+<p><strong>Poisson(λ)</strong> models the number of events in a fixed time or space window, when events happen independently at a constant average rate λ.</p>
+<div class="formula">P(X = k) = e^(−λ) · λᵏ / k!          k = 0, 1, 2, …
+Mean = λ         Variance = λ</div>
+<p><strong>Worked example.</strong> Chargebacks average λ = 3 per day.</p>
+<div class="formula">P(X = 0)  = e^(−3) ≈ 0.0498
+P(X ≥ 6)  = 1 − P(X ≤ 5) ≈ 0.084
+P(X ≥ 10) = 1 − P(X ≤ 9) ≈ 0.0011</div>
+<p>So seeing 10 chargebacks on one day happens about once in 900 days if nothing changed. That's alarming and worth investigating. This "how surprising is this count under the normal rate?" calculation is the simplest anomaly detector for operations metrics.</p>
+<p><strong>Binomial vs Poisson.</strong> Use Binomial when there's a known, fixed number of trials n and you count successes among them ("of 1,000 approved loans, how many default?"). Use Poisson when you count events in a window and there's no natural "number of trials" ("chargebacks per day", "logins per minute", "claims per policy-year"). When n is large and p is small, Binomial(n, p) ≈ Poisson(np). For example, Binomial(1000, 0.003) gives P(X = 0) = 0.0496 and Poisson(3) gives 0.0498.</p>
+<div class="note"><strong>Overdispersion.</strong> Real counts often have variance much bigger than the mean (busy days cluster, fraud comes in waves). A Poisson then underestimates tail risk. The fix is a negative binomial model, or modelling λ as varying by day-of-week and season. If the sample variance is far above the sample mean, say so.</div>
+
+<h3>5. Uniform: "every value equally likely"</h3>
+<p><strong>Uniform(a, b)</strong>: constant density 1/(b − a) on [a, b]. Mean (a + b)/2, variance (b − a)²/12. You'll rarely see it in raw business data, but it's everywhere in tooling: random number generators produce Uniform(0, 1), and you turn those into any other distribution via the inverse CDF (<code>ppf(u)</code>). It's also what a random 50/50 A/B assignment is built from (<code>rng.random() &lt; 0.5</code>), and a well-calibrated model's p-values under the null are Uniform(0, 1) (Day 13).</p>
+
+<h3>6. Normal (Gaussian): sums of many small effects</h3>
+<p><strong>Normal(μ, σ²)</strong>: the bell curve, symmetric around the mean μ with spread σ.</p>
+<div class="formula">f(x) = (1 / (σ√(2π))) · exp(−(x − μ)² / (2σ²))
+Standardize: Z = (X − μ) / σ  ~  Normal(0, 1)
+
+Within ±1σ: 68.3%      ±1.96σ: 95.0%      ±2σ: 95.4%      ±3σ: 99.7%</div>
+<p><strong>Why it's everywhere:</strong> the central limit theorem (Day 10) says sums and averages of many independent pieces are approximately normal, whatever the pieces look like. Measurement error, heights, and, most importantly for you, <em>sample means and estimated metrics</em> are approximately normal. That's why confidence intervals and A/B tests use 1.96.</p>
+<p><strong>Worked example.</strong> Credit scores in a segment are roughly Normal(650, 50²). P(score &gt; 750) = P(Z &gt; 2) ≈ 0.0228, about 2.3%.</p>
+<p><strong>Where the normal fails:</strong> amounts, incomes, and balances are skewed and can't be negative. Market returns have fat tails: ±5σ days happen far more often than the normal predicts. Assuming normality there underestimates risk.</p>
+
+<h3>7. Exponential: waiting times</h3>
+<p><strong>Exponential(λ)</strong> is the time between events of a Poisson process with rate λ.</p>
+<div class="formula">f(x) = λ e^(−λx),  x ≥ 0        P(X &gt; x) = e^(−λx)
+Mean = 1/λ        Variance = 1/λ²</div>
+<p><strong>Worked example.</strong> Support tickets arrive at λ = 6 per hour, so the mean gap is 10 minutes. P(no ticket for 20+ minutes) = e^(−20/10) = e^(−2) ≈ 0.135.</p>
+<p>It's <strong>memoryless</strong>: P(X &gt; s + t | X &gt; s) = P(X &gt; t). If you've already waited 10 minutes, the chance of waiting 10 more is the same as at the start. That's realistic for random arrivals, and unrealistic for things that "wear out" (machine failures, customer tenure), which use Weibull or survival models instead.</p>
+
+<h3>8. Log-normal: money amounts</h3>
+<p>X is <strong>log-normal</strong> if log(X) is normal. If log X ~ Normal(μ, σ²):</p>
+<div class="formula">median = e^μ          mean = e^(μ + σ²/2)   (always above the median)
+Right-skewed, strictly positive, long right tail</div>
+<p><strong>Why amounts are log-normal-ish.</strong> Amounts arise from <em>multiplicative</em> effects: a customer's income level × the merchant's price level × quantity × seasonal factor. Logs turn products into sums, and the CLT makes sums of many factors normal. So log(amount) is roughly normal, and amount is log-normal. The same reasoning applies to incomes, loan sizes, and claim sizes.</p>
+<p><strong>Worked example.</strong> log(amount) ~ Normal(7, 1²), in rupees:</p>
+<div class="formula">median = e⁷ ≈ ₹1,097
+mean   = e^(7 + 0.5) ≈ ₹1,808
+P(amount &gt; ₹5,000) = P(Z &gt; (ln 5000 − 7)/1) = P(Z &gt; 1.517) ≈ 0.065</div>
+<p>The mean is 65% higher than the median because a few large transactions pull it up. That's why "average transaction amount" can mislead: report the median, or both.</p>
+<p><strong>Why log-transform skewed features:</strong></p>
+<ul>
+<li>Linear and distance-based models (linear/logistic regression, KNN, K-Means, neural nets) are dominated by the few huge values otherwise. Logs compress the tail.</li>
+<li>Relationships often become linear in log space: a ₹100 → ₹200 jump means more than ₹10,000 → ₹10,100.</li>
+<li>Residuals of regressions on log targets are closer to normal with constant variance.</li>
+<li>Use <code>np.log1p(x)</code> (log(1 + x)) when zeros are possible.</li>
+<li>Tree models (XGBoost, LightGBM) split on ranks and are mostly unaffected by monotone transforms, so log transforms matter much less there.</li>
+</ul>
+<div class="warn"><strong>Project connection: Invoice Quality and Artemis features.</strong> If you used amounts, counts, or text lengths as features, an interviewer may ask: "Were they skewed? Did you transform them? Did it matter for XGBoost?" A strong answer: tree models are invariant to monotone transforms, so log doesn't change their splits. It does matter for any linear baseline, for distance-based clustering, and for anomaly rules based on mean ± k·SD, which break on skewed data. For skewed data, use percentile thresholds or log-space z-scores instead.</div>
+
+<h3>9. Choosing a distribution: a cheat sheet</h3>
+<div class="table-wrap"><table>
+<tr><th>Quantity</th><th>Distribution</th><th>Parameters</th><th>Mean / variance</th></tr>
+<tr><td>One default / one conversion</td><td>Bernoulli</td><td>p</td><td>p / p(1−p)</td></tr>
+<tr><td>Defaults among n loans</td><td>Binomial</td><td>n, p</td><td>np / np(1−p)</td></tr>
+<tr><td>Chargebacks per day, logins per minute</td><td>Poisson (or negative binomial if overdispersed)</td><td>λ</td><td>λ / λ</td></tr>
+<tr><td>Time between arrivals</td><td>Exponential</td><td>λ (rate)</td><td>1/λ / 1/λ²</td></tr>
+<tr><td>Random seeds, p-values under H₀</td><td>Uniform</td><td>a, b</td><td>(a+b)/2 / (b−a)²/12</td></tr>
+<tr><td>Sample means, measurement error, metric estimates</td><td>Normal</td><td>μ, σ</td><td>μ / σ²</td></tr>
+<tr><td>Transaction amounts, incomes, loan sizes</td><td>Log-normal</td><td>μ, σ of log X</td><td>e^(μ+σ²/2) / (e^(σ²) − 1)·e^(2μ+σ²)</td></tr>
+</table></div>
+<p><strong>How to check a choice:</strong></p>
+<ol>
+<li><strong>Look:</strong> a histogram with the fitted PDF/PMF overlaid. For counts, compare mean and variance.</li>
+<li><strong>QQ plot:</strong> sort your data and plot it against the theoretical quantiles of the candidate distribution. A straight line means a good fit. Curving away at the ends means the tails differ: an upward curve at the right end means your data has a heavier right tail than the model.</li>
+<li><strong>Don't over-trust goodness-of-fit tests</strong> (Kolmogorov–Smirnov etc.). With 1 million transactions, every test rejects every distribution because tiny deviations become "significant". Ask whether the fit is good enough for the decision you're making, especially in the tail you care about.</li>
+</ol>
+
+<h3>10. Where distributions show up in ML</h3>
+<ul>
+<li><strong>Loss functions</strong> (Day 11): MSE assumes normal noise; log loss assumes Bernoulli labels; Poisson regression (and XGBoost's <code>count:poisson</code> objective) assumes Poisson counts.</li>
+<li><strong>Classifier outputs:</strong> logistic regression outputs the p of a Bernoulli; softmax outputs a categorical distribution over classes (Banking77's 77 intents).</li>
+<li><strong>Simulation:</strong> synthetic data generators, like the one you'll write for Project 1, sample from these distributions.</li>
+<li><strong>Monitoring:</strong> drift detection compares a feature's distribution today vs at training time (PSI, KS statistic; Day 83).</li>
+</ul>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week02/day09_distributions.ipynb</code>.</p>
+
+<div class="card"><h4>Task 1: Sample, plot, compare (15 min)</h4>
+<p>For each distribution, draw 10,000 samples with <code>scipy.stats</code>, plot a histogram (density=True), and overlay the theoretical PMF/PDF. Print sample mean/variance next to the theoretical ones.</p>
+<pre><code>import numpy as np, matplotlib.pyplot as plt
+from scipy import stats
+
+dists = {
+    "Binomial(10,0.2)": stats.binom(10, 0.2),
+    "Poisson(3)":       stats.poisson(3),
+    "Normal(650,50)":   stats.norm(650, 50),
+    "Exponential(mean 10)": stats.expon(scale=10),     # scipy uses scale = 1/λ
+    "Uniform(0,1)":     stats.uniform(0, 1),           # loc=0, scale=width
+    "LogNormal(μ=7,σ=1)": stats.lognorm(s=1, scale=np.exp(7)),  # s = σ, scale = e^μ
+}
+fig, axes = plt.subplots(2, 3, figsize=(14, 7))
+for ax, (name, d) in zip(axes.ravel(), dists.items()):
+    x = d.rvs(size=10_000, random_state=0)
+    # TODO: histogram + overlay pmf (discrete) or pdf (continuous)
+    # TODO: print name, x.mean(), d.mean(), x.var(), d.var()
+plt.tight_layout(); plt.show()</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>for ax, (name, d) in zip(axes.ravel(), dists.items()):
+    x = d.rvs(size=10_000, random_state=0)
+    if hasattr(d.dist, "pmf"):                       # discrete
+        k = np.arange(x.min(), x.max() + 1)
+        ax.hist(x, bins=np.arange(x.min(), x.max() + 2) - 0.5, density=True, alpha=0.5)
+        ax.plot(k, d.pmf(k), "o-")
+    else:
+        lo, hi = np.percentile(x, [0.5, 99.5])
+        grid = np.linspace(lo, hi, 300)
+        ax.hist(x, bins=60, range=(lo, hi), density=True, alpha=0.5)
+        ax.plot(grid, d.pdf(grid))
+    ax.set_title(name)
+    print(f"{name:22s} mean {x.mean():9.2f} vs {d.mean():9.2f}   var {x.var():12.2f} vs {d.var():12.2f}")</code></pre>
+<p>Watch the log-normal: its sample variance is noisy from run to run because a few huge draws dominate it. That's a heavy tail in action.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Fit a log-normal to synthetic transaction amounts (10 min)</h4>
+<pre><code>rng = np.random.default_rng(7)
+# a mix: 80% everyday spends, 20% larger purchases
+amounts = np.concatenate([rng.lognormal(6.5, 0.8, 8000), rng.lognormal(8.5, 0.7, 2000)])
+
+# 1. print mean vs median, and skew (stats.skew)
+# 2. fit a log-normal with location fixed at 0: stats.lognorm.fit(amounts, floc=0)
+# 3. convert the fitted (s, loc, scale) into μ and σ of log(amount)
+# 4. compare the 99th percentile of the data vs the fitted distribution</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>print("mean", amounts.mean(), "median", np.median(amounts), "skew", stats.skew(amounts))
+s, loc, scale = stats.lognorm.fit(amounts, floc=0)
+mu, sigma = np.log(scale), s
+print(f"fitted μ={mu:.2f} σ={sigma:.2f}")
+print("p99 data:", np.percentile(amounts, 99), " p99 fit:", stats.lognorm(s, 0, scale).ppf(0.99))
+print("skew of log:", stats.skew(np.log(amounts)))</code></pre>
+<p>Expect the mean well above the median and a large positive skew. The single log-normal fits the body reasonably, but because the data is a <em>mixture</em> of two groups, the fit will miss in the tail. Check that in Task 3.</p></div></details></div>
+
+<div class="card"><h4>Task 3: QQ plots (10 min)</h4>
+<p>Make three QQ plots with <code>stats.probplot</code>: (a) raw amounts vs normal, (b) log(amounts) vs normal, (c) amounts vs the fitted log-normal. Describe each in one sentence.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>fig, axes = plt.subplots(1, 3, figsize=(15, 4))
+stats.probplot(amounts, dist="norm", plot=axes[0]);          axes[0].set_title("raw vs normal")
+stats.probplot(np.log(amounts), dist="norm", plot=axes[1]);  axes[1].set_title("log vs normal")
+stats.probplot(amounts, dist=stats.lognorm(s, 0, scale), plot=axes[2]); axes[2].set_title("raw vs fitted lognormal")
+plt.tight_layout(); plt.show()</code></pre>
+<p>(a) Strong upward curve on the right: much heavier right tail than a normal. (b) Much straighter, with some bending because the data is a mixture of two log-normals. (c) Close in the middle; deviations at the tails show where the single-log-normal model is wrong. In practice you'd model the segments separately or use empirical percentiles for thresholds.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Is today's count alarming? (5 min)</h4>
+<p>Daily chargebacks average 3. Compute P(X ≥ k) for k = 5…12 with the Poisson. Which is the smallest k with tail probability below 0.001 (a "once in 1,000 days" alert threshold)? Then simulate 365 days of Poisson(3) and count how many days exceed your threshold.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>for k in range(5, 13):
+    print(k, stats.poisson.sf(k - 1, 3))          # sf(k-1) = P(X ≥ k)
+k_alert = next(k for k in range(1, 30) if stats.poisson.sf(k - 1, 3) &lt; 0.001)
+print("alert threshold:", k_alert)                # 11  (P(X ≥ 10) ≈ 0.0011 is just above 0.001)
+days = stats.poisson.rvs(3, size=365, random_state=1)
+print("days at/above threshold:", (days &gt;= k_alert).sum())   # usually 0, occasionally 1</code></pre></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: "Binomial vs Poisson: when?", "Log-normal: median and mean formulas", "What does a QQ plot curving up on the right mean?".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Binomial vs Poisson: when do you use each?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Binomial counts successes in a fixed, known number n of independent trials with the same probability p, like defaults among 1,000 loans. Its variance np(1−p) is below its mean. Poisson counts events in a fixed window when there's no natural number of trials and events occur independently at a constant rate λ, like chargebacks per day. Its mean equals its variance. When n is large and p small, Binomial(n, p) ≈ Poisson(np). In practice, real counts are often overdispersed (variance much greater than mean) because of clustering, so I'd check the mean-variance relationship and move to a negative binomial or a model with time-varying λ if needed.</p></div></details></div>
+
+<div class="q"><strong>2. What does the CDF tell you that the PDF doesn't?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The CDF gives probabilities directly: F(x) = P(X ≤ x), so any range is F(b) − F(a) and any tail is 1 − F(x), with no integration. Its inverse gives quantiles, which is how you set thresholds ("alert on the top 0.5% of amounts"), compute VaR, and get critical values like 1.96. The PDF's height at a point is a density, not a probability, and can exceed 1. The CDF also exists for every distribution, discrete or continuous, and the empirical CDF is the basis of comparisons like the KS statistic used in drift monitoring.</p></div></details></div>
+
+<div class="q"><strong>3. Why log-transform skewed features?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Variables like amounts and incomes are right-skewed because they're driven by multiplicative effects. Logging them makes them closer to symmetric, reduces the leverage of extreme values, and often makes relationships with the target more linear, since a doubling has the same effect wherever it occurs. That helps linear models, distance-based methods, and neural nets, and it stabilizes variance in regression residuals. Use log1p when zeros exist. Two caveats: tree-based models are invariant to monotone transforms, so it rarely matters for XGBoost; and if you model log(y) you need to back-transform carefully, because exp(mean of log y) estimates the median, not the mean.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) A rule flags transactions more than 3 standard deviations above a customer's mean amount. Problems?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The "3σ catches 0.3%" intuition assumes normality, but amounts are log-normal with heavy right tails, so far more than 0.15% of legit transactions sit above mean + 3σ and the false-positive rate is higher than expected. The mean and SD are themselves inflated by the outliers you're trying to catch. Customers with few transactions have unstable estimates. Better: compute thresholds on log amounts, or use robust statistics (median and MAD) or per-customer empirical percentiles, with a minimum history requirement and a fallback to segment-level thresholds.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> X ~ Binomial(n = 10, p = 0.2). What is P(X = 0)?
+<details><summary>Answer</summary><div class="answer">P(X = 0) = C(10,0)·0.2⁰·0.8¹⁰ = 0.8¹⁰ ≈ <strong>0.107</strong>. Check: <code>stats.binom.pmf(0, 10, 0.2)</code> = 0.1074.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> X ~ Poisson(λ = 3). What is P(X = 0)?
+<details><summary>Answer</summary><div class="answer">e^(−3)·3⁰/0! = e^(−3) ≈ <strong>0.0498</strong>, about 5%.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> What fraction of a normal distribution lies within ±1.96σ of the mean?
+<details><summary>Answer</summary><div class="answer"><strong>95%</strong> (0.9500). 2.5% lies in each tail. That's why 1.96 appears in 95% confidence intervals and two-sided tests at α = 0.05.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Daily chargebacks average 3. Today there are 10. Is that alarming? How would you quantify it?
+<details><summary>Answer</summary><div class="answer">Under Poisson(3), P(X ≥ 10) = 1 − P(X ≤ 9) ≈ <strong>0.0011</strong>, about once every 900 days. So yes, it's very unusual if the rate is unchanged. Before raising an alarm, check: (1) is the Poisson baseline right (overdispersion, day-of-week effects: maybe Mondays average 6)? (2) are the 10 related (one merchant, one BIN range, one batch processing delay)? Clustered events suggest a fraud attack or an operational incident rather than random variation. Code: <code>stats.poisson.sf(9, 3)</code>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> log(amount) ~ Normal(μ = 7, σ = 1). What are the median and mean amount? Which is larger, and why?
+<details><summary>Answer</summary><div class="answer">Median = e⁷ ≈ <strong>1,097</strong>. Mean = e^(7 + 1²/2) = e^7.5 ≈ <strong>1,808</strong>. The mean is larger because the long right tail pulls it up; the median only depends on the middle observation. For skewed money data, report the median or both.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Loan defaults in a portfolio of 1,000 loans, each with p = 0.03, independent. What are the mean and SD of the number of defaults? How many SDs above the mean is 40 defaults?
+<details><summary>Answer</summary><div class="answer">Mean = np = 30. SD = √(1000 · 0.03 · 0.97) = √29.1 ≈ <strong>5.39</strong>. 40 is (40 − 30)/5.39 ≈ <strong>1.85 SD</strong> above the mean. Caveat: real defaults are correlated, so the true SD is larger.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write the scipy calls for: (a) P(X ≥ 6) for Poisson(3); (b) the 99th percentile of Normal(650, 50); (c) P(X ≤ 2) for Binomial(10, 0.2).
+<details><summary>Answer</summary><div class="answer">(a) <code>stats.poisson.sf(5, 3)</code> ≈ 0.084 (sf(5) = P(X &gt; 5) = P(X ≥ 6)). (b) <code>stats.norm.ppf(0.99, loc=650, scale=50)</code> ≈ 766.3. (c) <code>stats.binom.cdf(2, 10, 0.2)</code> ≈ 0.678.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://seeing-theory.brown.edu/probability-distributions/index.html">Seeing Theory: Probability distributions</a> <span class="src">(interactive PMF/PDF/CDF for the distributions above; try changing parameters)</span></li>
+<li><a href="https://docs.scipy.org/doc/scipy/tutorial/stats.html">SciPy tutorial: Statistics (scipy.stats)</a> <span class="src">("Random variables" section: frozen distributions, loc/scale, ppf/sf)</span></li>
+<li><a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.lognorm.html">SciPy <code>lognorm</code> reference</a> <span class="src">(the note on how s and scale map to σ and e^μ)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Log-normal_distribution">Wikipedia: Log-normal distribution</a> <span class="src">("Occurrence and applications" lists income and economic examples)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Q%E2%80%93Q_plot">Wikipedia: Q–Q plot</a> <span class="src">(the "Interpretation" section)</span></li>
+</ul>
+
+<div class="pager"><a href="day-08.html">← Day 8: Probability, conditional probability &amp; Bayes</a><a href="day-10.html">Day 10: Expectation, variance, correlation, CLT →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 9 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

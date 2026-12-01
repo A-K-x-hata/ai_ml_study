@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 27 · Class imbalance &amp; cost-sensitive learning</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-28.html">Day 28 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 4 · Trees &amp; boosting · Week 4</p>
+<h1>Day 27: Class imbalance &amp; cost-sensitive learning</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Imbalance, metrics, thresholds</span><span class="pill">Links to: Artemis rare classes, fraud (Project 3 tomorrow)</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="27"> Mark Day 27 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: why accuracy fails, the right metrics, class weights, threshold moving, resampling and SMOTE, leakage inside CV, calibration, focal loss, order of preference</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 26 flashcards (leaf-wise growth, ordered target statistics)</td></tr>
+<tr><td>35 min</td><td>Read the 8 sections. Do the worked examples by hand.</td></tr>
+<tr><td>50 min</td><td>Practice: compare none vs class weights vs SMOTE vs undersampling vs threshold moving; show the SMOTE leakage; calibrate</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Why accuracy is useless at 1:500 imbalance, and which metrics to use instead.</li>
+<li>The order of preference: right metric, then class weights, then threshold tuning, then resampling.</li>
+<li>What <code>scale_pos_weight</code> does and how to set it.</li>
+<li>Why SMOTE before the train/validation split is leakage, and how to do it correctly with an <code>imblearn</code> pipeline.</li>
+<li>How resampling and class weights distort predicted probabilities, and how to correct for it.</li>
+<li>How to pick a threshold from a cost ratio or from an alert capacity.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Why accuracy fails</h3>
+<p>Imagine a bank with 1,000,000 card transactions a day, of which 1,000 are fraud (0.1%). A "model" that always says "not fraud" is right 999,000 times. Accuracy: <strong>99.9%</strong>. It catches zero fraud and is worthless.</p>
+<p>This is the <strong>accuracy paradox</strong>: when one class dominates, accuracy mostly measures how big that class is. The same trap shows up everywhere that matters in banking: fraud (0.1–1%), loan default (2–10%), AML alerts (under 0.1%), churn, and rare email categories in a multi-class classifier like Artemis.</p>
+<p>Two things are hard about rare classes, and it helps to separate them:</p>
+<ul>
+<li><strong>The metric problem.</strong> Accuracy (and often ROC-AUC) hides the failure. Fix: use a metric that looks at the minority class.</li>
+<li><strong>The learning problem.</strong> With 2 positives in 1,000, the training loss is dominated by negatives, so the model gets little signal about positives. Fix: weights, resampling, more data, better features.</li>
+</ul>
+<div class="warn"><strong>Imbalance is not always a problem to "fix".</strong> If your model ranks well and you tune the threshold to the business need, a 1:500 ratio may need no resampling at all. Many people reach for SMOTE first because tutorials do. Strong candidates reach for the metric first.</div>
+
+<h3>2. The right metrics: PR-AUC, recall at a precision, and capacity</h3>
+<p><strong>Confusion-matrix refresher.</strong> TP = fraud caught, FP = good transactions flagged, FN = fraud missed, TN = good passed.</p>
+<div class="formula">precision = TP / (TP + FP)     "of my alerts, how many are real?"
+recall    = TP / (TP + FN)     "of the real fraud, how much did I catch?"
+F1        = 2PR / (P + R)      (F2 weights recall more: Fβ = (1+β²)PR / (β²P + R))</div>
+<p><strong>Worked example.</strong> TP = 80, FP = 120, FN = 20. Precision = 80/200 = 0.40, recall = 80/100 = 0.80, F1 = 2 × 0.4 × 0.8 / 1.2 = 0.533, F2 = 5 × 0.4 × 0.8 / (4 × 0.4 + 0.8) = 0.667.</p>
+
+<p><strong>Why ROC-AUC can mislead at high imbalance.</strong> ROC uses the false-positive <em>rate</em>, FP / (all negatives). With 999,000 negatives, a 1% FPR looks excellent but is 9,990 false alarms. Take a model with TPR 90% and FPR 1% on 1,000 fraud and 999,000 good transactions:</p>
+<div class="formula">TP = 0.90 × 1,000 = 900          FP = 0.01 × 999,000 = 9,990
+precision = 900 / (900 + 9,990) = 8.3%</div>
+<p>On the ROC plot that point looks near-perfect (top-left). Yet 11 of every 12 alerts are wrong, and an analyst team would drown. The <strong>precision-recall (PR) curve</strong> plots precision against recall, so it shows this immediately.</p>
+<ul>
+<li><strong>PR-AUC</strong> (average precision) summarizes the PR curve. Its <strong>baseline is the prevalence</strong> (a random model scores about 0.001 here), not 0.5. Compare against that, and against the previous model.</li>
+<li><strong>Recall at fixed precision</strong> ("how much fraud do we catch if at least 90% of alerts must be real?") speaks the business's language.</li>
+<li><strong>Recall at fixed capacity</strong> ("we can review 500 alerts a day: how much fraud is in the top 500 scores?") is often the real constraint. It's the metric for Project 3 tomorrow.</li>
+</ul>
+<div class="note"><strong>Capacity caps recall.</strong> With 1,000 frauds a day and a team that reviews 500, even a <em>perfect</em> model can catch at most 500/1,000 = 50% of fraud. If the top-500 list has 70% precision, you catch 350 frauds (recall 35%). Telling the business "we need to double the team or accept 35%" is part of the job.</div>
+
+<h3>3. Class weights and <code>scale_pos_weight</code></h3>
+<p><strong>Idea.</strong> Instead of changing the data, change the loss. Make a mistake on a positive cost <em>w</em> times as much as a mistake on a negative. The model is then pushed to pay attention to positives.</p>
+<div class="formula">weighted log-loss = − Σ wᵢ [ yᵢ log pᵢ + (1 − yᵢ) log(1 − pᵢ) ]
+wᵢ = w₊ for positives, 1 for negatives</div>
+<p><strong>Setting the weight.</strong> A natural choice makes both classes contribute equally in total: <code>w₊ = n_negatives / n_positives</code>. That's <strong>XGBoost's <code>scale_pos_weight</code></strong> recommendation.</p>
+<p><strong>Worked example (from the quiz).</strong> 998 negatives, 2 positives: <code>scale_pos_weight = 998 / 2 = 499</code>. Check: the 2 positives now weigh 2 × 499 = 998, the same as the 998 negatives.</p>
+<p>scikit-learn's <code>class_weight="balanced"</code> uses a slightly different scaling: <code>n_samples / (n_classes × n_class_count)</code>. For 1,000 samples: negatives get 1000 / (2 × 998) = 0.501 and positives get 1000 / (2 × 2) = 250. The <em>ratio</em> is the same (250 / 0.501 ≈ 499); only the overall scale differs.</p>
+<p><strong>Properties:</strong></p>
+<ul>
+<li>It works with every estimator that accepts <code>sample_weight</code> / <code>class_weight</code>, and is cheap: no extra rows, no new data.</li>
+<li>For <em>trees</em>, weights change gradients and hessians, so the splits and leaf values change. For XGBoost, a very large weight also makes hessians huge for positives, which can make training unstable. A common compromise is <code>sqrt(neg/pos)</code>.</li>
+<li><strong>It distorts probabilities.</strong> A weighted model's output is no longer the true P(fraud). See section 7.</li>
+</ul>
+<p><strong>Multi-class</strong> (Artemis-style). Pass <code>sample_weight</code> computed per class with <code>sklearn.utils.class_weight.compute_sample_weight("balanced", y)</code>. Be careful with extremely rare classes: a class with 5 examples and a weight of 400 means 5 noisy examples get enormous influence.</p>
+
+<h3>4. Threshold moving: the cheapest and often best fix</h3>
+<p>A classifier outputs a score; the default threshold 0.5 is only right when classes are balanced <em>and</em> mistakes cost the same. Neither holds in fraud. Moving the threshold costs nothing and doesn't retrain anything.</p>
+<p><strong>Cost-based threshold.</strong> If a false negative costs C_FN and a false positive costs C_FP, flag a transaction when the expected cost of ignoring it exceeds the expected cost of reviewing it: p · C_FN &gt; (1 − p) · C_FP. This gives (for a <em>calibrated</em> p):</p>
+<div class="formula">flag if p &gt; t* = C_FP / (C_FP + C_FN)</div>
+<p><strong>Worked example.</strong> Missing a fraud loses ₹5,000 on average; reviewing a flagged transaction costs an analyst ₹50. Then t* = 50 / 5,050 = <strong>0.0099</strong>: flag anything with more than a 1% fraud probability. The threshold is tiny because misses are 100× more expensive than false alarms.</p>
+<p>Compare two operating points on 1M transactions:</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>FP</th><th>FN</th><th>Cost</th></tr>
+<tr><td>Model A (aggressive threshold)</td><td>120</td><td>20</td><td>120 × 50 + 20 × 5,000 = ₹106,000</td></tr>
+<tr><td>Model B (conservative threshold)</td><td>30</td><td>60</td><td>30 × 50 + 60 × 5,000 = ₹301,500</td></tr>
+</table></div>
+<p>B has fewer false alarms and a much higher bill. This is why "number of alerts" or F1 alone is a bad objective.</p>
+<p><strong>Capacity-based threshold.</strong> When the team can review K alerts per day, sort scores and flag the top K. Don't hard-code a probability: score distributions drift, so a fixed 0.3 might produce 200 or 2,000 alerts next month. Use a <em>quantile</em> (the daily top-K, or the threshold that yields K/N of traffic), and monitor the precision of that top slice.</p>
+<p><strong>In scikit-learn ≥ 1.5</strong>, <code>TunedThresholdClassifierCV</code> picks a threshold by cross-validation for a metric you give it, so you don't hand-roll it.</p>
+
+<h3>5. Resampling: random over/under-sampling and SMOTE</h3>
+<p>Resampling changes the <em>training data</em> so the classes are less lopsided.</p>
+<div class="table-wrap"><table>
+<tr><th>Method</th><th>What it does</th><th>Pros</th><th>Cons</th></tr>
+<tr><td>Random oversampling</td><td>Duplicate minority rows</td><td>Simple; no information lost</td><td>Exact duplicates: easy to overfit, especially with deep trees</td></tr>
+<tr><td>Random undersampling</td><td>Drop majority rows</td><td>Faster training; fewer rows</td><td>Throws away information; higher variance</td></tr>
+<tr><td>SMOTE</td><td>Create <em>synthetic</em> minority rows by interpolation</td><td>Fills in the minority region rather than copying points</td><td>Can create unrealistic or overlapping points; slow in high dimension; see below</td></tr>
+</table></div>
+
+<p><strong>How SMOTE works.</strong> For a minority point <em>a</em>: find its k nearest minority neighbours (default k = 5), pick one neighbour <em>b</em> at random, and create a new point on the line segment between them:</p>
+<div class="formula">x_new = a + λ · (b − a),     λ ~ Uniform(0, 1)</div>
+<p><strong>Worked example.</strong> a = (2, 3), b = (4, 7), λ = 0.25. Then x_new = (2 + 0.25 × 2, 3 + 0.25 × 4) = <strong>(2.5, 4.0)</strong>.</p>
+
+<p><strong>Where SMOTE goes wrong:</strong></p>
+<ul>
+<li><strong>Noise and overlap.</strong> If a minority point sits inside the majority region (label noise or genuinely ambiguous), SMOTE spreads more minority points into that region, blurring the boundary. Variants like Borderline-SMOTE and SMOTE-ENN try to manage this.</li>
+<li><strong>Categorical and mixed features.</strong> Interpolating "merchant category" makes no sense. Use <code>SMOTENC</code> (handles categorical columns) or avoid SMOTE.</li>
+<li><strong>High dimensions.</strong> Nearest neighbours become meaningless in hundreds of dimensions (the curse of dimensionality, Day 29). Interpolated points in a 384-d text-embedding space need not correspond to any real email.</li>
+<li><strong>Trees.</strong> Gradient-boosted trees already handle imbalance fairly well with class weights and threshold tuning. Studies (e.g. "To SMOTE, or not to SMOTE?") find SMOTE often gives little or no benefit over those, especially for strong classifiers. It has more effect with weak, distance-based models.</li>
+<li><strong>It changes the class prior.</strong> The model learns on 50/50 data but is deployed on 0.1/99.9 data. Its probabilities are inflated (section 7).</li>
+</ul>
+<div class="tip"><strong>A sane default for 1:500.</strong> Fit a GBM with no resampling and PR-AUC as the metric. Then try <code>scale_pos_weight</code> (maybe the square root of the ratio). Then tune the threshold. Add resampling only if these fail, and judge it by PR-AUC on an <em>untouched</em> validation set. Keep the train/validation/test sets at the natural class ratio.</div>
+
+<h3>6. Resample only inside the training folds (leakage)</h3>
+<p>The most common imbalance bug: oversample first, then split or cross-validate.</p>
+<pre><code># WRONG
+X_res, y_res = SMOTE().fit_resample(X, y)                 # synthetic points built from ALL rows
+scores = cross_val_score(model, X_res, y_res, cv=5)       # validation folds contain
+                                                          # synthetic copies of training points</code></pre>
+<p>Why this is leakage. A synthetic point is an interpolation between real minority points. If one parent lands in the training fold and the synthetic child in the validation fold (or the reverse), the validation fold contains something the model has effectively already seen. The model scores very well on "new" minority points that are blends of ones it trained on. Also, the validation set is now 50/50 synthetic data, not the real 0.1% distribution, so precision and PR-AUC mean nothing.</p>
+<p><strong>The rule:</strong> split first. Apply resampling <em>only to the training portion of each fold</em>. Evaluate on the untouched, naturally imbalanced validation portion. The <code>imblearn.pipeline.Pipeline</code> does exactly that: its sampler runs during <code>fit</code> and is skipped during <code>predict</code>/<code>score</code>.</p>
+<pre><code>from imblearn.pipeline import Pipeline          # not sklearn.pipeline: samplers need imblearn's Pipeline
+from imblearn.over_sampling import SMOTE
+pipe = Pipeline([("smote", SMOTE(random_state=0)), ("clf", model)])
+cross_val_score(pipe, X, y, cv=StratifiedKFold(5, shuffle=True, random_state=0),
+                scoring="average_precision")</code></pre>
+<p>The same principle covers scaling, imputation, target encoding and feature selection: <strong>anything fit on data goes inside the fold</strong>. For time-ordered data like fraud, also split by time (train on the past, test on the future), then resample only within training.</p>
+
+<h3>7. Calibration after resampling or weighting</h3>
+<p>A <strong>calibrated</strong> model's "0.3" means that about 30% of such cases are positive. Resampling and class weights deliberately distort this: the model learns a different prior from the one it will face.</p>
+<p><strong>Undersampling.</strong> Suppose you keep a fraction β of the negatives (β = 0.1 means keep 10%). In odds terms, the sampled data has β times fewer negatives, so the model's odds are inflated by 1/β. To recover true probabilities:</p>
+<div class="formula">p = β · pₛ / (β · pₛ − pₛ + 1)           (pₛ = score from the model trained on resampled data)
+equivalently:  true_odds = β × sampled_odds</div>
+<p><strong>Worked example.</strong> β = 0.1 and the model outputs pₛ = 0.5 (odds 1). True odds = 0.1 × 1 = 0.1, so p = 0.1 / 1.1 = <strong>0.0909</strong>. Formula check: 0.05 / (0.05 − 0.5 + 1) = 0.05 / 0.55 = 0.0909. A "50% fraud" output is really a 9% probability. With pₛ = 0.8 (odds 4): true odds 0.4, p = 0.2857.</p>
+<p><strong>Class weights work the same way:</strong> weighting positives by w multiplies odds by about w, so divide the odds by w to undo it. SMOTE and random oversampling shift the prior similarly.</p>
+<p><strong>When it matters.</strong></p>
+<ul>
+<li><strong>If you only rank or use a top-K list</strong> (alert capacity), calibration doesn't matter: the order of scores is unchanged by a monotonic distortion.</li>
+<li><strong>If probabilities feed decisions</strong>: expected-cost thresholds (section 4), expected loss in credit risk, pricing, or showing a score to an agent, you must recalibrate. Fit Platt scaling or isotonic regression on a held-out set <em>with the natural class ratio</em> (<code>CalibratedClassifierCV</code>), or apply the analytic correction above.</li>
+</ul>
+<div class="warn"><strong>Interview trap.</strong> "We used SMOTE, so the cost-based threshold of 0.01 didn't work" is a classic. If the model was trained on 50/50 data, a score of 0.01 means something completely different. Either calibrate, or choose the threshold empirically on an untouched validation set.</div>
+
+<h3>8. Focal loss (preview)</h3>
+<p>Focal loss, from the RetinaNet object-detection paper, reshapes the cross-entropy so that easy examples contribute almost nothing:</p>
+<div class="formula">FL(pₜ) = − (1 − pₜ)^γ · log(pₜ)         pₜ = model's probability for the true class,  γ ≥ 0 (often 2)</div>
+<p><strong>Worked example.</strong> An easy negative with pₜ = 0.99, γ = 2: the modulating factor is (1 − 0.99)² = 0.0001, so its loss drops by 10,000×. A hard positive with pₜ = 0.1: factor (0.9)² = 0.81, so it keeps 81% of its loss. With 1,000,000 easy negatives, plain cross-entropy would be flooded by their small losses; focal loss makes them nearly invisible, and the model focuses on the hard cases. It is mainly used with neural networks (we revisit it in the deep-learning weeks). For GBMs, class weights usually do the job.</p>
+
+<h3>The order of preference</h3>
+<div class="table-wrap"><table>
+<tr><th>Step</th><th>Do this</th><th>Why first</th></tr>
+<tr><td>1</td><td>Pick the right metric (PR-AUC, recall at precision or capacity, expected cost)</td><td>You can't improve what you measure wrongly</td></tr>
+<tr><td>2</td><td>Stratified, time-aware splits at the natural ratio</td><td>Honest evaluation</td></tr>
+<tr><td>3</td><td>Class weights / <code>scale_pos_weight</code></td><td>Cheap, no new data, works with any model</td></tr>
+<tr><td>4</td><td>Tune the decision threshold on validation data</td><td>Free; directly encodes business costs</td></tr>
+<tr><td>5</td><td>Resampling (SMOTE, undersampling) inside the CV pipeline</td><td>Only if 3 and 4 fall short. Judge it on untouched data.</td></tr>
+<tr><td>6</td><td>Recalibrate if probabilities will be used</td><td>Weights and resampling distort probabilities</td></tr>
+<tr><td>7</td><td>Better features and more minority data</td><td>Often the real fix: no trick replaces information</td></tr>
+</table></div>
+
+<div class="warn"><strong>Artemis connection, and an interview trap.</strong> Likely question: "How did you handle class imbalance and rare classes?" (Question 5 on your Artemis list.) A strong answer is specific:
+<ul>
+<li>What was the class distribution, and how many classes had fewer than, say, 50 examples? Micro, macro or weighted F1? Macro is what exposes rare-class failures. Micro/accuracy hides them.</li>
+<li>What did you actually do: merging near-duplicate labels (Day 1), sample weights, a minimum-confidence abstain path, collecting more examples for rare categories? Don't claim SMOTE unless you did it.</li>
+<li>If you resampled: was it inside the CV folds, on <em>embeddings</em> (high-dimensional, so risky), and did you measure per-class recall before and after?</li>
+<li>For low-confidence predictions, route to a human instead of forcing a rare-class label. That is threshold moving in multi-class form.</li>
+</ul>
+Write your honest version down tonight. It goes straight into tomorrow's Artemis defense sheet.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Notebook: <code>week04/day27_imbalance.ipynb</code>. Install: <code>pip install imbalanced-learn xgboost scikit-learn</code>. We start with a fast synthetic dataset so every experiment runs in seconds, then (optionally) repeat the comparison on real fraud data.</p>
+
+<div class="card"><h4>Task 1: Data, and the accuracy trap (10 min)</h4>
+<p>Generate 60,000 rows at about 0.5% positives. Split stratified 70/30. Report the accuracy and PR-AUC of a <code>DummyClassifier(strategy="prior")</code> and the PR-AUC baseline (the prevalence).</p>
+<pre><code>import numpy as np, pandas as pd
+from sklearn.datasets import make_classification
+from sklearn.model_selection import train_test_split
+from sklearn.dummy import DummyClassifier
+from sklearn.metrics import accuracy_score, average_precision_score, precision_recall_curve
+
+X, y = make_classification(n_samples=60_000, n_features=20, n_informative=6, n_redundant=2,
+                           weights=[0.995], flip_y=0.002, class_sep=0.8, random_state=0)
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, stratify=y, random_state=0)
+print(y.mean())
+...</code></pre>
+<p><strong>What to observe:</strong> accuracy about 0.995 for the dummy, PR-AUC about equal to the prevalence (about 0.005).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>dummy = DummyClassifier(strategy="prior").fit(X_tr, y_tr)
+p = dummy.predict_proba(X_te)[:, 1]
+print("accuracy:", accuracy_score(y_te, dummy.predict(X_te)))   # about 0.995
+print("PR-AUC:  ", average_precision_score(y_te, p))            # = prevalence in the test set
+print("baseline (prevalence):", y_te.mean())</code></pre></div></details></div>
+
+<div class="card"><h4>Task 2: Compare four strategies on PR-AUC and recall@precision 0.9 (20 min)</h4>
+<p>Train an <code>XGBClassifier</code> (<code>n_estimators=300, learning_rate=0.1, max_depth=4, tree_method="hist"</code>) with each of: (a) no handling, (b) <code>scale_pos_weight = neg/pos</code>, (c) SMOTE inside an <code>imblearn</code> pipeline (<code>sampling_strategy=0.2</code>), (d) random undersampling (<code>sampling_strategy=0.2</code>). Evaluate each on the untouched test set: PR-AUC, and recall at precision ≥ 0.9 (0 if never reached). Collect a table.</p>
+<pre><code>from xgboost import XGBClassifier
+from imblearn.pipeline import Pipeline
+from imblearn.over_sampling import SMOTE
+from imblearn.under_sampling import RandomUnderSampler
+
+def recall_at_precision(y_true, score, target=0.9):
+    ...
+
+def make_xgb(**kw):
+    return XGBClassifier(n_estimators=300, learning_rate=0.1, max_depth=4,
+                         tree_method="hist", eval_metric="aucpr", random_state=0, **kw)
+...</code></pre>
+<p><strong>What to observe:</strong> the differences between strategies are usually small and inconsistent; none, weights and SMOTE often land within a few PR-AUC points. Don't expect SMOTE to win. Notice which strategy changes <em>recall at the default 0.5 threshold</em> most (resampling and weights raise it, but they mostly move you along the same PR curve).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def recall_at_precision(y_true, score, target=0.9):
+    p, r, _ = precision_recall_curve(y_true, score)
+    ok = p &gt;= target
+    return float(r[ok].max()) if ok.any() else 0.0
+
+neg, pos = (y_tr == 0).sum(), (y_tr == 1).sum()
+models = {
+    "none":        make_xgb(),
+    "weight":      make_xgb(scale_pos_weight=neg / pos),
+    "smote":       Pipeline([("s", SMOTE(sampling_strategy=0.2, random_state=0)), ("m", make_xgb())]),
+    "undersample": Pipeline([("s", RandomUnderSampler(sampling_strategy=0.2, random_state=0)), ("m", make_xgb())]),
+}
+rows = []
+for name, m in models.items():
+    m.fit(X_tr, y_tr)
+    s = m.predict_proba(X_te)[:, 1]
+    rows.append({"strategy": name,
+                 "PR-AUC": round(average_precision_score(y_te, s), 4),
+                 "recall@P0.9": round(recall_at_precision(y_te, s), 3),
+                 "recall@0.5": round(((s &gt; 0.5) &amp; (y_te == 1)).sum() / y_te.sum(), 3)})
+print(pd.DataFrame(rows))</code></pre>
+<p>In <code>sampling_strategy=0.2</code>, the number is the desired ratio of minority to majority <em>after</em> resampling (positives = 20% of negatives). Pipeline samplers only act in <code>fit</code>, so predictions on <code>X_te</code> use the natural data.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Demonstrate the SMOTE leakage (10 min)</h4>
+<p>On a smaller, noisier set (6,000 rows, 3% positive, <code>flip_y=0.05</code>), cross-validate a <code>RandomForestClassifier(n_estimators=200, random_state=0)</code> with PR-AUC scoring in two ways: (a) wrong: SMOTE the whole dataset, then <code>cross_val_score</code>; (b) right: <code>imblearn</code> pipeline. Compare.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.ensemble import RandomForestClassifier
+from sklearn.model_selection import cross_val_score, StratifiedKFold
+
+Xs, ys = make_classification(n_samples=6000, n_features=20, n_informative=5, weights=[0.97],
+                             flip_y=0.05, class_sep=0.7, random_state=1)
+cv = StratifiedKFold(5, shuffle=True, random_state=0)
+rf = RandomForestClassifier(n_estimators=200, random_state=0, n_jobs=-1)
+
+Xr, yr = SMOTE(random_state=0).fit_resample(Xs, ys)                      # leak: resampled first
+wrong = cross_val_score(rf, Xr, yr, cv=cv, scoring="average_precision").mean()
+
+right = cross_val_score(Pipeline([("s", SMOTE(random_state=0)), ("m", rf)]),
+                        Xs, ys, cv=cv, scoring="average_precision").mean()
+print(f"leaky: {wrong:.3f}   correct: {right:.3f}")</code></pre>
+<p>Expect the leaky score to be far higher (it is evaluated on a 50/50 set of real plus synthetic points, a much easier problem, and synthetic children of training points sit in the validation folds). The correct pipeline score is evaluated on the natural 3% distribution and will be much lower. That gap is the "improvement" that disappears in production.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Threshold at capacity, threshold by cost, and recalibration (10 min)</h4>
+<p>Using the "none" model from Task 2:</p>
+<ol>
+<li>Your team can review 0.2% of test transactions (<code>K = int(0.002 * len(y_te))</code>). Compute precision@K and recall@K.</li>
+<li>With C_FN = 5,000 and C_FP = 50, compute t* and the expected total cost at t* vs at 0.5.</li>
+<li>Fit the undersampling pipeline, then convert its scores back to probabilities with the β correction. The positives:negatives ratio of the original training data and <code>sampling_strategy=0.2</code> give β = (pos/neg)/0.2 ≈ 0.025. Check that the mean corrected probability is near the true prevalence.</li>
+</ol>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>m = models["none"]; s = m.predict_proba(X_te)[:, 1]
+y_arr = np.asarray(y_te)
+
+# 1. Capacity
+K = int(0.002 * len(y_arr))
+top = np.argsort(-s)[:K]
+print("K =", K, " precision@K =", y_arr[top].mean(), " recall@K =", y_arr[top].sum() / y_arr.sum())
+
+# 2. Cost-based
+C_FN, C_FP = 5000, 50
+t_star = C_FP / (C_FP + C_FN)                       # 0.0099
+def cost(th):
+    pred = s &gt; th
+    fp = ((pred) &amp; (y_arr == 0)).sum(); fn = ((~pred) &amp; (y_arr == 1)).sum()
+    return fp * C_FP + fn * C_FN
+print("t* =", round(t_star, 4), " cost@t* =", cost(t_star), " cost@0.5 =", cost(0.5))
+
+# 3. Undersampling correction
+beta = (pos / neg) / 0.2          # fraction of negatives kept: after sampling, pos/neg_kept = 0.2
+s_u = models["undersample"].predict_proba(X_te)[:, 1]
+p_corr = beta * s_u / (beta * s_u - s_u + 1)
+print("mean raw:", s_u.mean(), " mean corrected:", p_corr.mean(), " true prevalence:", y_arr.mean())</code></pre>
+<p>Expected: cost at t* is much lower than at 0.5 (the 0.5 threshold misses many frauds, each costing 5,000). The raw undersampled scores average around 0.15–0.2 (inflated), while the corrected mean is close to the true 0.5%. Because the correction is monotonic, the PR-AUC of <code>p_corr</code> equals that of <code>s_u</code>.</p></div></details></div>
+
+<div class="card"><h4>Task 5 (optional, if time remains): Real fraud data</h4>
+<p>The Kaggle Credit Card Fraud dataset (284,807 transactions, 492 frauds, 0.17%): <a href="https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud">kaggle.com/datasets/mlg-ulb/creditcardfraud</a>. It's also on OpenML, which needs no login:</p>
+<pre><code>from sklearn.datasets import fetch_openml
+d = fetch_openml(data_id=1597, as_frame=True)          # "creditcard"
+X, y = d.data, d.target.astype(int)
+print(X.shape, y.mean())                               # (284807, 30), about 0.0017</code></pre>
+<p>Repeat Task 2 on this data (stratified 70/30 split is fine today; tomorrow you'll do a time-aware split). With ~340 training positives, SMOTE with <code>sampling_strategy=0.1</code> will generate about 20,000 synthetic rows. It's quick with XGBoost. Fill in the table and note which strategy, if any, beats "none".</p></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: (1) "Order of preference for imbalance, and why resampling is last"; (2) "Why SMOTE before CV is leakage, and the fix"; (3) "Cost-based threshold t* = C_FP / (C_FP + C_FN), and the undersampling probability correction".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds before opening the model answer.</p>
+
+<div class="q"><strong>1. How do you handle a 1:500 class imbalance?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I start with the metric, because accuracy is meaningless at that ratio: I use PR-AUC and recall at a precision or alert-capacity that the business can live with, evaluated on stratified, ideally time-ordered splits that keep the natural ratio. Then I train a strong baseline (a gradient-boosted model) with no resampling and look at the PR curve. Next, class weights (<code>scale_pos_weight</code> around neg/pos, or its square root if training gets unstable), then I tune the decision threshold on validation data using the cost ratio or the review capacity. Only if that isn't enough do I try resampling, and then strictly inside the CV folds with an imblearn pipeline, judging it on an untouched validation set. If probabilities matter downstream, I recalibrate afterwards. And I'd also consider whether more minority data or better features would help more than any sampling trick.</p></div></details></div>
+
+<div class="q"><strong>2. Does SMOTE help tree models?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Usually little. Trees and boosted trees are fairly robust to imbalance when you use weights and tune the threshold. SMOTE interpolates in feature space, which assumes the space between two minority points is also minority, and that's often untrue with categorical features, noise, or high dimensions. It can blur the decision boundary and inflate probabilities. Empirical studies find it rarely beats class weights or threshold moving for strong classifiers. It can help weak or distance-based learners (KNN, SVM, logistic regression) or very small minority classes. If I try it I treat it as a hyperparameter, put it inside the CV pipeline, and keep it only if PR-AUC on untouched data improves in a way that's larger than the fold-to-fold noise.</p></div></details></div>
+
+<div class="q"><strong>3. How do resampling and calibration interact?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Resampling (and class weighting) changes the class prior the model learns from, so its predicted probabilities are inflated relative to production. Ranking metrics like ROC-AUC and PR-AUC are unaffected by this monotonic shift, so a top-K alert list is fine. But anything that interprets the number as a probability breaks: cost-based thresholds, expected-loss calculations, or showing a risk score to a customer. For undersampling with a keep-rate β, the fix is p = β·pₛ / (β·pₛ − pₛ + 1); for a general approach, fit Platt or isotonic calibration on a held-out set with the real class ratio. Note that I'd validate calibration with a reliability curve and Brier score on natural-ratio data.</p></div></details></div>
+
+<div class="q"><strong>4. The fraud team can review 500 alerts a day out of 1M transactions. How do you set the threshold?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I'd use a capacity-based rule: score the day's transactions and send the top 500 to review, rather than a fixed probability cutoff, because score distributions drift and a fixed cutoff could give 50 or 5,000 alerts. Offline I choose the model by recall@500-per-1M (equivalently the top 0.05%), and report precision at that point. I'd also tell the business the ceiling: if there are about 1,000 frauds a day, the maximum recall is 50% regardless of the model, so capacity, not modelling, may be the bottleneck. Beyond the cap, I'd suggest a tiering strategy: auto-block the very highest scores, send the next band to analysts, and add friction (step-up authentication) for a third band, rather than ignoring everything below rank 500. Then monitor precision of the top slice and the drift of the score distribution.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) Artemis has rare email categories. How did you handle imbalance and rare classes?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<p>Use your real details. A strong answer includes:</p>
+<ul>
+<li>The actual class distribution and how many classes were rare. Which F1 average you reported (macro vs micro vs weighted) and why. Macro exposes rare classes, while micro is dominated by big ones.</li>
+<li>What you did: label merging for near-duplicates, per-class sample weights or class-weighted loss, a confidence threshold with a human-review route, or collecting more examples. Say what you measured, e.g. per-class precision/recall before and after.</li>
+<li>If you used oversampling or SMOTE on embeddings: that it was inside the training folds, and an honest discussion of the risk of interpolating in a high-dimensional embedding space.</li>
+<li>How the low-confidence/abstain path interacts with rare classes, and how you'd monitor rare-class recall in production.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> 998 negatives, 2 positives. What's the accuracy of always predicting 0? What <code>scale_pos_weight</code> would you use?
+<details><summary>Answer</summary><div class="answer">Accuracy = 998 / 1000 = <strong>0.998</strong>, while recall is 0. <code>scale_pos_weight = n_neg / n_pos = 998 / 2 = 499</code>. After weighting, the two positives carry 2 × 499 = 998, the same total as the 998 negatives. (With only 2 positives, this model would be extremely noisy anyway. You need more data.)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why must SMOTE go inside the cross-validation pipeline?
+<details><summary>Answer</summary><div class="answer">SMOTE builds synthetic points from neighbouring real minority points. If you run it before splitting, a synthetic point in a validation fold can be a blend of real points sitting in the training fold, so the validation fold leaks information about training data. The validation set also becomes artificially balanced, so precision, PR-AUC and calibration no longer reflect production. Inside an <code>imblearn</code> pipeline, SMOTE runs only on each fold's training portion, and validation folds keep the natural distribution.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write an <code>imblearn</code> Pipeline with SMOTE + XGBoost inside <code>cross_val_score</code>, scored by PR-AUC.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from imblearn.pipeline import Pipeline
+from imblearn.over_sampling import SMOTE
+from sklearn.model_selection import cross_val_score, StratifiedKFold
+from xgboost import XGBClassifier
+
+pipe = Pipeline([
+    ("smote", SMOTE(sampling_strategy=0.2, random_state=0)),
+    ("xgb", XGBClassifier(n_estimators=300, max_depth=4, learning_rate=0.1, tree_method="hist")),
+])
+cv = StratifiedKFold(5, shuffle=True, random_state=0)
+scores = cross_val_score(pipe, X, y, cv=cv, scoring="average_precision")
+print(scores.mean(), scores.std())</code></pre>
+Important: import <code>Pipeline</code> from <code>imblearn.pipeline</code>; scikit-learn's own <code>Pipeline</code> refuses samplers.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> The fraud team can review 500 alerts/day out of 1M transactions. How do you set the threshold?
+<details><summary>Answer</summary><div class="answer">Use a rank-based cutoff: flag the 500 highest-scoring transactions each day (the top 0.05%), not a fixed probability. Choose models by recall@top-500 (or top 0.05% in offline data), report precision at that point, and state the recall ceiling (if there are ~1,000 frauds a day, the maximum is 50%). Monitor top-slice precision and score drift, and consider a tiered response beyond the cap (auto-block, review, step-up authentication).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Missing a fraud costs ₹5,000. Reviewing a flagged transaction costs ₹50. For a calibrated model, what threshold minimizes expected cost?
+<details><summary>Answer</summary><div class="answer">Flag when p · 5000 &gt; (1 − p) · 50, i.e. p &gt; 50 / (50 + 5000) = 50 / 5050 = <strong>0.0099</strong> (about 1%). If the model was trained with resampling or weights, its scores aren't calibrated and this threshold would be wrong until you recalibrate.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A model trained after keeping only 10% of negatives (β = 0.1) outputs 0.5 for a transaction. What is the corrected probability of fraud?
+<details><summary>Answer</summary><div class="answer">Sampled odds = 0.5 / 0.5 = 1. True odds = β × sampled odds = 0.1. p = 0.1 / 1.1 = <strong>0.0909</strong>. Formula: βpₛ / (βpₛ − pₛ + 1) = 0.05 / (0.05 − 0.5 + 1) = 0.05 / 0.55 = 0.0909.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> TP = 80, FP = 120, FN = 20. Compute precision, recall, F1, and F2. Which would you quote to a fraud head, and why?
+<details><summary>Answer</summary><div class="answer">Precision = 80/200 = 0.40; recall = 80/100 = 0.80; F1 = 2(0.4)(0.8)/(1.2) = <strong>0.533</strong>; F2 = 5(0.4)(0.8)/(4 × 0.4 + 0.8) = 1.6/2.4 = <strong>0.667</strong>. I'd quote precision and recall separately (plus the cost), because they map to analyst workload and fraud loss. F2 is reasonable as a single number when misses are costlier than false alarms, but no F-score replaces an explicit cost comparison.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Your ROC-AUC is 0.98 and PR-AUC is 0.15 on a 0.1% fraud problem. Contradiction?
+<details><summary>Answer</summary><div class="answer">No. ROC-AUC uses the false-positive <em>rate</em>, which is diluted by the huge number of negatives, so even a ranking that puts many negatives above positives looks good. PR-AUC depends on precision, which is hurt directly by each false positive. PR-AUC of 0.15 vs a baseline of 0.001 is actually 150× better than random, but it still means precision is low at most recalls. For a rare-event problem, PR-AUC (and the PR curve) describes the experience of the analyst who has to review the alerts.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A colleague says, "We applied SMOTE and the average predicted fraud probability jumped from 0.2% to 20%. The model is broken." Is it?
+<details><summary>Answer</summary><div class="answer">Not necessarily. SMOTE changes the training prior, so the model's raw scores are inflated by design. The ranking can be perfectly fine. Check PR-AUC and recall@capacity on an untouched natural-ratio validation set. If probabilities matter, recalibrate (Platt, isotonic, or the analytic odds correction). If someone uses the raw 20% as a real probability, that is the bug.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://imbalanced-learn.org/stable/user_guide.html">imbalanced-learn user guide</a> <span class="src">(the "Over-sampling", "Under-sampling" and "Common pitfalls" sections, especially the data-leakage example)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/classification_threshold.html">scikit-learn: Tuning the decision threshold</a> <span class="src">(FixedThresholdClassifier and TunedThresholdClassifierCV)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/calibration.html">scikit-learn: Probability calibration</a> <span class="src">(reliability curves, Platt vs isotonic)</span></li>
+<li><a href="https://arxiv.org/abs/1106.1813">SMOTE paper (Chawla et al.)</a> <span class="src">(Section 3: the algorithm; Section 4 on why it can help over plain oversampling)</span></li>
+<li><a href="https://arxiv.org/abs/2201.08528">To SMOTE, or not to SMOTE?</a> <span class="src">(the experimental results comparing SMOTE with other balancing approaches)</span></li>
+<li><a href="https://arxiv.org/abs/1708.02002">Focal Loss for Dense Object Detection</a> <span class="src">(Section 3: the focal loss definition and the effect of γ)</span></li>
+<li><a href="https://xgboost.readthedocs.io/en/stable/tutorials/param_tuning.html">XGBoost: parameter tuning notes</a> <span class="src">(the "Handle Imbalanced Dataset" section on scale_pos_weight)</span></li>
+</ul>
+
+<div class="pager"><a href="day-26.html">← Day 26: LightGBM, CatBoost &amp; choosing a GBM</a><a href="day-28.html">Day 28: Project 3: Fraud detection + Artemis defense sheet →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 27 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

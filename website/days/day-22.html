@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 22 · Decision trees</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-23.html">Day 23 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 4 · Trees &amp; boosting · Week 4</p>
+<h1>Day 22: Decision trees</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Classical ML</span><span class="pill">Links to: XGBoost in Artemis, credit risk rules</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="22"> Mark Day 22 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: partitioning, impurity, gain, regression trees, pruning, scaling, instability</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards (Project 2, metrics, CV)</td></tr>
+<tr><td>40 min</td><td>Read the 7 sections below. Redo the Gini and entropy hand calculation on paper before reading the numbers.</td></tr>
+<tr><td>40 min</td><td>Practice tasks 1–4 on the German Credit data</td></tr>
+<tr><td>15 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>How a tree picks a split: try every feature and threshold, keep the one with the largest impurity decrease.</li>
+<li>Gini vs entropy, and how to compute both by hand.</li>
+<li>How regression trees split (variance reduction) and predict (leaf mean).</li>
+<li>Why deep trees overfit, and how <code>max_depth</code>, <code>min_samples_leaf</code> and <code>ccp_alpha</code> fight it.</li>
+<li>Why trees don't need feature scaling, and why a single tree is unstable (high variance).</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Recursive partitioning: a game of 20 questions</h3>
+<p>Picture a loan officer with a stack of applications. They ask one yes/no question ("Has the applicant missed a payment in the last year?"), split the stack in two, then ask a different question of each smaller stack, and so on. Eventually each small stack is mostly one outcome, and that outcome becomes the prediction for anyone who lands there. That is a decision tree.</p>
+<p>Formally, a tree <strong>recursively partitions</strong> the feature space into axis-aligned boxes:</p>
+<ul>
+<li>An <strong>internal node</strong> holds a test like <code>income ≤ 42,000</code> (numeric) or <code>purpose ∈ {car, furniture}</code> (categorical).</li>
+<li>Each <strong>branch</strong> is one outcome of the test.</li>
+<li>A <strong>leaf</strong> holds a prediction: the majority class (or class proportions) for classification, the mean target for regression.</li>
+</ul>
+<p>The algorithm (CART, which scikit-learn implements) is <em>greedy</em>:</p>
+<div class="formula">grow(node):
+  if stopping rule met: make a leaf, return
+  for every feature j, for every candidate threshold t:
+      score the split (xⱼ ≤ t) by how much it reduces impurity
+  keep the best (j, t); send rows left/right
+  grow(left); grow(right)</div>
+<p>"Greedy" means it picks the best split <em>right now</em> and never revisits it. Finding the globally optimal tree is NP-hard, so greedy is the practical compromise. The cost: a split that looks useless alone (but enables a great split below it) can be missed. The XOR pattern is the classic example: neither feature alone separates the classes, both together do perfectly.</p>
+<p><strong>Candidate thresholds.</strong> For a numeric feature with sorted unique values v₁ &lt; v₂ &lt; … &lt; vₖ, the only splits that change anything are between neighbours, so CART tries the midpoints (vᵢ + vᵢ₊₁)/2. With n rows and d features, a node costs roughly O(d · n log n) for the sort, and the whole tree is about O(d · n log n · depth). Histogram-based methods (LightGBM, XGBoost <code>hist</code>, Day 26) bucket each feature into ~256 bins to make this much cheaper.</p>
+
+<h3>2. Impurity: Gini and entropy</h3>
+<p>A node is <strong>pure</strong> if all its rows share one class. Impurity measures how mixed it is. Let pₖ be the fraction of class k in the node.</p>
+<div class="formula">Gini(node)    = 1 − Σₖ pₖ²
+Entropy(node) = − Σₖ pₖ log₂ pₖ          (0·log 0 is taken as 0)
+Misclassification error = 1 − maxₖ pₖ</div>
+<p><strong>Intuition for Gini:</strong> pick two rows at random (with replacement) from the node. Gini is the probability they have <em>different</em> labels. A pure node gives 0. A 50/50 binary node gives 0.5, the maximum for two classes.</p>
+<p><strong>Intuition for entropy:</strong> the average number of yes/no bits you need to communicate the label of a random row. Pure node: 0 bits. 50/50: exactly 1 bit.</p>
+<div class="table-wrap"><table>
+<tr><th>Node (defaults : repaid)</th><th>p(default)</th><th>Gini</th><th>Entropy (bits)</th></tr>
+<tr><td>10 : 0</td><td>1.0</td><td>0</td><td>0</td></tr>
+<tr><td>8 : 2</td><td>0.8</td><td>1 − 0.64 − 0.04 = 0.32</td><td>0.722</td></tr>
+<tr><td>4 : 6</td><td>0.4</td><td>1 − 0.16 − 0.36 = 0.48</td><td>0.971</td></tr>
+<tr><td>5 : 5</td><td>0.5</td><td>0.5</td><td>1.0</td></tr>
+</table></div>
+<p>Both curves are 0 at the ends and peak at 50/50. Entropy is slightly more "rounded" (it punishes mixed nodes a bit more), but in practice the two choose the same split the vast majority of the time. Gini is the sklearn default because it avoids the logarithm and is a little faster.</p>
+<div class="note"><strong>Why not just use misclassification error?</strong> It is not strictly concave, so it is often blind to useful splits. Example: a parent [40+, 40−] split into [30+, 10−] and [10+, 30−] and a different split into [20+, 40−] and [20+, 0−] both have error 0.25 weighted, yet the second creates a pure leaf. Gini (0.375 vs 0.333) and entropy correctly prefer the second. Error is still used when <em>pruning</em>.</div>
+
+<h3>3. Information gain: how a tree actually picks a split</h3>
+<p>A split sends n_L rows left and n_R rows right out of n. Its quality is the drop in <strong>weighted</strong> impurity:</p>
+<div class="formula">Gain = I(parent) − [ (n_L/n)·I(left) + (n_R/n)·I(right) ]</div>
+<p>With entropy as I, this is called <strong>information gain</strong>. With Gini, it is called Gini decrease. sklearn's impurity-based feature importance (Day 23) is just the sum of these decreases, weighted by how many rows reach each node.</p>
+<p><strong>Worked example.</strong> 10 loan applicants: 4 defaulted, 6 repaid. Two candidate splits:</p>
+<ul>
+<li><strong>A: "missed a payment last year?"</strong> Yes → [3 default, 1 repaid] (4 rows). No → [1 default, 5 repaid] (6 rows).</li>
+<li><strong>B: "age &lt; 30?"</strong> Yes → [2, 2] (4 rows). No → [2, 4] (6 rows).</li>
+</ul>
+<div class="formula">Parent:  Gini = 1 − 0.4² − 0.6² = 0.48        Entropy = 0.971
+
+Split A:
+  left  [3,1]: Gini = 1 − 0.75² − 0.25² = 0.375      Entropy = 0.811
+  right [1,5]: Gini = 1 − (1/6)² − (5/6)² = 0.278    Entropy = 0.650
+  weighted Gini = 0.4·0.375 + 0.6·0.278 = 0.317  → Gini gain = 0.48 − 0.317 = 0.163
+  weighted Ent  = 0.4·0.811 + 0.6·0.650 = 0.715  → info gain = 0.971 − 0.715 = 0.256
+
+Split B:
+  left  [2,2]: Gini = 0.5        right [2,4]: Gini = 0.444
+  weighted Gini = 0.4·0.5 + 0.6·0.444 = 0.467    → Gini gain = 0.013
+  info gain = 0.020</div>
+<p>Split A wins under both criteria by a wide margin, which matches intuition: payment history is far more predictive of default than age bracket.</p>
+<p><strong>How features of each type are split:</strong></p>
+<ul>
+<li><strong>Numeric:</strong> threshold tests <code>x ≤ t</code>. Only the order of values matters.</li>
+<li><strong>Categorical (in theory):</strong> partition the categories into two groups. For binary classification there is a neat trick: sort categories by their positive rate, and the best partition is one of the k−1 "prefix" splits of that order. This is what LightGBM and the CART book use.</li>
+<li><strong>Categorical in scikit-learn:</strong> sklearn's trees don't take strings. You one-hot encode (each split tests one category vs the rest; high-cardinality features get fragmented) or ordinal encode (splits treat codes as ordered numbers, which is arbitrary but often works fine for trees because they can make several cuts). <code>HistGradientBoostingClassifier</code>, LightGBM, XGBoost (<code>enable_categorical=True</code>) and CatBoost support categoricals natively.</li>
+<li><strong>Missing values:</strong> since sklearn 1.3, <code>DecisionTreeClassifier</code> (with the default splitter) learns which side missing values should go to. XGBoost does the same with its "default direction" (Day 25).</li>
+</ul>
+<div class="warn"><strong>Information gain is biased toward many-valued features.</strong> A customer-ID column can split the data into tiny pure nodes, giving maximal gain and zero generalization. C4.5 corrects this with <em>gain ratio</em>; CART-style libraries rely on stopping rules. The same bias shows up in impurity-based feature importance tomorrow.</div>
+
+<h3>4. Regression trees: variance reduction</h3>
+<p>For a numeric target, a leaf predicts the <strong>mean</strong> of its rows (this minimizes squared error). The impurity is the <strong>variance</strong> (equivalently MSE around the node mean), and the best split is the one with the largest variance reduction:</p>
+<div class="formula">I(node) = (1/n) Σ (yᵢ − ȳ)²
+Gain    = Var(parent) − [ (n_L/n)·Var(left) + (n_R/n)·Var(right) ]</div>
+<p><strong>Worked example.</strong> Predicting loss amount (₹ thousands) for 5 defaulted loans sorted by loan size: y = [100, 120, 130, 300, 320]. Parent mean = 194, variance = 9,104. Try each of the 4 possible cut points:</p>
+<div class="table-wrap"><table>
+<tr><th>Cut after row</th><th>Left</th><th>Right</th><th>Variance reduction</th></tr>
+<tr><td>1</td><td>[100]</td><td>[120, 130, 300, 320]</td><td>2,209</td></tr>
+<tr><td>2</td><td>[100, 120]</td><td>[130, 300, 320]</td><td>4,704</td></tr>
+<tr><td>3</td><td>[100, 120, 130]</td><td>[300, 320]</td><td><strong>8,971</strong></td></tr>
+<tr><td>4</td><td>[100, 120, 130, 300]</td><td>[320]</td><td>3,969</td></tr>
+</table></div>
+<p>The cut after row 3 wins: left variance 155.6, right variance 100, weighted 0.6·155.6 + 0.4·100 = 133.3, reduction 9,104 − 133.3 = 8,971. The leaves predict 116.7 and 310. A regression tree's prediction function is a <strong>step function</strong>: flat within each box, jumping at thresholds. It cannot extrapolate: for a loan twice as big as any in training, it still predicts 310.</p>
+<div class="tip">This exact procedure, "fit a regression tree to a numeric target", is the building block of gradient boosting (Day 24). Even for classification, GBMs fit <em>regression</em> trees to gradients.</div>
+
+<h3>5. Stopping and pruning</h3>
+<p>Left alone, CART keeps splitting until every leaf is pure or holds one row. Training accuracy hits 100%, and the tree has memorized noise. Two ways to control this:</p>
+<p><strong>Pre-pruning (stopping rules)</strong>, set before training:</p>
+<div class="table-wrap"><table>
+<tr><th>sklearn parameter</th><th>What it does</th><th>Typical values</th></tr>
+<tr><td><code>max_depth</code></td><td>Maximum number of questions on any path</td><td>3–10</td></tr>
+<tr><td><code>min_samples_leaf</code></td><td>Each leaf must hold at least this many rows (smooths leaf estimates)</td><td>20–200, or a fraction like 0.01</td></tr>
+<tr><td><code>min_samples_split</code></td><td>A node needs this many rows to be split at all</td><td>2× min_samples_leaf</td></tr>
+<tr><td><code>max_leaf_nodes</code></td><td>Grows best-first until this many leaves</td><td>8–64</td></tr>
+<tr><td><code>min_impurity_decrease</code></td><td>Skip splits with gain below this</td><td>small, e.g. 1e-4</td></tr>
+<tr><td><code>class_weight</code></td><td>Reweights classes in the impurity (Day 27)</td><td><code>"balanced"</code></td></tr>
+</table></div>
+<p><strong>Post-pruning (cost-complexity pruning)</strong>: grow a big tree, then cut back branches that don't pay for themselves. For a subtree T with |T| leaves and training error R(T):</p>
+<div class="formula">R_α(T) = R(T) + α · |T|</div>
+<p>α is a price per leaf. As α grows, smaller trees win. For each internal node t, the "effective alpha" at which collapsing its branch T_t into a single leaf breaks even is:</p>
+<div class="formula">α_eff(t) = ( R(t) − R(T_t) ) / ( |T_t| − 1 )</div>
+<p><strong>Example:</strong> a branch with 3 leaves has (weighted) training impurity 0.10. Collapsed into one leaf it would be 0.16. α_eff = (0.16 − 0.10)/(3 − 1) = 0.03. For any ccp_alpha ≥ 0.03, the branch is pruned. sklearn's <code>cost_complexity_pruning_path</code> returns the sequence of these alphas; you pick one by cross-validation. Note that sklearn uses the node's <em>impurity</em> as R, not the error rate.</p>
+<p><strong>Why deep trees overfit:</strong> each split halves (roughly) the data in a node. At depth 10 a typical leaf has n/1024 rows. Its prediction is an average over very few points, so it reflects noise. Bias is low (the tree can fit anything), variance is very high.</p>
+
+<h3>6. Why trees don't need feature scaling</h3>
+<p>A split <code>income ≤ 42,000</code> depends only on the <em>order</em> of values. If you divide income by 1,000, the split becomes <code>income ≤ 42</code> and sends exactly the same rows left. Any strictly increasing transformation (standardization, log, rank) leaves the tree unchanged, except for where between two points the threshold lands.</p>
+<p>Consequences:</p>
+<ul>
+<li>No <code>StandardScaler</code> needed for trees, forests or GBMs. Mixed units (₹, counts, ratios) are fine.</li>
+<li>Monotone outliers don't drag the model the way they drag linear regression. A ₹10 crore income simply lands in the top bin.</li>
+<li>Skewed features don't need a log transform for the model's sake (you may still log them for plots).</li>
+</ul>
+<div class="warn"><strong>Trees are not "preprocessing-free".</strong> They still need: encoding of strings (in sklearn), sensible handling of missing values, leakage-free features, and sometimes <em>ratio</em> or <em>difference</em> features. A tree can only cut along one axis at a time, so a relationship like "debt / income &gt; 0.4" takes many staircase splits to approximate. Giving it the ratio directly helps a lot.</div>
+
+<h3>7. Instability, and the pros and cons of a single tree</h3>
+<p><strong>Instability:</strong> change a few training rows and the root split can flip to a different feature. Because everything below the root depends on it, the whole tree changes. Two analysts training on 90% subsamples can get trees that look nothing alike. This is what "high variance" means concretely: the fitted function varies a lot across training samples.</p>
+<p>That instability is exactly what ensembles exploit. Averaging many unstable trees (bagging, Day 23) cancels much of the variance. Adding many small trees sequentially (boosting, Day 24) builds a strong model out of weak, stable pieces.</p>
+<div class="table-wrap"><table>
+<tr><th>Pros</th><th>Cons</th></tr>
+<tr><td>Readable rules (at small depth); easy to explain to credit committees</td><td>High variance: small data changes produce a different tree</td></tr>
+<tr><td>No scaling; handles mixed feature types and non-linearities</td><td>Axis-aligned steps; poor at smooth or diagonal boundaries</td></tr>
+<tr><td>Captures interactions automatically (a split under a split)</td><td>Can't extrapolate beyond the training range</td></tr>
+<tr><td>Fast to train and predict</td><td>Greedy; can miss splits that only help in combination</td></tr>
+<tr><td>Robust to monotone outliers in features</td><td>Usually less accurate than a random forest or GBM</td></tr>
+</table></div>
+<div class="warn"><strong>Interview trap / project connection (Artemis).</strong> XGBoost is an ensemble of these trees. Your Artemis classifier used XGBoost on top of text embeddings. Expect: "Trees split one dimension at a time. Embedding dimensions individually mean little; meaning lives in directions across many dimensions. Why trees on embeddings rather than logistic regression?" A strong answer: trees can still carve useful regions with many splits; you compared against a linear baseline (or would); with dense 384–1536-d embeddings, a linear model or a small MLP is often as good or better and much simpler, so the choice should be backed by a validation comparison. Write down what you actually compared. It goes in the Day 28 defense sheet.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Use <code>week04/day22_trees.ipynb</code>. All tasks use the German Credit data from OpenML (1,000 applicants, 20 features, 30% "bad" credit), the same data as Project 2.</p>
+
+<div class="card"><h4>Task 1: Load data and fit a depth-3 tree (10 min)</h4>
+<pre><code>import numpy as np, pandas as pd, matplotlib.pyplot as plt
+from sklearn.datasets import fetch_openml
+from sklearn.model_selection import train_test_split
+from sklearn.compose import ColumnTransformer, make_column_selector as sel
+from sklearn.preprocessing import OrdinalEncoder
+from sklearn.pipeline import make_pipeline
+from sklearn.tree import DecisionTreeClassifier, plot_tree, export_text
+from sklearn.metrics import roc_auc_score
+
+data = fetch_openml("credit-g", version=1, as_frame=True)
+X, y = data.data, (data.target == "bad").astype(int)
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, stratify=y, random_state=42)
+
+pre = ColumnTransformer(
+    [("cat", OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1),
+      sel(dtype_include="category"))],
+    remainder="passthrough", verbose_feature_names_out=False)
+
+tree3 = make_pipeline(pre, DecisionTreeClassifier(max_depth=3, random_state=0))
+# TODO: fit, print test ROC-AUC, plot the tree with plot_tree, print export_text</code></pre>
+<p><strong>Observe:</strong> which feature is at the root? (Usually <code>checking_status</code>.) Test AUC for depth 3 is typically around 0.70–0.75.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>tree3.fit(X_tr, y_tr)
+print("AUC:", roc_auc_score(y_te, tree3.predict_proba(X_te)[:, 1]))
+clf = tree3[-1]
+names = tree3[0].get_feature_names_out()
+plt.figure(figsize=(18, 7))
+plot_tree(clf, feature_names=names, class_names=["good", "bad"], filled=True, rounded=True, fontsize=8)
+plt.show()
+print(export_text(clf, feature_names=list(names)))</code></pre></div></details></div>
+
+<div class="card"><h4>Task 2: Check the Gini numbers by hand (5 min)</h4>
+<p>Pick the root node in your plot. It shows <code>gini</code>, <code>samples</code> and <code>value</code>. Recompute the root's Gini and the weighted Gini of its two children from the <code>value</code> counts, and confirm the gain. Then read the impurity decrease straight from the fitted tree:</p>
+<pre><code>t = clf.tree_
+L, R = t.children_left[0], t.children_right[0]
+w = t.weighted_n_node_samples
+gain = t.impurity[0] - (w[L]*t.impurity[L] + w[R]*t.impurity[R]) / w[0]
+print(t.impurity[0], gain)</code></pre></div>
+
+<div class="card"><h4>Task 3: Validation curve over max_depth (10 min)</h4>
+<p>Use <code>validation_curve</code> with 5-fold stratified CV and ROC-AUC for depths 1–15. Plot train vs validation AUC and pick the best depth.</p>
+<pre><code>from sklearn.model_selection import validation_curve, StratifiedKFold
+pipe = make_pipeline(pre, DecisionTreeClassifier(random_state=0))
+depths = range(1, 16)
+cv = StratifiedKFold(5, shuffle=True, random_state=0)
+# TODO: train_scores, val_scores = validation_curve(...)</code></pre>
+<p><strong>Observe:</strong> train AUC climbs toward 1.0; validation AUC peaks early (around depth 3–5) and then falls. That gap is overfitting made visible.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>tr, va = validation_curve(pipe, X_tr, y_tr, param_name="decisiontreeclassifier__max_depth",
+                          param_range=depths, cv=cv, scoring="roc_auc")
+plt.plot(depths, tr.mean(1), label="train"); plt.plot(depths, va.mean(1), label="val")
+plt.fill_between(depths, va.mean(1)-va.std(1), va.mean(1)+va.std(1), alpha=.2)
+plt.xlabel("max_depth"); plt.ylabel("ROC-AUC"); plt.legend(); plt.show()
+print("best depth:", list(depths)[va.mean(1).argmax()])</code></pre></div></details></div>
+
+<div class="card"><h4>Task 4: Cost-complexity pruning (15 min)</h4>
+<p>Grow a full tree on the encoded training data, get the pruning path, and choose <code>ccp_alpha</code> by 5-fold CV. Compare the number of leaves and test AUC of the unpruned and pruned trees.</p>
+<pre><code>from sklearn.model_selection import GridSearchCV
+Xt_tr = pre.fit_transform(X_tr)       # OK here: ordinal encoding learns nothing from y
+path = DecisionTreeClassifier(random_state=0).cost_complexity_pruning_path(Xt_tr, y_tr)
+alphas = path.ccp_alphas[:-1]         # last alpha prunes to a single root leaf
+# TODO: GridSearchCV over decisiontreeclassifier__ccp_alpha with the full pipeline</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>grid = GridSearchCV(make_pipeline(pre, DecisionTreeClassifier(random_state=0)),
+                    {"decisiontreeclassifier__ccp_alpha": alphas},
+                    cv=cv, scoring="roc_auc").fit(X_tr, y_tr)
+full = make_pipeline(pre, DecisionTreeClassifier(random_state=0)).fit(X_tr, y_tr)
+best = grid.best_estimator_
+for name, m in [("full", full), ("pruned", best)]:
+    print(name, m[-1].get_n_leaves(),
+          round(roc_auc_score(y_te, m.predict_proba(X_te)[:, 1]), 3))
+print("best alpha:", grid.best_params_)</code></pre>
+<p>On this split you should see something like: full tree ≈ 160 leaves, test AUC ≈ 0.69; pruned tree ≈ 7 leaves, test AUC ≈ 0.73. A tree that is 20× smaller is also more accurate. Exact numbers vary with library version and split.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "Gini formula and its meaning (prob. two random rows differ)", "Weighted impurity gain formula", "Effective alpha in cost-complexity pruning = (R(t) − R(T_t)) / (|T_t| − 1)".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Gini vs entropy: what's the difference, and does it matter?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Both measure node impurity and both are 0 for a pure node and maximal for a uniform mix. Gini is 1 − Σp², the probability that two random rows from the node have different labels. Entropy is −Σp log p, the expected bits to encode a label. Entropy penalizes mixed nodes slightly more and uses a log, so it is a bit slower. Empirically they pick the same split in the vast majority of cases, and the choice rarely changes accuracy by more than noise. I'd treat it as a minor hyperparameter; depth, min_samples_leaf and pruning matter much more. Both are preferred over raw misclassification error for growing because they are strictly concave, so they reward splits that make nodes purer even when the majority class doesn't change.</p></div></details></div>
+
+<div class="q"><strong>2. How do trees handle numeric vs categorical features?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Numeric features are split with thresholds <code>x ≤ t</code>, trying midpoints between sorted unique values (or histogram bin edges in LightGBM/XGBoost hist). Only order matters, so no scaling is needed. Categorical features can in principle be split by partitioning the set of categories into two groups; for binary targets, sorting categories by target rate makes the optimal partition one of k−1 ordered splits. Library support varies: sklearn's DecisionTree needs encoding (one-hot fragments high-cardinality features; ordinal codes impose an arbitrary order but trees can recover with several cuts), while LightGBM, XGBoost with enable_categorical, HistGradientBoosting and CatBoost handle categoricals natively. For very high-cardinality features like merchant ID, native handling or target statistics (CatBoost) beat one-hot, but need care with overfitting and leakage.</p></div></details></div>
+
+<div class="q"><strong>3. Why are single decision trees high-variance?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Three reasons compound. First, splits are greedy and hierarchical: if a small data change flips the root split, every node below changes too. Second, each split reduces the data in a node, so deep leaves estimate their prediction from very few rows. Third, the threshold is chosen to maximize gain on the training data, which overfits the exact location of the cut. The result is a low-bias, high-variance learner: retrain on a bootstrap sample and you get a visibly different tree and different predictions. Remedies are limiting complexity (depth, leaf size, pruning) or averaging many trees, which is what random forests do.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) A tree's training accuracy is 100% and test accuracy is 68%. What happened, and what do you try?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Classic overfitting: the tree grew until leaves were pure, memorizing noise. I would set min_samples_leaf to something like 1–2% of the data, cap max_depth after a validation curve, or grow fully and prune with ccp_alpha chosen by CV. I'd also check for a leaky or ID-like feature at the top of the tree. If accuracy is still limited, move to a random forest or GBM, which keep the tree's flexibility but control variance.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) Artemis used XGBoost on embedding features. Why tree ensembles rather than a linear model on embeddings?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>What you actually compared (if you had an LR baseline, say so with numbers; if not, say what you would do now).</li>
+<li>That trees split one coordinate at a time, while embedding meaning is spread across directions, so a linear model is a strong, cheap baseline.</li>
+<li>Possible reasons XGBoost still helped: non-linear class boundaries, extra tabular features alongside embeddings (sender, language, length), robustness without scaling, built-in handling of missing features.</li>
+<li>Trade-offs: training time on high-dimensional dense input, model size, interpretability.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> A node has [5+, 5−]. Compute its Gini and entropy. A split produces [4+, 1−] and [1+, 4−]. Compute the weighted Gini, the Gini gain, and the information gain.
+<details><summary>Answer</summary><div class="answer">
+<div class="formula">Parent: Gini = 1 − 0.5² − 0.5² = 0.5     Entropy = 1.0 bit
+Each child [4,1]: Gini = 1 − 0.8² − 0.2² = 1 − 0.64 − 0.04 = 0.32
+                  Entropy = −0.8·log₂0.8 − 0.2·log₂0.2 = 0.722
+Weighted Gini = 0.5·0.32 + 0.5·0.32 = 0.32     Gini gain = 0.5 − 0.32 = 0.18
+Weighted entropy = 0.722                        Information gain = 1 − 0.722 = 0.278</div></div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Do trees need feature scaling? Why or why not?
+<details><summary>Answer</summary><div class="answer">No. Splits depend only on the order of a feature's values, and any monotone transformation (standardizing, log, multiplying by 1,000) preserves order, so the same rows go left and right. They still need encoding of strings (in sklearn), missing-value handling, and benefit from engineered ratios, since they can only cut one axis at a time.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Regression tree: y = [100, 120, 130, 300, 320]. What does the best single split predict for each side, and what is the variance reduction?
+<details><summary>Answer</summary><div class="answer">Best cut is between 130 and 300. Left mean = 116.7, right mean = 310. Parent variance = 9,104; children variances 155.6 and 100; weighted = 0.6·155.6 + 0.4·100 = 133.3; reduction = 8,970.7.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A branch with 4 leaves has total weighted impurity 0.08. Collapsed into a single leaf it would be 0.14. Above what ccp_alpha does sklearn prune it?
+<details><summary>Answer</summary><div class="answer">α_eff = (0.14 − 0.08)/(4 − 1) = 0.06/3 = 0.02. Any ccp_alpha ≥ 0.02 prunes this branch (assuming nothing weaker gets pruned first and changes the numbers).</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Find the best <code>max_depth</code> (1–10) by 5-fold CV with ROC-AUC.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from sklearn.model_selection import GridSearchCV
+g = GridSearchCV(make_pipeline(pre, DecisionTreeClassifier(random_state=0)),
+                 {"decisiontreeclassifier__max_depth": range(1, 11)},
+                 cv=5, scoring="roc_auc").fit(X_tr, y_tr)
+print(g.best_params_, round(g.best_score_, 3))</code></pre>
+Put the encoder inside the pipeline so each fold fits it only on its own training part (it matters for target-aware encoders; it's good habit for all).</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A credit-risk stakeholder wants rules they can read. What do you offer?
+<details><summary>Answer</summary><div class="answer">A shallow tree (depth 3–4, min_samples_leaf large enough that each rule covers a meaningful population), printed with <code>export_text</code> and translated into plain-language rules with each leaf's default rate and support. Report its AUC next to the best black-box model so they see the cost of interpretability. Alternatives: a scorecard (binned logistic regression), which is the banking standard and is monotone and stable; or a GBM plus SHAP reason codes (Day 34) if accuracy matters more. Mention stability: retrain on bootstraps and check that the top rules persist, because single trees are unstable.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why might misclassification error fail to choose a good split when Gini succeeds?
+<details><summary>Answer</summary><div class="answer">Error only changes when the majority class in a child changes. A split that makes children much purer without flipping the majority (e.g. [40,40] → [20,40] + [20,0] vs [30,10] + [10,30]) can have the same weighted error, while Gini and entropy, being strictly concave, reward the purer one.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/modules/tree.html">scikit-learn User Guide: Decision Trees</a> <span class="src">(sections 1.10.6–1.10.8: complexity, tree algorithms, mathematical formulation of the criteria)</span></li>
+<li><a href="https://scikit-learn.org/stable/auto_examples/tree/plot_cost_complexity_pruning.html">scikit-learn example: post-pruning with cost-complexity pruning</a> <span class="src">(the whole example; it mirrors Task 4)</span></li>
+<li><a href="https://www.statlearning.com/">An Introduction to Statistical Learning (free PDF)</a> <span class="src">(Chapter 8.1: the basics of decision trees, including pruning)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Decision_tree_learning">Wikipedia: Decision tree learning</a> <span class="src">(the "Metrics" section: Gini impurity, information gain, variance reduction)</span></li>
+<li><a href="https://mlu-explain.github.io/decision-tree/">MLU-Explain: Decision Trees</a> <span class="src">(interactive visual of splitting and depth)</span></li>
+</ul>
+
+<div class="pager"><a href="day-21.html">← Day 21: Project 2: Credit default baseline + SQL windows</a><a href="day-23.html">Day 23: Bagging &amp; random forests →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 22 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

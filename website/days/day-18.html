@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 18 · Logistic regression</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-19.html">Day 19 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 3 · ML foundations &amp; linear models · Week 3</p>
+<h1>Day 18: Logistic regression</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Classification</span><span class="pill">Links to: credit scorecards, Artemis baseline, Day 11 MLE</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="18"> Mark Day 18 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: odds, sigmoid, boundary, log loss, gradient, multiclass, odds ratios, regularization</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards (bias–variance, Ridge vs Lasso, why scale before regularizing)</td></tr>
+<tr><td>45 min</td><td>Read the 8 sections below. Work every numeric example with a calculator.</td></tr>
+<tr><td>40 min</td><td>Practice tasks 1–5 on the German Credit data</td></tr>
+<tr><td>10 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Odds, log-odds, and why the sigmoid turns a linear score into a probability.</li>
+<li>Why logistic regression is a <em>linear</em> model even though its output curve is S-shaped.</li>
+<li>Where log loss comes from (maximum likelihood) and why we don't fit it with MSE.</li>
+<li>The gradient (ŷ − y)·x and what it means intuitively.</li>
+<li>Softmax vs one-vs-rest for more than two classes.</li>
+<li>How to read a coefficient as an odds ratio, the way a credit scorecard does, and how <code>C</code> controls regularization in sklearn.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The problem: we want a probability, but a linear model gives any number</h3>
+<p>Suppose you want to predict whether a loan applicant will default (y = 1) or repay (y = 0). Linear regression gives a score <code>z = w₀ + w₁x₁ + … + wₙxₙ</code>, and that score can be −7 or 42. A probability must sit between 0 and 1. If you just fit linear regression to 0/1 labels (the "linear probability model"), you get predictions like 1.3 or −0.2 for extreme applicants, and the fit gets dragged around by points far from the boundary.</p>
+<p>Logistic regression keeps the linear score, because it's simple, fast, and interpretable, and adds one step: it squashes the score into (0, 1). The trick is choosing <em>what the linear score represents</em>. Logistic regression says: the linear score is the <strong>log-odds</strong> of the positive class.</p>
+
+<h3>2. Odds and log-odds</h3>
+<p><strong>Intuition.</strong> Odds are how bettors talk. If a horse wins 1 race in 5, the probability is 0.2, but the odds are "1 to 4": one win for every four losses.</p>
+<div class="formula">odds = p / (1 − p)                 range: 0 … ∞
+log-odds (logit) = ln( p / (1 − p) )  range: −∞ … +∞</div>
+<p><strong>Worked example.</strong> A segment of borrowers has a 20% default rate.</p>
+<div class="formula">p = 0.20
+odds = 0.20 / 0.80 = 0.25           ("1 default for every 4 repayments")
+log-odds = ln(0.25) ≈ −1.386</div>
+<div class="table-wrap"><table>
+<tr><th>p</th><th>odds</th><th>log-odds</th></tr>
+<tr><td>0.01</td><td>0.0101</td><td>−4.60</td></tr>
+<tr><td>0.20</td><td>0.25</td><td>−1.39</td></tr>
+<tr><td>0.50</td><td>1</td><td>0</td></tr>
+<tr><td>0.60</td><td>1.5</td><td>0.405</td></tr>
+<tr><td>0.99</td><td>99</td><td>+4.60</td></tr>
+</table></div>
+<p>Why log-odds? Because it maps (0, 1) onto the whole real line, symmetrically: p = 0.5 maps to 0, and p and 1 − p map to values with opposite signs. The whole real line is exactly the range of a linear score. So the model is:</p>
+<div class="formula">ln( p / (1 − p) ) = w₀ + w₁x₁ + … + wₙxₙ = z</div>
+<p>This is the single most important line of the day. Logistic regression is <em>linear in the log-odds</em>. Every interpretation trick below follows from it.</p>
+
+<h3>3. The sigmoid: going from score back to probability</h3>
+<p>Solve the equation above for p and you get the <strong>sigmoid</strong> (logistic) function:</p>
+<div class="formula">p = σ(z) = 1 / (1 + e^(−z))
+
+σ(0) = 0.5      σ(+large) → 1      σ(−large) → 0
+σ(−z) = 1 − σ(z)
+σ′(z) = σ(z)·(1 − σ(z))     (max slope 0.25, at z = 0)</div>
+<p><strong>Picture:</strong> an S-curve. Near z = 0 the curve is steep: a small change in the score moves the probability a lot. Far from 0 it's flat: an applicant with z = 8 and one with z = 10 both have p ≈ 1. That flatness is why logistic regression is not dragged around by "obviously safe" or "obviously risky" points the way linear regression on 0/1 labels is.</p>
+<p><strong>Worked example (a toy credit model).</strong> Suppose a fitted model is</p>
+<div class="formula">z = −3 + 0.04·(duration in months) + 0.8·(checking account overdrawn: 1/0)</div>
+<p>Applicant A: 24-month loan, overdrawn checking account.</p>
+<div class="formula">z = −3 + 0.04·24 + 0.8·1 = −3 + 0.96 + 0.8 = −1.24
+p = 1 / (1 + e^(1.24)) ≈ 0.224        (22.4% probability of default)</div>
+<p>Applicant B: same, but a 36-month loan: z = −0.76, p ≈ 0.319. Notice the 12 extra months added 0.48 to the log-odds, which is always the same <em>log-odds</em> change, but the change in <em>probability</em> (+9.5 points here) depends on where you start on the curve.</p>
+
+<h3>4. The decision boundary: why it's a linear model</h3>
+<p>To turn probabilities into decisions you pick a threshold, by default 0.5. Since σ(z) ≥ 0.5 exactly when z ≥ 0, the rule "predict 1 if p ≥ 0.5" is the same as "predict 1 if w·x + w₀ ≥ 0".</p>
+<div class="formula">decision boundary:  w₀ + w₁x₁ + … + wₙxₙ = 0      (a line in 2-D, a plane / hyperplane in more)</div>
+<p>That's why logistic regression is a <strong>linear classifier</strong>: the boundary between the classes is a straight line (hyperplane) in feature space. The sigmoid only bends the <em>probability</em> along the direction perpendicular to that boundary. Any threshold t gives another parallel line: <code>z = ln(t / (1 − t))</code>. For t = 0.3 that's z = −0.847.</p>
+<p><strong>Worked example.</strong> With 2 features and w₀ = −4, w₁ = 1, w₂ = 2, the boundary is x₁ + 2x₂ = 4. The point (2, 1) sits exactly on it (p = 0.5); (4, 2) is on the positive side (z = 4, p ≈ 0.982).</p>
+<p><strong>Getting curves.</strong> If the true boundary is curved (e.g., default risk is high for both very young and very old applicants), plain logistic regression can't represent it. You add features: polynomial terms (age²), interactions (income × debt), splines, or <strong>binning</strong> (age bands), which is exactly what credit scorecards do. The model stays linear <em>in its parameters</em>, which is what "linear model" really means.</p>
+<div class="note"><strong>Why "regression"?</strong> Historically, it is a regression model: a regression of the <em>log-odds</em> on the features, which is a continuous quantity. It outputs a probability; it only becomes a classifier once you apply a threshold. Statisticians treat it as one of the generalized linear models (GLMs), with a Bernoulli outcome and the logit link.</div>
+
+<h3>5. Log loss: where it comes from and why not MSE</h3>
+<p><strong>From maximum likelihood (Day 11).</strong> Each label is a Bernoulli coin flip with probability pᵢ = σ(zᵢ). The likelihood of one observation is pᵢ if yᵢ = 1 and (1 − pᵢ) if yᵢ = 0, which can be written in one expression:</p>
+<div class="formula">P(yᵢ | xᵢ) = pᵢ^yᵢ · (1 − pᵢ)^(1 − yᵢ)
+
+Likelihood of the data   L(w) = ∏ pᵢ^yᵢ (1 − pᵢ)^(1 − yᵢ)
+Negative log-likelihood, averaged = log loss (binary cross-entropy):
+
+  J(w) = −(1/n) Σ [ yᵢ ln pᵢ + (1 − yᵢ) ln(1 − pᵢ) ]</div>
+<p>Maximizing the likelihood = minimizing log loss. Only one of the two terms is "on" for each row: for a defaulter (y = 1) the loss is −ln p; for a repayer, −ln(1 − p).</p>
+<p><strong>Worked example.</strong> The model says p = 0.731 (z = 1).</p>
+<div class="formula">If y = 1:  loss = −ln(0.731) ≈ 0.313      (fairly confident and right: small loss)
+If y = 0:  loss = −ln(0.269) ≈ 1.313      (fairly confident and wrong: big loss)
+If y = 1 and p = 0.01:  loss = −ln(0.01) ≈ 4.605   (very confident and wrong: huge loss)</div>
+<p>The loss goes to infinity as a confident prediction becomes wrong. That's the behaviour you want for a probability model: it is punished for <em>overconfidence</em>, which also makes log loss the right metric when you care about calibrated probabilities (e.g., expected-loss calculations, Day 19).</p>
+<p><strong>Why not MSE?</strong> Three reasons, in the order an interviewer likes to hear them:</p>
+<ol>
+<li><strong>Convexity.</strong> Log loss with a sigmoid is convex in w: one global minimum, and any solver finds it. MSE composed with a sigmoid, (σ(z) − y)², is <em>not</em> convex in w, so gradient descent can stall in flat regions.</li>
+<li><strong>Vanishing gradients when badly wrong.</strong> The MSE gradient with respect to z is 2(p − y)·p(1 − p). For a defaulter the model scores at p = 0.01, that's 2·(−0.99)·0.01·0.99 ≈ −0.0196, almost nothing, so the model barely learns from its worst mistakes. The log-loss gradient is (p − y) = −0.99: a strong push.</li>
+<li><strong>Probabilistic meaning.</strong> Log loss is the negative log-likelihood of a Bernoulli model, so the fitted p are genuine probability estimates. MSE on probabilities (the Brier score) is a fine <em>evaluation</em> metric, but as a training loss it has no such derivation for this model.</li>
+</ol>
+
+<h3>6. The gradient: (ŷ − y)·x</h3>
+<p>Differentiate the log loss for one example. Using σ′(z) = σ(z)(1 − σ(z)), almost everything cancels:</p>
+<div class="formula">∂J/∂z = p − y                          (per example)
+∂J/∂wⱼ = (p − y) · xⱼ
+Full batch:  ∇J(w) = (1/n) Xᵀ (p − y)
+
+Gradient descent update:  w ← w − η · (1/n) Xᵀ (p − y)</div>
+<p><strong>Intuition:</strong> the error (p − y) is "how wrong was I, and in which direction", and xⱼ says "how much was feature j responsible". If you predicted too high for a repayer (p − y &gt; 0), each weight is pushed down in proportion to its feature's value. It has exactly the same form as linear regression's gradient, (ŷ − y)·x. That's not a coincidence: both are GLMs with their "canonical" link.</p>
+<p><strong>Worked example.</strong> One applicant, x = [1, 2] (first entry is the bias column), true y = 0, model says p = 0.7.</p>
+<div class="formula">error = p − y = 0.7
+gradient = 0.7 · [1, 2] = [0.7, 1.4]
+with η = 0.1:  w_new = w − [0.07, 0.14]</div>
+<p>There's no closed-form solution (unlike OLS), so solvers iterate: sklearn uses L-BFGS by default (a quasi-Newton method), with liblinear, newton-cg, newton-cholesky, sag and saga as alternatives. You'll write plain gradient descent in Task 1 and check it reaches the same weights as sklearn.</p>
+<div class="warn"><strong>Pitfall: perfect separation.</strong> If one feature perfectly separates the classes (say, every applicant with a "write-off flag" defaulted), the unregularized log loss keeps decreasing as that weight goes to infinity. The fit never converges and coefficients explode. Regularization (section 8) fixes this, and so does asking why the feature is so perfect. It's often leakage: the write-off flag is set <em>after</em> default.</div>
+
+<h3>7. More than two classes: one-vs-rest vs softmax</h3>
+<p><strong>One-vs-rest (OvR):</strong> train K separate binary logistic regressions ("class k vs everything else"). At prediction, pick the class with the highest score. The K probabilities don't naturally sum to 1, so libraries renormalize them.</p>
+<p><strong>Softmax (multinomial) regression:</strong> one model with a weight vector per class, trained jointly with cross-entropy:</p>
+<div class="formula">zₖ = wₖ · x + bₖ          (one score, or "logit", per class)
+P(y = k | x) = e^(zₖ) / Σⱼ e^(zⱼ)
+loss = −ln P(true class)
+
+Example: logits [2, 1, 0] → e² , e¹ , e⁰ = 7.389, 2.718, 1
+         sum = 11.107 → probabilities ≈ [0.665, 0.245, 0.090]</div>
+<p>With two classes, softmax reduces to the sigmoid (only the difference z₁ − z₀ matters). Softmax is also the last layer of almost every neural classifier, so this is the same maths you'll see on Day 43 and in every LLM's next-token prediction.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>One-vs-rest</th><th>Softmax / multinomial</th></tr>
+<tr><td>Models trained</td><td>K independent binary models</td><td>One joint model</td></tr>
+<tr><td>Probabilities</td><td>Not coherent; renormalized afterwards</td><td>Sum to 1 by construction</td></tr>
+<tr><td>Classes</td><td>Fine for overlapping/multi-label setups</td><td>Mutually exclusive classes</td></tr>
+<tr><td>Parallelism</td><td>Easy to train per class in parallel</td><td>One optimization problem</td></tr>
+<tr><td>sklearn</td><td><code>OneVsRestClassifier(LogisticRegression())</code></td><td><code>LogisticRegression()</code> default for multiclass (lbfgs)</td></tr>
+</table></div>
+<div class="note"><strong>Library note.</strong> The old <code>multi_class=</code> argument of <code>LogisticRegression</code> was deprecated in sklearn 1.5 and has since been removed. Multiclass problems now get softmax by default; for OvR, wrap the model in <code>OneVsRestClassifier</code>. For multi-<em>label</em> problems (an email can carry several tags), use OvR or <code>MultiOutputClassifier</code>, never softmax.</div>
+
+<h3>8. Interpreting coefficients as odds ratios</h3>
+<p>Because the model is linear in the log-odds, a coefficient w<sub>j</sub> means: "a one-unit increase in xⱼ, holding the other features fixed, adds wⱼ to the log-odds". Exponentiate both sides and addition becomes multiplication:</p>
+<div class="formula">odds(x with xⱼ + 1) / odds(x) = e^(wⱼ)          ← the odds ratio
+
+wⱼ = 0.693  → e^0.693 ≈ 2.0   (odds double)
+wⱼ = −0.5   → e^−0.5 ≈ 0.61   (odds fall by 39%)
+wⱼ = 0      → odds ratio 1    (no effect)
+Δxⱼ = k units → odds multiply by e^(k·wⱼ)</div>
+<p><strong>Worked example.</strong> In the toy model, duration has w = 0.04 per month. A loan 12 months longer multiplies the odds of default by e^(0.48) ≈ 1.62, i.e., 62% higher odds, regardless of the applicant's other attributes. In probability terms the effect is not constant (section 3), which is why you report odds ratios, not "X percentage points".</p>
+<p><strong>Read carefully, three ways people get this wrong:</strong></p>
+<ul>
+<li><strong>Odds ≠ probability.</strong> "Odds double" from 0.25 to 0.5 means p goes from 0.20 to 0.33, not to 0.40.</li>
+<li><strong>Scaled features.</strong> If you standardized a feature, the coefficient is per <em>standard deviation</em>, not per unit. Say so when you report it, or divide by the SD to convert back.</li>
+<li><strong>One-hot categories</strong> are relative to the baseline (dropped) category, or, if you don't drop one, the coefficients are only identified because of regularization. Pick an explicit reference level when you want clean interpretations.</li>
+<li><strong>Correlated features</strong> split the effect between them, and the signs can even flip. "Holding everything else fixed" may describe a situation that never occurs in the data. Coefficients are associations, not causal effects.</li>
+</ul>
+<p><strong>How banks turn this into a scorecard.</strong> Classic credit scorecards are logistic regressions on <em>binned</em> features. Each variable (age, months at address, utilization) is cut into bins, each bin is replaced by its <strong>Weight of Evidence</strong> (WoE = ln(%good in bin / %bad in bin)), and a logistic regression is fitted on the WoE values. The log-odds of being good are then linearly rescaled into "points":</p>
+<div class="formula">score = offset + factor · ln(odds of good)
+factor = PDO / ln 2          (PDO = "points to double the odds", e.g. 20)
+Example: 600 points at odds 50:1, PDO = 20
+  factor = 20 / 0.693 ≈ 28.85
+  offset = 600 − 28.85 · ln 50 ≈ 487.12
+  odds 100:1 → 487.12 + 28.85 · ln 100 ≈ 620     (odds doubled: +20 points)
+  odds 25:1  →                          ≈ 580</div>
+<p>Because the score is a sum, each applicant's score splits into per-variable points. That gives <strong>adverse-action reason codes</strong> ("declined: high utilization, short credit history") almost for free, which regulators require when credit is denied. Monotonic bins (risk never goes down as utilization goes up) are enforced by design, and the model is stable, auditable, and easy to validate under model-risk rules (SR 11-7 in the US, similar guidance from the RBI and other regulators).</p>
+
+<h3>9. Regularization in sklearn: C = 1/λ</h3>
+<p>Day 17's penalties apply directly. sklearn's binary objective is</p>
+<div class="formula">minimize   C · Σᵢ logloss(yᵢ, pᵢ)  +  penalty(w)
+  L2:  penalty = ½ ‖w‖₂²       L1:  penalty = ‖w‖₁
+  ElasticNet: mix of both, weighted by l1_ratio</div>
+<p><strong>C is the inverse of regularization strength.</strong> Small C (0.01) = strong penalty = small, smooth coefficients (more bias). Large C (100) = weak penalty, close to plain MLE (more variance). This is the opposite direction from Ridge's α, which trips people up in interviews. The default is C = 1.0 with an L2 penalty, so <strong>sklearn's logistic regression is regularized by default</strong>. If you want the textbook unpenalized MLE (e.g., to compare with statsmodels p-values), use <code>C=np.inf</code>.</p>
+<p>Consequences:</p>
+<ul>
+<li><strong>Scale your features</strong> (in a Pipeline). The penalty treats all coefficients alike, so a feature measured in rupees gets a tiny coefficient that is barely penalized, while one measured in lakhs is penalized hard. Scaling also helps the solver converge (the familiar <code>ConvergenceWarning</code>).</li>
+<li><strong>L1</strong> zeros out coefficients, a built-in feature selection. In sklearn it needs the <code>liblinear</code> or <code>saga</code> solver.</li>
+<li><strong>Tune C</strong> by cross-validation on a log grid (1e-3 … 1e3), or use <code>LogisticRegressionCV</code>. Day 20 does this properly.</li>
+</ul>
+<div class="warn"><strong>Library change to know (sklearn 1.8+).</strong> The <code>penalty=</code> argument is deprecated in sklearn 1.8 and scheduled for removal in 1.10. The new way is <code>l1_ratio</code>: <code>l1_ratio=0</code> for L2 (the default), <code>l1_ratio=1</code> for L1, a value in between for ElasticNet, and <code>C=np.inf</code> for no penalty. On sklearn 1.4–1.7 you must still write <code>penalty="l1"</code>, because there <code>l1_ratio</code> is only used when <code>penalty="elasticnet"</code>. Check your version with <code>sklearn.__version__</code>. Task 4 has a version-safe snippet.</div>
+
+<h3>10. Where logistic regression is used, and why banks still like it</h3>
+<ul>
+<li><strong>Credit scoring</strong> (application and behavioural scorecards), probability of default (PD) models for IFRS 9 / Basel capital calculations.</li>
+<li><strong>Propensity models</strong> in marketing: likelihood to take up a card offer or to churn.</li>
+<li><strong>Fraud and AML</strong> as a fast, interpretable first-line model or a baseline that GBMs must beat.</li>
+<li><strong>Text classification</strong> on TF-IDF or embedding features: a strong, cheap baseline for ticket and email routing (Day 52).</li>
+<li><strong>The final layer</strong> of neural classifiers, and the "probe" used to test what embeddings encode.</li>
+<li><strong>Platt scaling</strong> (Day 19): a one-feature logistic regression on a model's scores, used to calibrate other models.</li>
+</ul>
+<p>Strengths: fast, convex (reproducible fit), outputs reasonably calibrated probabilities, coefficients are explainable and monotonic, small and stable under data drift, easy to implement anywhere (a score is just a dot product, even in SQL). Weaknesses: needs manual feature engineering for non-linearity and interactions, sensitive to outliers in features and to multicollinearity for interpretation, and usually a few AUC points behind gradient boosting on rich tabular data.</p>
+
+<div class="warn"><strong>Interview trap / project connection: Artemis.</strong> You used XGBoost on embeddings for email classification. Expect: <em>"Why not logistic regression?"</em> A strong answer covers:
+<ul>
+<li>Did you run a logistic regression (multinomial, on the same embeddings) as a baseline? With dense, roughly linearly separable sentence embeddings, LR is often within a point or two of a GBM, and is much smaller and faster. If you didn't try it, say so honestly and say what you'd expect.</li>
+<li>What XGBoost bought you: non-linear interactions between embedding dimensions, plus possibly other tabular features (sender, channel). What it cost: less calibrated probabilities, harder explanations.</li>
+<li>How you produced class probabilities for the "low-confidence goes to a human" route, and whether you checked calibration.</li>
+<li>Whether your 80% precision / recall is macro or weighted (Day 19), since softmax LR and XGBoost can trade off rare classes differently.</li>
+</ul>
+Note your real answers. They go into the Artemis defense sheet on Day 28.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week03/day18_logreg.ipynb</code>. Dataset: <a href="https://www.openml.org/d/31">German Credit (OpenML id 31)</a>, 1,000 applicants, 20 features (7 numeric, 13 categorical, no missing values), 30% "bad" (defaulted).</p>
+<div class="note"><strong>macOS SSL error?</strong> If <code>fetch_openml</code> fails with <code>CERTIFICATE_VERIFY_FAILED</code>, run the "Install Certificates.command" in your Python application folder, or start Jupyter from a shell where you ran <code>export SSL_CERT_FILE=$(python3 -c "import certifi;print(certifi.where())")</code>. The data is cached in <code>~/scikit_learn_data</code> after the first download.</div>
+
+<div class="card"><h4>Task 1: Sigmoid, log loss and gradient descent from scratch (10 min)</h4>
+<p>Implement the three pieces, check them against the worked examples, then fit gradient descent on the 7 scaled numeric features and confirm you get the same weights as sklearn's unpenalized model.</p>
+<pre><code>import numpy as np, pandas as pd
+from sklearn.datasets import fetch_openml
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+
+def sigmoid(z): ...
+def log_loss(y, p): ...                    # average binary cross-entropy
+print(sigmoid(1.0), log_loss(np.array([1]), np.array([sigmoid(1.0)])))   # expect 0.731, 0.313
+
+d = fetch_openml("credit-g", version=1, as_frame=True)
+X = d.data
+y = (d.target == "bad").astype(int)        # positive class = default
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.2, stratify=y, random_state=42)
+
+num = X.select_dtypes("number").columns.tolist()
+Xn = StandardScaler().fit_transform(X_tr[num])
+Xb = np.c_[np.ones(len(Xn)), Xn]           # add bias column
+w = np.zeros(Xb.shape[1])
+# TODO: 5,000 steps of gradient descent with lr = 0.1, using grad = Xbᵀ(p − y)/n
+
+sk = LogisticRegression(C=np.inf, max_iter=5000).fit(Xn, y_tr)   # C=inf: no penalty
+print(np.round(w, 3)); print(np.round(np.r_[sk.intercept_, sk.coef_[0]], 3))</code></pre>
+<p><strong>Observe:</strong> the two weight vectors should agree to about 2–3 decimals (intercept ≈ −0.895). Positive weights mean "raises the odds of default".</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def sigmoid(z): return 1 / (1 + np.exp(-z))
+def log_loss(y, p, eps=1e-12):
+    p = np.clip(p, eps, 1 - eps)
+    return -np.mean(y * np.log(p) + (1 - y) * np.log(1 - p))
+
+yy = y_tr.values
+for _ in range(5000):
+    p = sigmoid(Xb @ w)
+    w -= 0.1 * Xb.T @ (p - yy) / len(yy)</code></pre>
+<p>The clip avoids <code>log(0)</code>. Because the loss is convex, plain gradient descent and L-BFGS converge to the same optimum.</p></div></details></div>
+
+<div class="card"><h4>Task 2: A proper pipeline on all 20 features (10 min)</h4>
+<p>Scale numeric columns, one-hot encode categorical ones, fit <code>LogisticRegression</code>, and report test ROC-AUC, log loss, and accuracy. Compare log loss with a "no-skill" model that always predicts the training default rate.</p>
+<pre><code>from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import OneHotEncoder
+from sklearn.pipeline import Pipeline
+from sklearn.metrics import roc_auc_score, log_loss as sk_log_loss, accuracy_score
+
+num = X.select_dtypes("number").columns.tolist()
+cat = X.select_dtypes("category").columns.tolist()
+pre = ColumnTransformer([
+    ("num", StandardScaler(), num),
+    ("cat", OneHotEncoder(handle_unknown="ignore", drop="if_binary"), cat),
+])
+clf = Pipeline([("pre", pre), ("lr", LogisticRegression(C=1.0, max_iter=1000))])
+# TODO: fit on train, predict_proba on test, print the three metrics and the baseline log loss</code></pre>
+<p><strong>Expected (random_state=42):</strong> ROC-AUC ≈ 0.80, log loss ≈ 0.49 vs ≈ 0.61 for the no-skill baseline, accuracy ≈ 0.78. Note that "always predict good" already scores 0.70 accuracy. That's why accuracy is a weak metric here (Day 19).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>clf.fit(X_tr, y_tr)
+p = clf.predict_proba(X_te)[:, 1]
+print("ROC-AUC ", roc_auc_score(y_te, p))
+print("log loss", sk_log_loss(y_te, p))
+print("accuracy", accuracy_score(y_te, clf.predict(X_te)))
+print("baseline log loss", sk_log_loss(y_te, np.full(len(y_te), y_tr.mean())))</code></pre>
+<p>The scaler and encoder are fitted inside the pipeline on training data only, so nothing about the test set leaks into preprocessing.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Read the model like a scorecard: odds ratios (10 min)</h4>
+<p>Build a table of feature name, coefficient, and odds ratio e^coef. Print the 5 features that most raise and the 5 that most lower the odds of default. For each of the top 3, write one sentence in plain English.</p>
+<pre><code>names = clf.named_steps["pre"].get_feature_names_out()
+coef = clf.named_steps["lr"].coef_[0]
+# TODO: DataFrame with coef and odds_ratio, sorted by coef</code></pre>
+<p><strong>What to observe:</strong> features like <code>checking_status_&lt;0</code> (overdrawn account) and <code>savings_status_&lt;100</code> have odds ratios around 1.9; <code>checking_status_no checking</code> around 0.4. You'll probably also see <code>foreign_worker_yes</code> near the top (≈ 2.7). Stop and think about that one.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>tab = (pd.DataFrame({"feature": names, "coef": coef, "odds_ratio": np.exp(coef)})
+         .sort_values("coef"))
+print(tab.head(5)); print(tab.tail(5))</code></pre>
+<p>Example sentence: "Holding the other features fixed, an applicant with an overdrawn checking account has about 1.9 times the odds of default of an applicant in the reference category." Numeric features were standardized, so their odds ratios are per standard deviation.</p>
+<p>On <code>foreign_worker</code> and <code>personal_status</code> (which encodes sex): in most jurisdictions these are protected or sensitive attributes and could not be used in a real lending model. Dropping them is not enough on its own (proxies remain), which is why fair-lending testing exists (Day 84). Saying this unprompted in an interview is a strong signal.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Regularization: C sweep and L1 sparsity (5 min)</h4>
+<p>Fit the pipeline for C in [0.001, 0.01, 0.1, 1, 10, 100] and record test ROC-AUC and the largest absolute coefficient. Then fit an L1 model with C = 0.1 and count non-zero coefficients.</p>
+<pre><code>import sklearn
+from sklearn.utils.fixes import parse_version
+
+def make_l1(C):
+    # sklearn 1.8+ deprecates penalty=; older versions need it
+    if parse_version(sklearn.__version__) &gt;= parse_version("1.8"):
+        return LogisticRegression(l1_ratio=1.0, solver="saga", C=C, max_iter=5000)
+    return LogisticRegression(penalty="l1", solver="saga", C=C, max_iter=5000)
+
+# TODO: C sweep with the L2 default, then the L1 model</code></pre>
+<p><strong>Observe:</strong> as C grows, coefficients get larger; AUC peaks somewhere in the middle. The L1 model at C = 0.1 keeps about 15 of 59 coefficients with AUC ≈ 0.79, almost the same accuracy with a quarter of the features.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>for C in [0.001, 0.01, 0.1, 1, 10, 100]:
+    m = Pipeline([("pre", pre), ("lr", LogisticRegression(C=C, max_iter=5000))]).fit(X_tr, y_tr)
+    auc = roc_auc_score(y_te, m.predict_proba(X_te)[:, 1])
+    print(C, round(auc, 3), round(np.abs(m.named_steps["lr"].coef_).max(), 2))
+
+l1 = Pipeline([("pre", pre), ("lr", make_l1(0.1))]).fit(X_tr, y_tr)
+c1 = l1.named_steps["lr"].coef_[0]
+print("non-zero:", (c1 != 0).sum(), "of", len(c1),
+      "AUC:", roc_auc_score(y_te, l1.predict_proba(X_te)[:, 1]))</code></pre>
+<p>Choosing C on the <em>test</em> set, as this quick sweep does, is itself leakage. Day 20 does it properly with cross-validation.</p></div></details></div>
+
+<div class="card"><h4>Task 5: Plot the decision boundary on 2 features (5 min)</h4>
+<p>Fit a scaled logistic regression on only <code>duration</code> and <code>credit_amount</code>, and plot the probability surface with the 0.5 contour.</p>
+<pre><code>import matplotlib.pyplot as plt
+from sklearn.inspection import DecisionBoundaryDisplay
+
+two = ["duration", "credit_amount"]
+m2 = Pipeline([("sc", StandardScaler()), ("lr", LogisticRegression())]).fit(X_tr[two], y_tr)
+# TODO: DecisionBoundaryDisplay.from_estimator(..., response_method="predict_proba"),
+#       scatter the training points coloured by y, and draw the p = 0.5 contour</code></pre>
+<p><strong>Observe:</strong> the contours are straight, parallel lines (a linear model). With only 2 features the AUC drops to about 0.63, and the predicted probabilities only span about 0.18–0.66, so few applicants cross 0.5.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>disp = DecisionBoundaryDisplay.from_estimator(
+    m2, X_tr[two], response_method="predict_proba", cmap="RdBu_r", alpha=0.5)
+disp.ax_.scatter(X_tr["duration"], X_tr["credit_amount"], c=y_tr,
+                 cmap="RdBu_r", s=10, edgecolor="k")
+disp.ax_.contour(disp.xx0, disp.xx1, disp.response, levels=[0.5], colors="k")
+disp.ax_.set_xlabel("duration (months)"); disp.ax_.set_ylabel("credit amount")
+plt.show()
+print(roc_auc_score(y_te, m2.predict_proba(X_te[two])[:, 1]))</code></pre></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards to <code>flashcards.md</code>, for example: "Logistic regression is linear in what? (the log-odds)", "Gradient of log loss w.r.t. w? ((p − y)·x)", "Coefficient 0.693 means? (odds × 2 per unit)".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Why is it called "regression" if it classifies?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Because it's a regression on the log-odds. The model is <code>ln(p/(1−p)) = w·x + b</code>, a linear regression of a continuous quantity, the log-odds of the positive class, on the features. Its direct output is a probability, not a class. It becomes a classifier only when you apply a threshold, and the threshold is a business decision separate from the model. Formally it's a generalized linear model with a Bernoulli outcome and a logit link, the same family as linear regression (Gaussian, identity link) and Poisson regression. The decision boundary w·x + b = c is a hyperplane, which is why it's called a linear classifier.</p></div></details></div>
+
+<div class="q"><strong>2. Why log loss and not MSE?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Three reasons. First, log loss is the negative log-likelihood of a Bernoulli model, so minimizing it is maximum-likelihood estimation and the outputs are genuine probability estimates. Second, log loss with a sigmoid is convex in the weights, so there's a single global optimum and solvers converge reliably; MSE through a sigmoid is non-convex. Third, gradients: the log-loss gradient with respect to the score is simply p − y, so a confidently wrong prediction gets a strong correction. With MSE the gradient has an extra factor p(1−p), which goes to zero exactly when the model is confidently wrong, so learning stalls. For example, a defaulter predicted at p = 0.01 gets a gradient of −0.99 under log loss but only about −0.02 under MSE. Log loss also punishes overconfidence heavily, which matters when the probabilities feed an expected-loss calculation. The Brier score (MSE on probabilities) is still a useful evaluation metric for calibration.</p></div></details></div>
+
+<div class="q"><strong>3. How do banks use logistic regression for scorecards, and why do they still prefer it?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A classic scorecard bins each variable (age, utilization, months on book, delinquencies), replaces each bin with its Weight of Evidence, and fits a logistic regression on those WoE values, often with stepwise or regularized selection to keep 10–20 variables. The log-odds are then rescaled to points, e.g. 600 points at 50:1 odds with 20 points to double the odds, so each applicant's score is a sum of per-variable points. Banks still prefer it because: (1) it's transparent: each variable's contribution is visible, which gives adverse-action reason codes when someone is declined; (2) monotonic, business-sensible relationships are enforced by binning, which validators and regulators check; (3) it's stable over time and less prone to overfitting on modest data; (4) it's easy to validate, document, and implement under model-risk-management rules like SR 11-7, and to deploy anywhere; (5) its probabilities are reasonably well calibrated, which PD models for capital and provisioning need. The trade-off is accuracy: a GBM may be a few Gini points better. Many banks now use GBMs as challengers or for feature discovery, or deploy them with SHAP-based explanations and monotonic constraints, but the burden of proof is higher.</p></div></details></div>
+
+<div class="q"><strong>4. What does a coefficient mean in logistic regression? Walk me through interpreting one.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A coefficient wⱼ is the change in log-odds for a one-unit increase in xⱼ, holding the other features fixed. Exponentiated, e^wⱼ is the odds ratio: the factor by which the odds multiply. For example, a coefficient of 0.4 on "number of recent delinquencies" means each extra delinquency multiplies the odds of default by e^0.4 ≈ 1.49. I'd add the caveats: it's a multiplicative effect on odds, not a fixed change in probability; if the feature was standardized it's per standard deviation; one-hot coefficients are relative to the reference category; with correlated features the coefficients are unstable and shouldn't be read individually; regularization shrinks them; and it's an association, not a causal effect.</p></div></details></div>
+
+<div class="q"><strong>5. Your logistic regression fails to converge and some coefficients are huge. What's going on?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Two likely causes. The common one is unscaled features: L-BFGS struggles when features are on very different scales, so I'd put a StandardScaler in a Pipeline and maybe raise max_iter. The more interesting one is (quasi-)perfect separation: some feature or combination separates the classes perfectly, so the unpenalized likelihood keeps improving as a weight goes to infinity. I'd look at the feature with the huge coefficient, because a perfect predictor is often leakage (a flag set after the outcome, like a collections status). If it's legitimate, regularization (a smaller C) gives finite, stable estimates. Multicollinearity can also inflate coefficients and standard errors; dropping or combining correlated features, or L2, helps.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> w₀ = −1, w₁ = 2, x = 1. What is p? What is the log loss if y = 1? And if y = 0?
+<details><summary>Answer</summary><div class="answer">z = −1 + 2·1 = 1. p = σ(1) = 1 / (1 + e^(−1)) = 1 / 1.3679 ≈ 0.731. If y = 1, loss = −ln(0.731) ≈ 0.313. If y = 0, loss = −ln(1 − 0.731) = −ln(0.269) ≈ 1.313. The confident wrong case costs about 4× more.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A coefficient is 0.693. What happens to the odds when x increases by 1? By 2?
+<details><summary>Answer</summary><div class="answer">Odds ratio = e^0.693 ≈ 2.0, so the odds double. For +2 units, the log-odds increase by 1.386 and the odds multiply by e^1.386 ≈ 4 (2 × 2). The probability change depends on the starting point: from p = 0.2 (odds 0.25) one unit takes the odds to 0.5, i.e. p ≈ 0.333.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Softmax vs one-vs-rest: what's the difference, and when would you use each?
+<details><summary>Answer</summary><div class="answer">OvR trains K independent binary classifiers ("class k vs the rest") and picks the highest score. The probabilities aren't jointly coherent and are renormalized. Softmax (multinomial) trains one model with a weight vector per class and normalizes the K scores with e^zₖ / Σ e^zⱼ, so the probabilities sum to 1 and the classes compete during training. Use softmax for mutually exclusive classes (usually better calibrated, the sklearn default). Use OvR for multi-label problems, for very many classes where per-class training is convenient, or when you want to add or retrain one class independently.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Regulators require explainable credit decisions. Defend logistic regression against XGBoost.
+<details><summary>Answer</summary><div class="answer">LR is explainable by construction: each feature's contribution is wⱼxⱼ on the log-odds scale, which turns directly into scorecard points and adverse-action reason codes, with no approximation. Monotonic, business-sensible relationships can be enforced via binning and checked by validators. It's stable over time, harder to overfit, gives reasonably calibrated PDs, and is cheap to implement and to monitor. XGBoost may add a few points of AUC, but its explanations (SHAP) are post-hoc approximations, interactions make reason codes harder to justify, and validation and documentation costs are higher. A balanced answer: quantify the gap. If XGBoost is only 1–2 points of AUC better, the business value often doesn't cover the extra model-risk cost; if it's much better, use XGBoost with monotonic constraints and SHAP reason codes, or as a challenger model, or to discover interactions you then add to the LR.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A segment has a 20% default rate. What are the odds and the log-odds? What intercept would an LR with no features learn on this data?
+<details><summary>Answer</summary><div class="answer">Odds = 0.2/0.8 = 0.25. Log-odds = ln(0.25) ≈ −1.386. An intercept-only logistic regression fitted by MLE predicts the base rate, so its intercept is the log-odds of the base rate: ≈ −1.386 (σ(−1.386) = 0.2).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> One example x = [1, 2] (first entry is the bias), y = 0, and the model predicts p = 0.7. What is the log-loss gradient with respect to w? With learning rate 0.1, how does w change?
+<details><summary>Answer</summary><div class="answer">Gradient = (p − y)·x = 0.7·[1, 2] = [0.7, 1.4]. Update: w ← w − 0.1·[0.7, 1.4], so both weights decrease by [0.07, 0.14]. This lowers z for this example, pushing p down toward the true label 0.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> In sklearn, you want a strongly regularized L1 logistic regression that works on sklearn 1.9. Write the constructor. How would you write it on sklearn 1.5?
+<details><summary>Answer</summary><div class="answer">sklearn 1.8+: <code>LogisticRegression(l1_ratio=1.0, solver="saga", C=0.01, max_iter=5000)</code>. sklearn 1.5: <code>LogisticRegression(penalty="l1", solver="saga", C=0.01, max_iter=5000)</code> (or <code>solver="liblinear"</code> for binary problems). "Strongly regularized" means a small C, because C = 1/λ. Put a StandardScaler before it in a Pipeline.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Is logistic regression a linear model? Its output is an S-curve.
+<details><summary>Answer</summary><div class="answer">Yes. The log-odds are a linear function of the features, and the decision boundary at any threshold t is the hyperplane w·x + b = ln(t/(1−t)). The sigmoid is a monotonic transform applied after the linear score, so it changes the probability scale but not the shape of the boundary. To model curved boundaries you add non-linear features (polynomials, interactions, bins); the model stays linear in its parameters.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/modules/linear_model.html#logistic-regression">scikit-learn user guide: Logistic regression</a> <span class="src">(the exact objective, solvers table, multinomial case, and the C parameter)</span></li>
+<li><a href="https://developers.google.com/machine-learning/crash-course/logistic-regression">Google ML Crash Course: Logistic regression</a> <span class="src">(the sigmoid and log loss pages; short and visual)</span></li>
+<li><a href="https://web.stanford.edu/~jurafsky/slp3/5.pdf">Jurafsky &amp; Martin, Speech and Language Processing, Ch. 5</a> <span class="src">(sections on cross-entropy loss and the gradient derivation; also softmax for multiclass)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Logistic_regression">Wikipedia: Logistic regression</a> <span class="src">(the "Interpretation" and "Odds ratio" parts; a worked example of reading coefficients)</span></li>
+<li><a href="https://www.openml.org/d/31">OpenML: credit-g dataset page</a> <span class="src">(feature descriptions and the original cost matrix: misclassifying a bad applicant as good costs 5× more, which you'll use on Day 19)</span></li>
+</ul>
+
+<div class="pager"><a href="day-17.html">← Day 17: Bias-variance, overfitting, regularization</a><a href="day-19.html">Day 19: Classification metrics in depth →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 18 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

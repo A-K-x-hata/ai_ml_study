@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 57 · Self-attention: Q, K, V</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-58.html">Day 58 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 9 · Transformers &amp; LLMs · Week 9</p>
+<h1>Day 57: Self-attention: Q, K, V</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Transformers</span><span class="pill">PyTorch</span><span class="pill">Links to: Artemis embeddings, every LLM project</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="57"> Mark Day 57 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: why self-attention, Q/K/V, the full formula by hand, √d_k, soft lookups, causal masks, O(n²)</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards, plus "what problem did Bahdanau attention solve?" (Day 54)</td></tr>
+<tr><td>50 min</td><td>Read the 7 sections. <strong>Redo the by-hand example in section 3 on paper</strong> before reading the numbers.</td></tr>
+<tr><td>35 min</td><td>Practice tasks 1–4: attention in PyTorch, causal mask, check against the hand example, BERT attention maps</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Why self-attention replaced recurrence: every token looks at every token, in parallel.</li>
+<li>What Query, Key, and Value are, using a database-lookup analogy, and how they come from <code>X·W_Q</code>, <code>X·W_K</code>, <code>X·W_V</code>.</li>
+<li>softmax(QKᵀ/√d_k)·V, computed by hand on a 3-token example.</li>
+<li>Why we divide by √d_k (softmax saturation and vanishing gradients).</li>
+<li>What a causal mask does, which models need it, and how to build one with <code>torch.triu</code>.</li>
+<li>Why attention costs O(n²) in sequence length, and what that means for context windows.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Why self-attention: every token looks at every token</h3>
+<p>Take the sentence <em>"The bank approved the loan."</em> To understand "bank" you need "approved" and "loan": they tell you it's a financial bank, not a river bank. On Day 53 you saw that a static embedding (Word2Vec) gives "bank" one vector regardless of context. On Day 50 you saw that an RNN can carry context, but only by passing a hidden state one step at a time, left to right.</p>
+<p>That RNN design has two problems:</p>
+<ul>
+<li><strong>It's sequential.</strong> Token 100 can't be processed until tokens 1–99 are done. GPUs are good at doing thousands of things at once, so this wastes them.</li>
+<li><strong>Long paths.</strong> Information from token 1 reaches token 100 only after passing through 99 hidden-state updates. Each step can blur or lose it (vanishing gradients). LSTMs help, but don't remove the problem.</li>
+</ul>
+<p><strong>Self-attention</strong> fixes both. Each token builds its new representation by looking directly at <em>every</em> token in the sequence (including itself) and taking a weighted average of what it finds. The weights are computed from the tokens themselves, which is why it's called <em>self</em>-attention. The path between any two tokens is length 1, and all tokens are processed at the same time with a few matrix multiplications.</p>
+<p><strong>The picture to keep in mind:</strong> a meeting where everyone can hear everyone. Each person (token) asks a question, everyone else holds up a sign describing what they know, and each person takes notes from the people whose signs best match their question. Everyone does this simultaneously.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>RNN / LSTM</th><th>Self-attention</th></tr>
+<tr><td>Path length between tokens i and j</td><td>|i − j| steps</td><td>1 step</td></tr>
+<tr><td>Parallel over the sequence?</td><td>No (step by step)</td><td>Yes (matrix multiplies)</td></tr>
+<tr><td>Cost per layer</td><td>O(n · d²)</td><td>O(n² · d)</td></tr>
+<tr><td>Knows word order by itself?</td><td>Yes (order of processing)</td><td>No: needs positional encoding (Day 58)</td></tr>
+</table></div>
+<p>Bahdanau attention (Day 54) was the bridge: a <em>decoder</em> looked at all <em>encoder</em> states. The 2017 paper "Attention Is All You Need" went one step further: drop the RNN entirely and let a sequence attend to itself.</p>
+
+<h3>2. Query, Key, Value: the database-lookup analogy</h3>
+<p>Think of a key-value store, like a Python dict:</p>
+<pre><code>store = {"refund": "money back info", "card": "card info", "loan": "credit info"}
+store["loan"]          # exact key match, returns one value</code></pre>
+<p>A lookup needs three things: a <strong>query</strong> (what you're looking for), <strong>keys</strong> (labels you match against), and <strong>values</strong> (the content you get back). Attention is a <em>soft, differentiable</em> version of this:</p>
+<ul>
+<li>Instead of an exact match, the query is compared with <em>every</em> key using a dot product (Day 1: a large dot product means "pointing the same way").</li>
+<li>Instead of returning one value, it returns a <strong>weighted average of all values</strong>, with weights from a softmax over the match scores.</li>
+</ul>
+<p>In self-attention every token plays all three roles. Each token's embedding x (a row of X) is projected three ways by three learned weight matrices:</p>
+<div class="formula">Q = X · W_Q      (n × d_k)   "what am I looking for?"
+K = X · W_K      (n × d_k)   "what do I contain / advertise?"
+V = X · W_V      (n × d_v)   "what do I hand over if you pick me?"
+
+X: n tokens × d_model     W_Q, W_K: d_model × d_k     W_V: d_model × d_v</div>
+<p><strong>Why three separate projections instead of using x directly?</strong> Because "what I'm looking for" and "what I offer" are different. The token "approved" might be looking for a subject (who approved?), while it advertises itself as a verb of decision. If you used x for both roles, every token would match itself most strongly (x·x is large), and the model couldn't learn asymmetric relations like "verb looks for its subject". Separate W_Q and W_K let the model learn a separate notion of matching. W_V lets it decide what information to pass along, separately from how matching works.</p>
+<div class="note"><strong>W_Q, W_K, W_V are the only learned parts of a single attention head.</strong> The softmax, the scaling, and the weighted sum have no parameters. Everything the head "knows" about which tokens should look at which is stored in those three matrices (plus the output projection W_O you'll meet on Day 58).</div>
+
+<h3>3. Scaled dot-product attention, fully by hand</h3>
+<div class="formula">Attention(Q, K, V) = softmax( Q Kᵀ / √d_k ) · V
+
+Step 1: scores  S = Q Kᵀ            (n × n)  S[i,j] = how well query i matches key j
+Step 2: scale   S / √d_k
+Step 3: weights A = softmax(row-wise) each row sums to 1
+Step 4: output  Z = A · V           (n × d_v) row i = weighted average of value rows</div>
+<p>Let's do the whole thing for <em>"bank approved loan"</em> with tiny made-up numbers: d_model = 3, d_k = d_v = 2. Take a pen and do each step before reading the answer.</p>
+
+<h4>Step 0: inputs and weights</h4>
+<div class="formula">            X (embeddings)          W_Q          W_K          W_V
+bank      [1, 0, 1]             [1, 0]       [0, 1]       [1, 1]
+approved  [0, 1, 1]             [0, 1]       [1, 0]       [0, 1]
+loan      [1, 1, 0]             [1, 1]       [1, 1]       [1, 0]</div>
+
+<h4>Step 1: project to Q, K, V</h4>
+<p>Each row of Q is the token's embedding times W_Q. For "bank": [1,0,1]·W_Q = 1·[1,0] + 0·[0,1] + 1·[1,1] = [2, 1].</p>
+<div class="table-wrap"><table>
+<tr><th>Token</th><th>Q = X·W_Q</th><th>K = X·W_K</th><th>V = X·W_V</th></tr>
+<tr><td>bank</td><td>[2, 1]</td><td>[1, 2]</td><td>[2, 1]</td></tr>
+<tr><td>approved</td><td>[1, 2]</td><td>[2, 1]</td><td>[1, 1]</td></tr>
+<tr><td>loan</td><td>[1, 1]</td><td>[1, 1]</td><td>[1, 2]</td></tr>
+</table></div>
+
+<h4>Step 2: raw scores S = QKᵀ</h4>
+<p>Entry (i, j) is query i dotted with key j. For example, bank's query [2,1] with approved's key [2,1] = 4 + 1 = 5.</p>
+<div class="table-wrap"><table>
+<tr><th>query ↓ / key →</th><th>bank [1,2]</th><th>approved [2,1]</th><th>loan [1,1]</th></tr>
+<tr><td>bank [2,1]</td><td>4</td><td>5</td><td>3</td></tr>
+<tr><td>approved [1,2]</td><td>5</td><td>4</td><td>3</td></tr>
+<tr><td>loan [1,1]</td><td>3</td><td>3</td><td>2</td></tr>
+</table></div>
+<p>Notice the matrix is <em>not</em> required to be symmetric in general (here it happens to be, because of the chosen weights). Row = who is asking; column = who is being looked at.</p>
+
+<h4>Step 3: scale by √d_k = √2 ≈ 1.4142</h4>
+<div class="formula">bank:      [4, 5, 3] / 1.4142 = [2.8284, 3.5355, 2.1213]
+approved:  [5, 4, 3] / 1.4142 = [3.5355, 2.8284, 2.1213]
+loan:      [3, 3, 2] / 1.4142 = [2.1213, 2.1213, 1.4142]</div>
+
+<h4>Step 4: softmax each row</h4>
+<p>softmax(zⱼ) = e^zⱼ / Σₖ e^zₖ. For the "bank" row:</p>
+<div class="formula">e^2.8284 = 16.919     e^3.5355 = 34.313     e^2.1213 = 8.342     sum = 59.574
+weights = [16.919, 34.313, 8.342] / 59.574 = [0.284, 0.576, 0.140]</div>
+<div class="table-wrap"><table>
+<tr><th>Attention weights A</th><th>→ bank</th><th>→ approved</th><th>→ loan</th><th>row sum</th></tr>
+<tr><td>bank</td><td>0.284</td><td><strong>0.576</strong></td><td>0.140</td><td>1</td></tr>
+<tr><td>approved</td><td><strong>0.576</strong></td><td>0.284</td><td>0.140</td><td>1</td></tr>
+<tr><td>loan</td><td>0.401</td><td>0.401</td><td>0.198</td><td>1</td></tr>
+</table></div>
+<p>Read row 1: "bank" puts 57.6% of its attention on "approved". With trained weights, this is how "bank" pulls in the context that disambiguates it.</p>
+
+<h4>Step 5: output Z = A·V (weighted average of value vectors)</h4>
+<div class="formula">z_bank = 0.284·[2,1] + 0.576·[1,1] + 0.140·[1,2]
+       = [0.568, 0.284] + [0.576, 0.576] + [0.140, 0.280]
+       = [1.284, 1.140]
+
+z_approved = 0.576·[2,1] + 0.284·[1,1] + 0.140·[1,2] = [1.576, 1.140]
+z_loan     = 0.401·[2,1] + 0.401·[1,1] + 0.198·[1,2] = [1.401, 1.198]</div>
+<p>Each output row is a <strong>context-aware</strong> version of the token: a blend of the values of the tokens it attended to. In a real model this output goes through an output projection, a residual connection, layer norm, and a feed-forward network (Day 58), and the whole block is repeated 6–96 times.</p>
+<p>In matrix form, the entire computation is three lines:</p>
+<pre><code>scores  = Q @ K.T / math.sqrt(d_k)     # (n, n)
+weights = scores.softmax(dim=-1)        # rows sum to 1
+out     = weights @ V                   # (n, d_v)</code></pre>
+<div class="tip"><strong>Shape check you can do in an interview:</strong> Q (n×d_k) times Kᵀ (d_k×n) gives n×n, one score per pair of tokens. Times V (n×d_v) gives n×d_v, one new vector per token. With a batch and heads, the shapes are (batch, heads, n, d_k), and the same code works because <code>@</code> broadcasts over leading dimensions.</div>
+
+<h3>4. Why divide by √d_k: keeping softmax out of saturation</h3>
+<p><strong>The intuition.</strong> Softmax turns scores into probabilities, but it's very sensitive to the <em>size</em> of the gaps between scores. Gaps of about 1 give a soft mix. Gaps of 8 or more give an almost one-hot distribution: one token gets everything. When softmax is that peaked, its gradient is nearly zero for every input, so the model stops learning which tokens to attend to.</p>
+<p><strong>The math.</strong> Suppose the entries of q and k are independent with mean 0 and variance 1 (roughly true after initialization and layer norm). Then</p>
+<div class="formula">q · k = Σᵢ qᵢ kᵢ          (d_k terms)
+Var(qᵢ kᵢ) = Var(qᵢ)·Var(kᵢ) = 1      (independent, zero mean)
+Var(q · k) = d_k   →   std(q · k) = √d_k
+
+Divide by √d_k:   Var(q · k / √d_k) = 1</div>
+<p>So the raw dot product's spread grows with dimension. With d_k = 64 (the usual per-head size), raw scores have a standard deviation of 8. Dividing by √64 = 8 brings them back to unit scale whatever d_k is.</p>
+<p><strong>Numeric example.</strong> A simulation with random vectors gives std(q·k) ≈ 2.0 for d_k = 4, ≈ 8.0 for d_k = 64, and ≈ 22.6 for d_k = 512, matching √d_k. Now look at what softmax does to typical score gaps:</p>
+<div class="formula">softmax([8, 0, −8]) = [0.9997, 0.0003, 0.0000]    unscaled, d_k = 64: nearly one-hot
+softmax([1, 0, −1]) = [0.665,  0.245,  0.090 ]    after dividing by 8: a real mix</div>
+<p>In the by-hand example, the "bank" row without scaling would be softmax([4,5,3]) = [0.245, 0.665, 0.090], already sharper than the scaled [0.284, 0.576, 0.140], and that's with d_k = 2.</p>
+<div class="warn"><strong>Common misconception:</strong> "We scale to avoid numerical overflow." Overflow is handled separately (softmax implementations subtract the row max first). The real reason is <em>gradient health</em>: a saturated softmax has near-zero gradients, so training of W_Q and W_K stalls. Say "saturation" and "vanishing gradients" in the interview.</div>
+
+<h3>5. Attention weights as soft lookups</h3>
+<p>Compare three kinds of lookup:</p>
+<div class="table-wrap"><table>
+<tr><th>Lookup</th><th>Returns</th><th>Differentiable?</th></tr>
+<tr><td>Dict / SQL <code>WHERE key = q</code></td><td>The one exact match (or nothing)</td><td>No</td></tr>
+<tr><td>Hard nearest neighbour (argmax of similarity)</td><td>The single best match</td><td>No (argmax has no useful gradient)</td></tr>
+<tr><td>Attention (softmax of similarity)</td><td>A weighted average of all values</td><td>Yes, end to end</td></tr>
+</table></div>
+<p>Because the weights are a softmax, small changes to W_Q or W_K change the weights smoothly, so backpropagation can teach the model <em>what to look for</em>. That's the key design idea: a lookup the model can learn.</p>
+<p><strong>What heads end up learning.</strong> Researchers who visualize trained BERT models find heads that attend to the previous token, to the next token, from a pronoun to its noun, from a verb to its object, to [SEP] (a kind of "no-op" when there's nothing useful to look at), and to punctuation. No one programs these; they emerge from training.</p>
+<div class="note"><strong>Attention weights are not explanations.</strong> It's tempting to show an attention heatmap to a regulator as "why the model decided". Research ("Attention is not Explanation", Jain &amp; Wallace, 2019) shows attention weights often don't line up with what actually drives the prediction, because the values are mixed and transformed through many layers afterwards. For explanations in banking, use attribution methods (SHAP, Integrated Gradients, Day 34) and treat attention maps as a debugging aid.</div>
+
+<h3>6. Causal masking: no peeking at the future</h3>
+<p>A decoder-only model like GPT is trained to predict the next token. During training it sees the whole sentence at once (that's what makes training parallel), so token 3 must be <em>prevented</em> from looking at tokens 4, 5, …, or it would just copy the answer. The fix is a <strong>causal (look-ahead) mask</strong>: before the softmax, set every score above the diagonal to −∞.</p>
+<div class="formula">          k1    k2    k3    k4
+q1   [  s11   −∞    −∞    −∞ ]        e^(−∞) = 0, so those weights become 0
+q2   [  s21   s22   −∞    −∞ ]        token 2 sees tokens 1–2
+q3   [  s31   s32   s33   −∞ ]
+q4   [  s41   s42   s43   s44 ]       token 4 sees everything up to itself</div>
+<p><strong>By-hand, continued.</strong> Apply a causal mask to our example (order: bank, approved, loan):</p>
+<div class="formula">bank:      softmax([2.828, −∞, −∞])         = [1, 0, 0]               → z = [2, 1]  (only itself)
+approved:  softmax([3.536, 2.828, −∞])      = [0.670, 0.330, 0]       → z = 0.670·[2,1] + 0.330·[1,1] = [1.670, 1.000]
+loan:      softmax([2.121, 2.121, 1.414])   = [0.401, 0.401, 0.198]   → unchanged (last token sees all)</div>
+<p>In PyTorch, the mask is the upper triangle above the diagonal:</p>
+<pre><code>mask = torch.triu(torch.ones(n, n, dtype=torch.bool), diagonal=1)   # True = blocked
+scores = scores.masked_fill(mask, float("-inf"))</code></pre>
+<div class="table-wrap"><table>
+<tr><th>Model type</th><th>Mask in self-attention</th><th>Why</th></tr>
+<tr><td>Encoder-only (BERT)</td><td>None (bidirectional), plus a padding mask</td><td>Understanding tasks: you have the whole input</td></tr>
+<tr><td>Decoder-only (GPT, Llama, Qwen)</td><td>Causal</td><td>Next-token generation</td></tr>
+<tr><td>Encoder–decoder (T5, BART)</td><td>Encoder: none. Decoder self-attention: causal. Cross-attention: none</td><td>Read the whole input, generate output left to right</td></tr>
+</table></div>
+<p><strong>Padding mask (a different mask).</strong> When you batch sentences of different lengths, short ones are padded. A padding mask sets scores for <em>key</em> positions that are padding to −∞, so real tokens never attend to padding. That's what Hugging Face's <code>attention_mask</code> (1 = real, 0 = pad) controls.</p>
+<div class="warn"><strong>Pitfall:</strong> if a whole row is masked (e.g., a query that is itself padding and every key is blocked), softmax of all −∞ gives NaN. Libraries guard against this; your hand-rolled version should too (for example, use a large negative number like −1e9 instead of −∞, or zero out padded query rows afterwards).</div>
+
+<h3>7. The O(n²) cost and what it means for context length</h3>
+<p>The score matrix S is n × n: every token against every token. Double the sequence length and you quadruple the compute and memory for this step.</p>
+<div class="formula">Compute for QKᵀ:  n · n · d_k multiply-adds   → O(n² · d)
+Memory for S:     n² numbers per head per layer</div>
+<p><strong>Worked numbers.</strong> With n = 4,096 tokens in fp16 (2 bytes per number), one head's score matrix is 4,096² × 2 bytes = 32 MiB. A model with 12 layers × 12 heads would need 144 × 32 MiB = 4.5 GiB just to store attention matrices for <em>one</em> sequence, if they were all materialized at once. At n = 512 (BERT's limit) it's 64× smaller.</p>
+<p>How the field deals with this:</p>
+<ul>
+<li><strong>FlashAttention</strong> computes exactly the same result but in tiles, never storing the full n×n matrix in GPU main memory. Compute is still O(n²), but memory becomes O(n) and it's much faster. PyTorch's <code>F.scaled_dot_product_attention</code> uses fused kernels like this automatically when it can.</li>
+<li><strong>Sparse / sliding-window attention</strong> (Longformer, Mistral's sliding window): each token attends to a local window plus a few global tokens, so cost is O(n·w).</li>
+<li><strong>Linear-attention and state-space models</strong> (Mamba): approximate or replace attention to get O(n) cost, usually with some quality trade-off.</li>
+<li><strong>The KV cache</strong> (Day 60): at generation time, keys and values of earlier tokens are cached so each new token costs O(n), not O(n²). But the cache itself grows with n and eats GPU memory.</li>
+</ul>
+<div class="warn"><strong>Project connection, an interview trap (Artemis, SmartSOP).</strong> In Artemis you used an embedding model to turn email text into vectors. An interviewer who knows transformers will ask:
+<ul>
+<li>"That embedding model is a transformer encoder. How does it turn a sequence of token vectors into <em>one</em> email vector?" A strong answer mentions pooling: mean pooling over token outputs (masking padding) or the [CLS] token, depending on the model.</li>
+<li>"What's the max input length of that model, and what happened to long emails?" Most sentence-embedding models cap at 256–512 tokens (some API models allow ~8k). Anything longer is truncated, so a long reply chain might lose the actual complaint at the end. A strong answer says whether you checked the token-length distribution and whether the LLM cleaning step (stripping signatures and threads) helped keep emails under the limit.</li>
+<li>"Why does the same word get a different embedding in different emails?" Self-attention makes every token's vector depend on its context, unlike Word2Vec.</li>
+</ul>
+Write your honest answers. They feed the Day 63 mock interview.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Create <code>week09/day57_attention.ipynb</code>. You need <code>pip install torch transformers matplotlib</code> (CPU is fine today).</p>
+
+<div class="card"><h4>Task 1: Scaled dot-product attention in about 10 lines (10 min)</h4>
+<p>Implement it yourself, then confirm it matches PyTorch's built-in fused version.</p>
+<pre><code>import math, torch
+import torch.nn.functional as F
+
+def attention(Q, K, V, mask=None):
+    """Q, K: (..., n, d_k); V: (..., n, d_v); mask: bool (n, n), True = blocked.
+    Returns (output, weights)."""
+    ...
+
+torch.manual_seed(0)
+Q, K, V = torch.randn(2, 5, 8), torch.randn(2, 5, 8), torch.randn(2, 5, 8)
+out, w = attention(Q, K, V)
+print(out.shape, w.shape)                       # (2, 5, 8) (2, 5, 5)
+print(w.sum(-1))                                # all ones
+print(torch.allclose(out, F.scaled_dot_product_attention(Q, K, V), atol=1e-6))   # True</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def attention(Q, K, V, mask=None):
+    d_k = Q.size(-1)
+    scores = Q @ K.transpose(-2, -1) / math.sqrt(d_k)     # (..., n, n)
+    if mask is not None:
+        scores = scores.masked_fill(mask, float("-inf"))
+    weights = scores.softmax(dim=-1)
+    return weights @ V, weights</code></pre>
+<p>Use <code>K.transpose(-2, -1)</code>, not <code>K.T</code>: with a batch dimension, <code>.T</code> would reverse <em>all</em> dimensions.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Add a causal mask (5 min)</h4>
+<pre><code>def causal_mask(n):
+    ...   # bool (n, n), True above the diagonal
+
+print(causal_mask(4))
+out_c, w_c = attention(Q, K, V, causal_mask(5))
+print(w_c[0].round(decimals=2))                 # lower-triangular, rows sum to 1
+print(torch.allclose(out_c, F.scaled_dot_product_attention(Q, K, V, is_causal=True), atol=1e-6))</code></pre>
+<p>Observe: row 0 of the weights is [1, 0, 0, 0, 0]. The first token can only attend to itself.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def causal_mask(n):
+    return torch.triu(torch.ones(n, n, dtype=torch.bool), diagonal=1)
+# tensor([[False,  True,  True,  True],
+#         [False, False,  True,  True],
+#         [False, False, False,  True],
+#         [False, False, False, False]])</code></pre></div></details></div>
+
+<div class="card"><h4>Task 3: Reproduce the by-hand example, then wrap it in a module (10 min)</h4>
+<pre><code>X  = torch.tensor([[1,0,1],[0,1,1],[1,1,0]], dtype=torch.float)   # bank, approved, loan
+WQ = torch.tensor([[1,0],[0,1],[1,1]], dtype=torch.float)
+WK = torch.tensor([[0,1],[1,0],[1,1]], dtype=torch.float)
+WV = torch.tensor([[1,1],[0,1],[1,0]], dtype=torch.float)
+out, w = attention(X @ WQ, X @ WK, X @ WV)
+print(w.round(decimals=3))     # expect rows [0.284 0.576 0.140], [0.576 0.284 0.140], [0.401 0.401 0.198]
+print(out.round(decimals=3))   # expect [1.284 1.140], [1.576 1.140], [1.401 1.198]
+
+# Now write a SelfAttention(nn.Module) with three nn.Linear(d_model, d_k, bias=False)
+# layers and a forward(x, causal=False). Test it on torch.randn(4, 10, 16).
+# Then check: if you shuffle the input tokens, does the output shuffle the same way?</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import torch.nn as nn
+
+class SelfAttention(nn.Module):
+    def __init__(self, d_model, d_k):
+        super().__init__()
+        self.q = nn.Linear(d_model, d_k, bias=False)
+        self.k = nn.Linear(d_model, d_k, bias=False)
+        self.v = nn.Linear(d_model, d_k, bias=False)
+    def forward(self, x, causal=False):
+        n = x.size(-2)
+        mask = causal_mask(n).to(x.device) if causal else None
+        return attention(self.q(x), self.k(x), self.v(x), mask)
+
+m = SelfAttention(16, 8)
+y, w = m(torch.randn(4, 10, 16), causal=True)
+print(y.shape, w.shape)          # torch.Size([4, 10, 8]) torch.Size([4, 10, 10])
+
+x = torch.randn(1, 5, 16); p = torch.tensor([4, 2, 0, 1, 3])
+y1, _ = m(x); y2, _ = m(x[:, p])
+print(torch.allclose(y1[:, p], y2, atol=1e-6))   # True</code></pre>
+<p>The last check prints True: without a mask, self-attention is <strong>permutation-equivariant</strong>. Shuffle the words and you get the same vectors, shuffled. It has no idea of word order. That's exactly why Day 58 adds positional encoding.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Look at real BERT attention for "The bank approved the loan" (10 min)</h4>
+<pre><code>from transformers import AutoTokenizer, AutoModel
+import matplotlib.pyplot as plt
+
+tok = AutoTokenizer.from_pretrained("bert-base-uncased")
+model = AutoModel.from_pretrained("bert-base-uncased", attn_implementation="eager")  # eager returns attentions
+inputs = tok("The bank approved the loan", return_tensors="pt")
+out = model(**inputs, output_attentions=True)
+
+tokens = tok.convert_ids_to_tokens(inputs["input_ids"][0])
+print(tokens)                        # ['[CLS]', 'the', 'bank', 'approved', 'the', 'loan', '[SEP]']
+print(len(out.attentions), out.attentions[0].shape)   # 12 layers, each (1, 12 heads, 7, 7)
+
+def show(layer, head):
+    A = out.attentions[layer][0, head].detach()
+    plt.imshow(A, cmap="viridis"); plt.colorbar()
+    plt.xticks(range(len(tokens)), tokens, rotation=90); plt.yticks(range(len(tokens)), tokens)
+    plt.title(f"layer {layer}, head {head}"); plt.show()
+
+show(0, 0); show(5, 3); show(11, 0)</code></pre>
+<p>Write down: (1) Do some heads put most weight on [SEP] or [CLS]? (2) Find a head where "bank" attends strongly to "loan" or "approved" (scan heads in a loop: print <code>A[2].argmax()</code> for every layer and head). (3) Do the rows sum to 1?</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>bank = tokens.index("bank")
+for L in range(12):
+    for H in range(12):
+        A = out.attentions[L][0, H]
+        j = A[bank].argmax().item()
+        if tokens[j] in ("loan", "approved"):
+            print(L, H, tokens[j], round(A[bank, j].item(), 2))
+print(out.attentions[3][0, 0].sum(-1))   # all ones</code></pre>
+<p>What you'll typically see: many heads in middle and late layers dump much of their weight on [SEP] or [CLS] (a learned "nothing to do here" behaviour), early layers often attend to the previous/next token, and a handful of heads link "bank" to "loan" or "approved". Exact layer/head numbers vary, so don't memorize them.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards to <code>flashcards.md</code>: "Write the attention formula and give each matrix's shape", "Why divide by √d_k? (variance = d_k → saturation → tiny gradients)", "Causal mask: what, where (decoders), how (triu, diagonal=1, −∞ before softmax)".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Explain self-attention.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Self-attention lets every token in a sequence build a new representation by looking at all the other tokens directly. Each token's embedding is projected into a query, a key, and a value with three learned matrices. For token i, we take the dot product of its query with every key, scale by √d_k, and softmax to get weights that sum to 1. The output for token i is the weighted sum of all value vectors. In matrix form it's softmax(QKᵀ/√d_k)V, so the whole sequence is processed with a few matrix multiplications in parallel.</p>
+<p>The benefits over RNNs are a path length of 1 between any two tokens, so long-range dependencies are easy, and full parallelism on GPUs. The costs are O(n²) time and memory in sequence length, and no built-in notion of order, which is why we add positional encodings. In practice it's used as multi-head attention inside transformer blocks.</p></div></details></div>
+
+<div class="q"><strong>2. Why do we divide by √d_k?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>If query and key components are roughly independent with zero mean and unit variance, their dot product is a sum of d_k terms, so its variance is d_k and its standard deviation is √d_k. With d_k = 64, raw scores have a spread of about 8. Softmax over scores that far apart is nearly one-hot, and a saturated softmax has gradients close to zero, so W_Q and W_K stop learning. Dividing by √d_k brings the variance back to about 1 regardless of head size, keeping softmax in a range where it gives a real distribution and useful gradients. It's not mainly about overflow; that's handled by subtracting the max inside softmax.</p></div></details></div>
+
+<div class="q"><strong>3. What are Q, K, and V, intuitively?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Think of a soft database lookup. The query is what a token is looking for, the keys are what each token advertises about itself, and the values are the content each token hands over if it's selected. Instead of an exact key match, we score the query against every key with a dot product, softmax those scores into weights, and return a weighted average of the values. All three come from the same input through different learned projections, because "what I'm looking for" and "what I offer" are different roles. For example, a verb's query can learn to look for its subject, while nouns' keys advertise "I'm a possible subject". Having a separate value projection lets the model decide what information to pass along, separately from how matching works.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) Self-attention is O(n²). Why is that a problem, and how do modern LLMs handle long contexts?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The score matrix has n² entries per head per layer, so doubling the context quadruples attention compute and, naively, memory. At 4k tokens in fp16, one head's score matrix is 32 MiB; across many layers and heads that dominates GPU memory. Mitigations: FlashAttention computes exact attention in tiles without materializing the full matrix (memory O(n), big speed-ups); sliding-window or sparse attention limits each token to a local window; grouped-query attention shrinks the KV cache at inference; and some architectures replace attention with linear-time alternatives. Even with long windows, models don't use all positions equally well (the "lost in the middle" effect), so in practice I'd still retrieve the relevant chunks rather than stuffing everything in.</p></div></details></div>
+
+<div class="q"><strong>5. (Extra) Can you use attention weights to explain a credit or fraud model's decision to a regulator?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Not on their own. Attention weights show where a head looked in one layer, but the values are then mixed through many layers, residual connections, and feed-forward networks, so high attention doesn't mean high influence on the output. Studies have shown you can often change attention distributions a lot without changing predictions. For regulated explanations I'd use attribution methods like Integrated Gradients or SHAP, validated with perturbation tests, and keep attention maps as a debugging tool. For adverse-action reasons in credit, a simpler, inherently interpretable model on top of features is often the safer choice.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> q = [1, 0]; k₁ = [1, 0], k₂ = [0, 1]; v₁ = [1, 2], v₂ = [3, 4]; d_k = 2. Compute the attention weights and the output.
+<details><summary>Answer</summary><div class="answer">
+<div class="formula">scores:  q·k₁ = 1,  q·k₂ = 0
+scaled:  1/√2 = 0.7071,  0
+softmax: e^0.7071 = 2.028,  e^0 = 1,  sum = 3.028
+weights: [2.028/3.028, 1/3.028] = [0.670, 0.330]
+output:  0.670·[1,2] + 0.330·[3,4] = [0.670 + 0.990, 1.340 + 1.321] ≈ [1.660, 2.660]</div>
+<p>The query matches k₁, so the output is pulled toward v₁ = [1, 2], but not all the way, because softmax is soft.</p></div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does a causal mask do, and which models need it?
+<details><summary>Answer</summary><div class="answer">It sets scores for all future positions (j &gt; i) to −∞ before the softmax, so their weights become 0 and token i can attend only to tokens 1…i. Decoder-only models (GPT, Llama, Qwen) need it in every self-attention layer, and so does the decoder half of encoder–decoder models (T5, BART). It's what lets them train on whole sequences in parallel while still learning next-token prediction without cheating. Encoders like BERT don't use it (they're bidirectional); they only use a padding mask.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What is the complexity of self-attention in sequence length n? If you go from 1,024 to 8,192 tokens, how much bigger is the score matrix?
+<details><summary>Answer</summary><div class="answer">O(n²·d) compute and O(n²) memory for the score matrix (per head, per layer). 8,192 / 1,024 = 8× longer, so the score matrix is 8² = <strong>64× bigger</strong>. Linear layers (projections, FFN) grow only 8×, which is why attention dominates at long context.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a causal mask for n = 5 with <code>torch.triu</code> and apply it to a score tensor.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>mask = torch.triu(torch.ones(5, 5, dtype=torch.bool), diagonal=1)   # True above the diagonal
+scores = scores.masked_fill(mask, float("-inf"))
+weights = scores.softmax(dim=-1)</code></pre>
+<p><code>diagonal=1</code> keeps the main diagonal unmasked, so each token can still see itself. With <code>diagonal=0</code> the first row would be fully masked and produce NaN.</p></div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Query/key components are i.i.d. with mean 0 and variance 1, and d_k = 64. What is the standard deviation of the raw dot product q·k? What is it after scaling?
+<details><summary>Answer</summary><div class="answer">Var(q·k) = d_k = 64, so std = 8. After dividing by √64 = 8, the std is 1. (A simulation with 100,000 random pairs gives ≈ 8.0 before scaling.)</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> In the by-hand example with the causal mask, what is the output for "approved"? (Its scaled scores were 3.536 for bank and 2.828 for itself; V_bank = [2, 1], V_approved = [1, 1].)
+<details><summary>Answer</summary><div class="answer">
+<div class="formula">softmax([3.536, 2.828]) = [e^3.536, e^2.828] / sum = [34.31, 16.92] / 51.23 = [0.670, 0.330]
+z = 0.670·[2,1] + 0.330·[1,1] = [1.340 + 0.330, 0.670 + 0.330] = [1.670, 1.000]</div>
+<p>(The difference in scores is 0.7071, the same as in the first quiz question, which is why you see 0.670/0.330 again.)</p></div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A colleague's custom attention layer trains, but the loss is NaN for batches that contain padding. What's the likely bug?
+<details><summary>Answer</summary><div class="answer">A row of the score matrix is entirely −∞. That happens when a padded query position has all its keys masked (or the padding mask was built with the wrong polarity, e.g., masking real tokens instead of padding). softmax of all −∞ is 0/0 = NaN, which then spreads through the backward pass. Fixes: check mask polarity (HF uses 1 = keep), mask only key positions, use a large finite negative (−1e9 or <code>torch.finfo(dtype).min</code>) instead of −∞, and zero out or ignore padded query rows in the loss.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://jalammar.github.io/illustrated-transformer/">Jay Alammar: The Illustrated Transformer</a> <span class="src">(read the "Self-Attention in Detail" and "Matrix Calculation of Self-Attention" sections)</span></li>
+<li><a href="https://arxiv.org/abs/1706.03762">Vaswani et al. (2017), Attention Is All You Need</a> <span class="src">(Section 3.2.1 and footnote 4: the √d_k argument)</span></li>
+<li><a href="https://d2l.ai/chapter_attention-mechanisms-and-transformers/attention-scoring-functions.html">d2l.ai: Attention scoring functions</a> <span class="src">(10.3: scaled dot-product attention and masked softmax, with code)</span></li>
+<li><a href="https://pytorch.org/docs/stable/generated/torch.nn.functional.scaled_dot_product_attention.html">PyTorch: <code>F.scaled_dot_product_attention</code></a> <span class="src">(the reference implementation in the docs is almost identical to Task 1)</span></li>
+<li><a href="https://lilianweng.github.io/posts/2018-06-24-attention/">Lilian Weng: Attention? Attention!</a> <span class="src">(the "Self-Attention" and "Transformer" sections for the history from Bahdanau)</span></li>
+<li><a href="https://arxiv.org/abs/2205.14135">Dao et al. (2022), FlashAttention</a> <span class="src">(abstract and Figure 1: how tiling avoids the n×n memory)</span></li>
+</ul>
+
+<div class="pager"><a href="day-56.html">← Day 56: Project 7: Banking intent classifier</a><a href="day-58.html">Day 58: Multi-head attention &amp; transformer architectures →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 57 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

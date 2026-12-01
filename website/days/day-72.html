@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 72 · LangChain fundamentals</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-73.html">Day 73 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 11 · RAG, LangChain, agents · Week 11</p>
+<h1>Day 72: LangChain fundamentals</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">LangChain ≥0.3 / 1.x core APIs</span><span class="pill">LCEL, structured output</span><span class="pill">Links to: SmartSOP, Rate Card</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="72"> Mark Day 72 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#setup">Setup</a></li>
+<li><a href="#read">Reading: why frameworks, chat models, prompts, LCEL, parsers, structured output, retrieval components, tools, tracing, reliability</a></li>
+<li><a href="#practice">Hands-on practice: rebuild Day 71's RAG in LCEL + a structured extractor</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Day 71's seven RAG stages, from memory, on paper</td></tr>
+<tr><td>30 min</td><td>Read the 10 sections below</td></tr>
+<tr><td>60 min</td><td>Practice tasks 1–6</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>10 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>What LCEL is: how <code>prompt | model | parser</code> composes Runnables, and what <code>invoke</code>/<code>batch</code>/<code>stream</code> give you.</li>
+<li>How <code>with_structured_output</code> works under the hood (tool calling or JSON schema, then Pydantic validation), and what to do when validation fails.</li>
+<li>The retrieval building blocks: loaders, splitters, embeddings, vector stores, retrievers, and what a retriever returns.</li>
+<li>How to rebuild Day 71's framework-free RAG in LangChain, and what you gain and lose.</li>
+<li>When <em>not</em> to use a framework, and how to limit upgrade pain if you do.</li>
+</ul></div>
+
+<h2 id="setup">Setup</h2>
+<pre><code>pip install -U langchain langchain-core langchain-openai langchain-text-splitters langchain-huggingface rank_bm25
+# optional, for a native local model client instead of the OpenAI-compatible one:
+pip install -U langchain-ollama</code></pre>
+<div class="note"><strong>Versions.</strong> Everything here uses <code>langchain-core</code> APIs (Runnables, prompts, messages, tools, <code>with_structured_output</code>, <code>bind_tools</code>) plus <code>init_chat_model</code>. These are the same in LangChain 0.3 and 1.x. In 1.x, older helpers such as <code>RetrievalQA</code> and <code>EnsembleRetriever</code> moved to a <code>langchain-classic</code> package, and <code>langchain-community</code> integrations are being replaced by standalone partner packages (<code>langchain-openai</code>, <code>langchain-ollama</code>, <code>langchain-huggingface</code>, <code>langchain-chroma</code>…). That's why today avoids both and builds hybrid retrieval from core pieces.</div>
+<p>Keep the three environment variables from Day 71 (<code>LLM_BASE_URL</code>, <code>LLM_API_KEY</code>, <code>LLM_MODEL</code>). They work for a hosted provider or for Ollama.</p>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Why use a framework (and when not to)</h3>
+<p>Yesterday you wrote a RAG system in about 80 lines of plain Python. So why add a dependency? Think of LangChain as a box of standard plugs. Every model, retriever, prompt and parser exposes the same interface, so you can swap OpenAI for a local Llama, or FAISS for pgvector, by changing one line. You also get batching, streaming, retries, fallbacks, async and tracing on every component without writing them yourself.</p>
+<div class="table-wrap"><table>
+<tr><th>Use a framework when…</th><th>Stay with plain Python when…</th></tr>
+<tr><td>You'll swap providers or vector stores, or compare several</td><td>The pipeline is one or two LLM calls with no swapping</td></tr>
+<tr><td>You want streaming, batching, retries, tracing quickly</td><td>You need full control of every token and request (latency-critical paths)</td></tr>
+<tr><td>Several people build many chains that should look alike</td><td>Your team can't absorb frequent breaking changes</td></tr>
+<tr><td>You'll grow into LangGraph agents (Days 78–81)</td><td>Security review needs a small, auditable dependency tree</td></tr>
+</table></div>
+<p>The honest industry view: frameworks speed up prototypes and standardize code, but their abstractions can hide what is actually sent to the model, and they change fast. A good engineer can do both: use LangChain, and explain exactly what each piece does underneath (which is why Day 71 came first).</p>
+
+<h3>2. Chat models and messages</h3>
+<p>A chat model takes a list of <strong>messages</strong> and returns one message. LangChain has a class per role:</p>
+<ul>
+<li><code>SystemMessage</code>: instructions and rules.</li>
+<li><code>HumanMessage</code>: the user's turn.</li>
+<li><code>AIMessage</code>: the model's reply. It has <code>.content</code> (text), <code>.tool_calls</code> (requests to call tools), and <code>.usage_metadata</code> (token counts).</li>
+<li><code>ToolMessage</code>: the result of a tool call, sent back to the model with the matching <code>tool_call_id</code>.</li>
+</ul>
+<p>The provider-agnostic way to get a model is <code>init_chat_model</code>:</p>
+<pre><code>import os
+from langchain.chat_models import init_chat_model
+
+# Any OpenAI-compatible endpoint (OpenAI, Ollama's /v1, vLLM, Groq, ...):
+llm = init_chat_model(os.environ["LLM_MODEL"], model_provider="openai",
+                      base_url=os.environ["LLM_BASE_URL"], api_key=os.environ["LLM_API_KEY"],
+                      temperature=0)
+
+# Or a native client, using "provider:model" strings:
+# llm = init_chat_model("openai:gpt-4o-mini", temperature=0)          # needs OPENAI_API_KEY
+# llm = init_chat_model("ollama:llama3.1:8b", temperature=0)          # needs langchain-ollama, free/local
+
+msg = llm.invoke("In one sentence, what is a chargeback?")
+print(msg.content, msg.usage_metadata)</code></pre>
+
+<h3>3. Prompt templates</h3>
+<p>A prompt template is a function from variables to messages. <code>ChatPromptTemplate.from_messages</code> takes (role, template) pairs; <code>{name}</code> marks a variable.</p>
+<pre><code>from langchain_core.prompts import ChatPromptTemplate
+
+prompt = ChatPromptTemplate.from_messages([
+    ("system", "You are a bank policy assistant. Answer only from the context."),
+    ("human", "Context:\n{context}\n\nQuestion: {question}"),
+])
+pv = prompt.invoke({"context": "Debit card replacement costs Rs 200.", "question": "Card replacement fee?"})
+print(pv.to_messages())     # [SystemMessage(...), HumanMessage(...)]</code></pre>
+<div class="warn"><strong>Gotcha:</strong> curly braces are variables. If your prompt contains literal JSON like <code>{"intent": "..."}</code>, write it as <code>{{"intent": "..."}}</code>, or you'll get a "missing variables" error. And never put untrusted user text into the <em>system</em> template; pass it as a variable into the human turn.</div>
+
+<h3>4. LCEL and Runnables: the core idea</h3>
+<p>Everything in modern LangChain is a <strong>Runnable</strong>: an object with <code>invoke</code>, <code>batch</code>, <code>stream</code> (and async <code>ainvoke</code>, <code>abatch</code>, <code>astream</code>). The <strong>LangChain Expression Language (LCEL)</strong> is just the <code>|</code> operator joining Runnables into a <code>RunnableSequence</code>: the output of the left side becomes the input of the right side. It's a Unix pipe for LLM components.</p>
+<div class="formula">chain = prompt | llm | StrOutputParser()
+
+dict ──prompt──▶ PromptValue ──llm──▶ AIMessage ──parser──▶ str</div>
+<p>Because the chain is itself a Runnable, it also has <code>invoke</code>/<code>batch</code>/<code>stream</code>:</p>
+<div class="table-wrap"><table>
+<tr><th>Method</th><th>What it does</th><th>Use it for</th></tr>
+<tr><td><code>invoke(x)</code></td><td>One input → one output, blocking</td><td>An API endpoint answering one question</td></tr>
+<tr><td><code>batch([x1, x2, …])</code></td><td>Many inputs, run in parallel threads (control with <code>config={"max_concurrency": 4}</code>)</td><td>Offline jobs: classify 10k emails, run an eval set</td></tr>
+<tr><td><code>stream(x)</code></td><td>Yields output pieces as they're produced</td><td>Chat UIs: the first tokens appear in ~1 s instead of waiting ~5 s</td></tr>
+</table></div>
+<p><strong>Worked example (batch).</strong> 20 eval questions, each taking about 2 s. <code>invoke</code> in a loop takes about 40 s. <code>batch</code> with <code>max_concurrency=4</code> runs 4 at a time: 5 rounds × 2 s ≈ <strong>10 s</strong>. The model provider's rate limit is the real ceiling.</p>
+<p><strong>The four helper Runnables you need:</strong></p>
+<ul>
+<li><code>RunnableLambda(f)</code> wraps any Python function. (A plain function in a pipe is wrapped automatically.)</li>
+<li><code>RunnablePassthrough()</code> passes its input through unchanged. Used to forward the question alongside the retrieved context.</li>
+<li><code>RunnableParallel(a=r1, b=r2)</code> runs several Runnables on the <em>same</em> input and returns a dict <code>{"a": …, "b": …}</code>. A plain dict in a pipe is coerced to this.</li>
+<li><code>.assign(key=runnable)</code> adds a key to a dict while keeping the existing keys. Great for returning both the answer and the source documents.</li>
+</ul>
+<pre><code>from langchain_core.runnables import RunnablePassthrough, RunnableParallel, RunnableLambda
+from langchain_core.output_parsers import StrOutputParser
+
+rag_chain = (
+    {"context": retriever | format_docs, "question": RunnablePassthrough()}   # RunnableParallel
+    | prompt | llm | StrOutputParser()
+)
+rag_chain.invoke("What is the ATM fee beyond the free limit?")</code></pre>
+<p>Trace the data: the input string goes to <em>both</em> branches of the dict. The <code>context</code> branch sends it through the retriever (string → list of Documents) and <code>format_docs</code> (Documents → one string). The <code>question</code> branch passes it through untouched. The result <code>{"context": "...", "question": "..."}</code> fills the prompt.</p>
+<p><strong>What LCEL gives you over plain Python:</strong> uniform interfaces (swap any piece), free <code>batch</code>/<code>stream</code>/async, <code>.with_retry()</code> and <code>.with_fallbacks([backup_llm])</code> on any step, automatic tracing of every step, and a chain object you can inspect. <strong>What it costs:</strong> stack traces are deeper, the data flow is implicit (you must know what each step outputs), and complex branching becomes hard to read. For branching and loops, LangGraph (Day 78) is the better tool.</p>
+
+<h3>5. Output parsers</h3>
+<p>A model returns an <code>AIMessage</code>. A parser turns it into what your code wants.</p>
+<ul>
+<li><code>StrOutputParser</code>: the message text. The most common parser.</li>
+<li><code>JsonOutputParser</code>: parses JSON from the text (tolerates partial JSON while streaming).</li>
+<li><code>PydanticOutputParser</code>: JSON → a validated Pydantic object. Adds format instructions to the prompt.</li>
+</ul>
+<p>Parsers that ask the model to "please output JSON" in the prompt are the old way. They fail when the model adds prose or a trailing comma. If the model supports tool calling or JSON-schema output, prefer <code>with_structured_output</code>.</p>
+
+<h3>6. Structured output: how it really works</h3>
+<p><code>llm.with_structured_output(Schema)</code> returns a Runnable that outputs an instance of your Pydantic class (or a dict for a JSON schema). Under the hood, LangChain converts the Pydantic class to a <strong>JSON Schema</strong> and uses one of three methods:</p>
+<div class="table-wrap"><table>
+<tr><th><code>method=</code></th><th>What is sent to the provider</th><th>Guarantee</th></tr>
+<tr><td><code>"function_calling"</code></td><td>The schema as a tool definition, with tool choice forced to that tool. The model "calls" it; the arguments are your fields.</td><td>Usually valid JSON matching the schema; not strictly guaranteed</td></tr>
+<tr><td><code>"json_schema"</code></td><td>The provider's native structured-output mode (<code>response_format</code> with the schema). Many providers use constrained decoding: tokens that would break the schema are masked out.</td><td>Strongest: output parses and matches the schema's types and enums</td></tr>
+<tr><td><code>"json_mode"</code></td><td>"Respond in JSON" mode; the schema must be described in the prompt</td><td>Valid JSON only; fields may be missing or wrong</td></tr>
+</table></div>
+<p>After the provider responds, LangChain parses the JSON and <strong>validates it with Pydantic</strong>. That second step matters because a JSON schema can't express every business rule. A regex-checked account ID or "amount must be positive" is a Pydantic validator, and only Python checks it.</p>
+<pre><code>from typing import Literal, Optional
+from pydantic import BaseModel, Field
+
+class EmailInfo(BaseModel):
+    """Fields extracted from a customer email."""
+    intent: Literal["card_dispute", "fee_query", "kyc_update", "fixed_deposit", "complaint", "other"]
+    urgency: Literal["low", "medium", "high"] = Field(description="high if money is at risk right now")
+    account_id: Optional[str] = Field(default=None, description="AC-12345 style ID if present, else null")
+
+extractor = prompt | llm.with_structured_output(EmailInfo)
+info = extractor.invoke({"email": "Card AC-10423 used for Rs 18,000 at 2am, not me! Block it."})
+# EmailInfo(intent='card_dispute', urgency='high', account_id='AC-10423')</code></pre>
+<p><strong>The docstring and field descriptions are part of the prompt.</strong> They're sent to the model inside the schema, so write them as instructions. <code>Literal</code> becomes a JSON-schema <code>enum</code>, which stops the model inventing a seventh intent.</p>
+<p><strong>When validation fails.</strong> By default an exception is raised. Pass <code>include_raw=True</code> to get <code>{"raw": AIMessage, "parsed": obj or None, "parsing_error": exc or None}</code> instead, then choose: (1) <strong>repair</strong>: send the error message back to the model and ask again (often fixes it in one try); (2) <strong>retry</strong> with <code>.with_retry(stop_after_attempt=2)</code>, which helps for transient API errors but rarely for deterministic schema errors at temperature 0; (3) <strong>fallback</strong> to a stronger model with <code>.with_fallbacks([...])</code>; (4) <strong>route to a human</strong> and log it. Always count failures: the validation-failure rate is a metric you should report.</p>
+<div class="warn"><strong>Rate Card / AdaptFiles connection, interview trap.</strong> "How do you guarantee schema-valid output?" A strong answer is layered: a strict schema (native structured output or forced tool call), Pydantic validators for business rules (field formats, totals that must add up), a repair loop with a cap, and human review for whatever still fails, with the failure rate measured. "We told the model to output JSON" is the weak answer interviewers are listening for.</div>
+
+<h3>7. Retrieval building blocks</h3>
+<p>LangChain splits Day 71's pipeline into standard components. They all pass around <code>Document</code> objects: <code>page_content</code> (text) plus <code>metadata</code> (a dict).</p>
+<div class="table-wrap"><table>
+<tr><th>Component</th><th>Job</th><th>Examples</th></tr>
+<tr><td>Document loader</td><td>Source → list of Documents with metadata</td><td><code>PyPDFLoader</code> (one Document per page, with page number), web, CSV, Confluence loaders</td></tr>
+<tr><td>Text splitter</td><td>Long Documents → chunks, keeping metadata</td><td><code>RecursiveCharacterTextSplitter</code>, <code>MarkdownHeaderTextSplitter</code> (adds the heading path to metadata), token-based splitters</td></tr>
+<tr><td>Embeddings</td><td><code>embed_documents(list)</code> and <code>embed_query(str)</code></td><td><code>HuggingFaceEmbeddings</code>, <code>OpenAIEmbeddings</code>, <code>OllamaEmbeddings</code></td></tr>
+<tr><td>Vector store</td><td>Store vectors + Documents; similarity search with filters</td><td><code>InMemoryVectorStore</code>, FAISS, Chroma, pgvector, Qdrant</td></tr>
+<tr><td>Retriever</td><td>A Runnable: query string → list of Documents</td><td><code>vectorstore.as_retriever(search_kwargs={"k": 4})</code>, or any function wrapped as a Runnable</td></tr>
+</table></div>
+<p><strong>A retriever returns <code>list[Document]</code>, not text and not an answer.</strong> That's why the chain needs <code>format_docs</code> to turn documents into a context string, and why you can inspect exactly what was retrieved.</p>
+<p>A retriever is just a Runnable from string to documents. So you can build hybrid retrieval yourself: a <code>RunnableParallel</code> of a dense retriever and a BM25 function, followed by an RRF function. That's what Task 3 does, and it keeps you independent of framework-specific retriever classes.</p>
+
+<p><strong>Day 71 vs Day 72, side by side.</strong> It helps to map each plain-Python piece to its LangChain equivalent, so you can explain either version in an interview:</p>
+<div class="table-wrap"><table>
+<tr><th>Day 71 (plain Python)</th><th>Day 72 (LangChain)</th><th>What changed</th></tr>
+<tr><td><code>load_docs</code> + regex section split</td><td><code>MarkdownHeaderTextSplitter</code> + <code>RecursiveCharacterTextSplitter</code></td><td>Heading path lands in metadata automatically; tables keep their line breaks</td></tr>
+<tr><td><code>SentenceTransformer.encode</code> + FAISS</td><td><code>HuggingFaceEmbeddings</code> + a vector store</td><td>Swappable store; same <code>as_retriever()</code> interface</td></tr>
+<tr><td><code>Index.search</code></td><td>Retriever Runnable</td><td>Gets batch/stream/tracing for free</td></tr>
+<tr><td>f-string prompt</td><td><code>ChatPromptTemplate</code></td><td>Typed messages, variable checking</td></tr>
+<tr><td><code>client.chat.completions.create</code></td><td><code>init_chat_model(...)</code></td><td>One line to switch provider</td></tr>
+<tr><td><code>check_citations</code></td><td>Still your own function</td><td>Business logic stays yours</td></tr>
+</table></div>
+<p><strong>Choosing a vector store.</strong> Today uses <code>InMemoryVectorStore</code> because it has no setup. It's a Python list with brute-force cosine search, lost when the process ends. In real systems the choice is about persistence, filtering and operations, not about LangChain:</p>
+<div class="table-wrap"><table>
+<tr><th>Store</th><th>Good for</th><th>Trade-off</th></tr>
+<tr><td>InMemory / FAISS (local file)</td><td>Notebooks, prototypes, read-only indexes rebuilt nightly</td><td>No server, no concurrent writes; FAISS filters are limited</td></tr>
+<tr><td>Chroma</td><td>Small teams, local persistence, simple metadata filters</td><td>Less proven at large scale</td></tr>
+<tr><td>pgvector (Postgres)</td><td>Banks that already run Postgres: one database for rows and vectors, SQL filters, joins, backups, access control</td><td>You tune HNSW/IVF indexes yourself; very large scale needs care</td></tr>
+<tr><td>Qdrant / Weaviate / Pinecone</td><td>Large collections, rich filtering, hybrid search built in, horizontal scaling</td><td>Another system to run (or a SaaS that must pass data-residency review)</td></tr>
+</table></div>
+<p>Because every store exposes the same <code>as_retriever()</code> interface, the rest of your chain doesn't change when you move from InMemory to pgvector. That is the strongest practical argument for the framework.</p>
+
+<h3>8. Tool calling basics</h3>
+<p>A <strong>tool</strong> is a function the model may ask you to run. The <code>@tool</code> decorator reads the function's name, type hints and docstring and builds a JSON schema from them. <code>llm.bind_tools([...])</code> attaches those schemas to every request. The model then either answers in text, or returns an <code>AIMessage</code> whose <code>.tool_calls</code> lists calls like <code>{"name": "get_fee", "args": {"item": "debit card replacement"}, "id": "call_1"}</code>. <strong>The model never runs anything.</strong> Your code runs the tool and sends the result back as a <code>ToolMessage</code>.</p>
+<pre><code>from langchain_core.tools import tool
+
+@tool
+def get_fee(item: str) -&gt; str:
+    """Look up a fee by item name, e.g. 'debit card replacement'."""
+    return {"debit card replacement": "Rs 200"}.get(item.lower(), "unknown")
+
+llm_tools = llm.bind_tools([get_fee])
+ai = llm_tools.invoke("How much is a debit card replacement?")
+print(ai.tool_calls)            # [{'name': 'get_fee', 'args': {'item': 'debit card replacement'}, 'id': '...', 'type': 'tool_call'}]
+tool_msg = get_fee.invoke(ai.tool_calls[0])   # passing the whole call returns a ToolMessage with the right tool_call_id</code></pre>
+<p>Day 76 builds the full loop (model → tool → model → answer) both with raw API calls and with <code>bind_tools</code>.</p>
+
+<h3>9. Tracing and debugging</h3>
+<p>A chain of five steps fails in one of them, and you need to see the inputs and outputs of each. Three levels:</p>
+<ul>
+<li><strong>Quick look:</strong> <code>from langchain_core.globals import set_debug; set_debug(True)</code> prints every step's input and output.</li>
+<li><strong>Per-step inspection:</strong> run the pieces separately: <code>retriever.invoke(q)</code>, then <code>prompt.invoke({...})</code>, then the model. This is the "split the chain" habit you'll use on Day 73.</li>
+<li><strong>LangSmith (optional, hosted):</strong> set <code>LANGSMITH_TRACING=true</code> and <code>LANGSMITH_API_KEY</code>, and every run is recorded as a tree with latency, tokens and cost per step. Open-source alternatives (e.g. Langfuse, Arize Phoenix) do the same and can be self-hosted, which banks often require.</li>
+</ul>
+<h3>10. Reliability wrappers: retries, fallbacks, timeouts</h3>
+<p>Production LLM calls fail in boring ways: rate limits (HTTP 429), timeouts, a provider outage, a malformed response. Every Runnable can be wrapped without changing the chain's shape:</p>
+<pre><code>primary = init_chat_model("openai:gpt-4o-mini", temperature=0, timeout=20, max_retries=2)
+backup  = init_chat_model("ollama:llama3.1:8b", temperature=0)        # local, always available
+
+llm = primary.with_fallbacks([backup])        # if primary raises, try backup with the same input
+chain = prompt | llm | StrOutputParser()
+
+retrieval = retriever.with_retry(stop_after_attempt=3)   # e.g. a flaky vector DB connection</code></pre>
+<p><strong>Retry</strong> repeats the same step (good for transient errors). <strong>Fallback</strong> switches to a different step (good for outages, or a stronger model when the cheap one fails validation). Two cautions. First, a fallback model behaves differently, so your golden set should be run on it too, or you're serving an unevaluated model during outages. Second, retries multiply cost and latency: three retries on a 4-second call can turn into a 16-second response. Put a total time budget on the request, not just per call.</p>
+<p><strong>A worked latency budget.</strong> Suppose your SLA is 5 s at p95. Retrieval takes 150 ms, a reranker 300 ms, and generation 2.5 s at p95. That's 2.95 s, leaving about 2 s, which is not enough for a full retry of generation (another 2.5 s). So you'd stream the answer, retry only on fast failures (429s, connection errors), and fall back to a cached or "please try again" response rather than a second full generation. Interviewers like candidates who do this arithmetic out loud.</p>
+
+<div class="tip"><strong>Designing for upgrades.</strong> Pin versions in <code>requirements.txt</code>. Depend on <code>langchain-core</code> interfaces (Runnables, Documents, messages) rather than high-level convenience classes. Keep your own logic (prompts, chunking, RRF, validators) in plain functions you own. Wrap vendor-specific pieces behind one factory function (like <code>get_llm()</code>). And keep a golden-set regression test (Day 73) that runs on every upgrade, so a silent behaviour change shows up as a failing metric.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Work in <code>week11/rag72.py</code> (Day 73 imports from it). You need <code>policies/</code> from Day 71.</p>
+
+<div class="card"><h4>Task 1: Your first chain, three ways to run it (10 min)</h4>
+<p>Build <code>prompt | llm | StrOutputParser()</code> that explains a banking term to a customer in two sentences. Run it with <code>invoke</code>, <code>batch</code> on 4 terms with <code>max_concurrency=2</code>, and <code>stream</code>. Time <code>batch</code> vs a loop of <code>invoke</code>.</p>
+<pre><code>import os, time
+from langchain.chat_models import init_chat_model
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.output_parsers import StrOutputParser
+
+llm = ...          # init_chat_model with the Day 71 env vars, temperature=0
+explain = ...      # prompt | llm | parser, variable: {term}
+terms = ["chargeback", "re-KYC", "NEFT", "premature withdrawal"]</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>llm = init_chat_model(os.environ["LLM_MODEL"], model_provider="openai",
+                      base_url=os.environ["LLM_BASE_URL"], api_key=os.environ["LLM_API_KEY"], temperature=0)
+explain = (ChatPromptTemplate.from_messages([
+              ("system", "Explain banking terms to customers in two plain sentences."),
+              ("human", "{term}")])
+           | llm | StrOutputParser())
+
+print(explain.invoke({"term": "chargeback"}))
+
+t = time.time(); [explain.invoke({"term": x}) for x in terms]; print("loop", time.time() - t)
+t = time.time(); explain.batch([{"term": x} for x in terms], config={"max_concurrency": 2}); print("batch", time.time() - t)
+
+for piece in explain.stream({"term": "NEFT"}):
+    print(piece, end="", flush=True)</code></pre>
+<p>Expect <code>batch</code> to take roughly half the loop time with concurrency 2 on a hosted API. On a single local Ollama instance the gain is smaller, because the server processes requests largely one at a time by default.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Load and split with header metadata (10 min)</h4>
+<p>Use <code>MarkdownHeaderTextSplitter</code> (headers <code>#</code> → <code>title</code>, <code>##</code> → <code>section</code>), then <code>RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=100)</code> to cap long sections. Drop the preamble chunk (no <code>section</code>), add <code>source</code>, <code>effective</code> and a readable <code>chunk_id</code>, and prepend "title &gt; section" to the text.</p>
+<pre><code>from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
+
+def load_and_split(folder="policies", chunk_size=800, chunk_overlap=100):
+    ...
+chunks = load_and_split()
+print(len(chunks), chunks[0].metadata)     # expect 29 chunks</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import re
+from pathlib import Path
+
+def slug(s):
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+def load_and_split(folder="policies", chunk_size=800, chunk_overlap=100):
+    by_header = MarkdownHeaderTextSplitter(headers_to_split_on=[("#", "title"), ("##", "section")])
+    by_size = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+    chunks = []
+    for p in sorted(Path(folder).glob("*.md")):
+        text = p.read_text(encoding="utf-8")
+        m = re.search(r"Effective (.+?)\.", text)
+        sections = [s for s in by_header.split_text(text)      # Documents with title/section metadata
+                    if "section" in s.metadata]                # drop the title/version preamble
+        for d in by_size.split_documents(sections):            # cap very long sections
+            d.metadata.update(source=p.stem, effective=m.group(1) if m else None)
+            chunks.append(d)
+    counts = {}
+    for d in chunks:                                           # stable, readable IDs
+        base = f"{d.metadata['source']}#{slug(d.metadata['section'])}"
+        counts[base] = counts.get(base, -1) + 1
+        d.metadata["chunk_id"] = f"{base}-{counts[base]}"
+        d.page_content = f"{d.metadata.get('title', '')} &gt; {d.metadata.get('section', '')}\n{d.page_content}"
+    return chunks</code></pre>
+<p>Unlike Day 71's word windows, this keeps line breaks, so the Markdown tables survive intact inside their chunk.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Vector store, dense retriever, and hybrid retrieval as Runnables (15 min)</h4>
+<p>Put the chunks in an <code>InMemoryVectorStore</code> with <code>HuggingFaceEmbeddings("BAAI/bge-small-en-v1.5")</code>. Build a dense retriever (k = 4). Then build a hybrid retriever: <code>RunnableParallel</code> of dense (k = 10) and a BM25 function (top 10), followed by an RRF function (k = 60) that keeps the top 4.</p>
+<pre><code>import numpy as np
+from rank_bm25 import BM25Okapi
+from langchain_core.vectorstores import InMemoryVectorStore
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_core.runnables import RunnableLambda, RunnableParallel
+
+def build_retrievers(chunks, k=4):
+    ...
+    return vs, dense, hybrid
+
+vs, dense, hybrid = build_retrievers(chunks)
+for q in ["What does IMPS cost for Rs 50,000?", "lost debit card replacement fee", "Form 60"]:
+    print(q, [d.metadata["chunk_id"] for d in hybrid.invoke(q)])</code></pre>
+<p><strong>What to observe:</strong> for "Form 60", I got <code>fixed_deposits#interest-rates-0</code> ranked <em>first</em> by both retrievers, above the KYC documents chunk. Why? The token "60" also appears in "aged 60 years or more" in the FD chunk. Exact-match search is great for codes, but numbers are ambiguous tokens. Write down a fix (Day 74 has several).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def build_retrievers(chunks, k=4):
+    emb = HuggingFaceEmbeddings(model_name="BAAI/bge-small-en-v1.5",
+                                encode_kwargs={"normalize_embeddings": True})
+    vs = InMemoryVectorStore.from_documents(chunks, emb)
+    dense = vs.as_retriever(search_kwargs={"k": k})
+
+    tok = lambda s: re.findall(r"\w+", s.lower())
+    bm25 = BM25Okapi([tok(d.page_content) for d in chunks])
+    def bm25_search(q, n=10):
+        scores = bm25.get_scores(tok(q))
+        return [chunks[i] for i in np.argsort(-scores)[:n]]
+
+    def rrf(ranked_lists, k_rrf=60, top_n=k):
+        scores, keep = {}, {}
+        for docs in ranked_lists:
+            for rank, d in enumerate(docs, start=1):
+                cid = d.metadata["chunk_id"]
+                scores[cid] = scores.get(cid, 0.0) + 1.0 / (k_rrf + rank)
+                keep[cid] = d
+        best = sorted(scores, key=scores.get, reverse=True)[:top_n]
+        return [keep[c] for c in best]
+
+    hybrid = (RunnableParallel(dense=vs.as_retriever(search_kwargs={"k": 10}),
+                               sparse=RunnableLambda(bm25_search))
+              | RunnableLambda(lambda r: rrf([r["dense"], r["sparse"]])))
+    return vs, dense, hybrid</code></pre>
+<p>Fixes for the "Form 60" problem: a contextual header that mentions "PAN or Form 60 for account opening" (already partly there), a reranker (Day 74), or a query rewriter that turns "Form 60" into "Form 60 PAN account opening document".</p></div></details></div>
+
+<div class="card"><h4>Task 4: The RAG chain, returning answer + sources (10 min)</h4>
+<p>Build a chain that returns <code>{"docs": [...], "question": ..., "answer": ...}</code>, so you can run Day 71's <code>check_citations</code> on the output. Run it on the 4 questions from Day 71 Task 4. Then swap <code>dense</code> for <code>hybrid</code>: it's a one-word change.</p>
+<pre><code>SYSTEM = """..."""   # same rules as Day 71
+prompt = ChatPromptTemplate.from_messages([("system", SYSTEM),
+                                           ("human", "Context:\n{context}\n\nQuestion: {question}")])
+def format_docs(docs): ...
+def make_rag_chain(retriever, llm): ...
+
+chain = make_rag_chain(hybrid, llm)
+out = chain.invoke("How much does it cost to replace a lost debit card?")
+print(out["answer"]); print([d.metadata["chunk_id"] for d in out["docs"]])</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>SYSTEM = """You are Northwind Bank's policy assistant.
+Answer ONLY from the context chunks. Each chunk starts with its ID in square brackets.
+After every factual sentence, cite the supporting chunk ID(s), like [fees_schedule#atm-withdrawals-0].
+If the context does not contain the answer, reply exactly: I don't know based on the available policies.
+Quote numbers exactly as written."""
+
+def format_docs(docs):
+    return "\n\n".join(f"[{d.metadata['chunk_id']}] (effective {d.metadata['effective']})\n{d.page_content}"
+                       for d in docs)
+
+def make_rag_chain(retriever, llm):
+    answer = (RunnableLambda(lambda x: {"context": format_docs(x["docs"]), "question": x["question"]})
+              | prompt | llm | StrOutputParser())
+    return RunnableParallel(docs=retriever, question=RunnablePassthrough()).assign(answer=answer)</code></pre>
+<p>Why <code>.assign</code>? The first step produces <code>{"docs", "question"}</code>; <code>.assign(answer=...)</code> runs the answer chain on that dict and adds the result, so the documents aren't lost. Retrieval runs once, and the same documents are used for the answer and for your citation check.</p></div></details></div>
+
+<div class="card"><h4>Task 5: Structured extraction with Pydantic and a repair loop (12 min)</h4>
+<p>Extract <code>{intent, urgency, account_id}</code> from 5 customer emails. Add a Pydantic validator that requires <code>account_id</code> to match <code>AC-</code> + 5 digits. Write <code>extract_with_repair</code> using <code>include_raw=True</code> that retries once with the error message, then returns <code>None</code>.</p>
+<pre><code>EMAILS = [
+    "Someone used my card AC-10423 for Rs 18,000 at 2am, I did not do this!! Block it now.",
+    "Hi, what is the charge for IMPS transfers above 1 lakh? Thanks",
+    "My KYC update is due next week, can I do it by video call? Account AC-55120.",
+    "I complained 3 weeks ago (GRV-2026-004512) and nobody has replied. This is unacceptable.",
+    "Please tell me the FD rate for 2 years for my mother, she is 67. acct no 99812",
+]</code></pre>
+<p><strong>What to observe:</strong> email 5 has "99812", which isn't in the AC-12345 format. A good model returns <code>account_id=None</code>; a weaker one returns "99812", fails validation, and the repair loop should fix it. Email 4 contains a complaint reference that is <em>not</em> an account ID.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import re
+from typing import Literal, Optional
+from pydantic import BaseModel, Field, field_validator
+from langchain_core.messages import HumanMessage
+from langchain_core.prompts import ChatPromptTemplate
+
+class EmailInfo(BaseModel):
+    """Fields extracted from a customer email."""
+    intent: Literal["card_dispute", "fee_query", "kyc_update", "fixed_deposit", "complaint", "other"]
+    urgency: Literal["low", "medium", "high"] = Field(
+        description="high if money is at risk right now (fraud, blocked card); medium if a deadline is mentioned; else low")
+    account_id: Optional[str] = Field(
+        default=None, description="Account ID in the form AC-12345 if the email contains one, otherwise null")
+
+    @field_validator("account_id")
+    @classmethod
+    def account_format(cls, v):
+        if v is not None and not re.fullmatch(r"AC-\d{5}", v):
+            raise ValueError("account_id must look like AC-12345")
+        return v
+
+extract_prompt = ChatPromptTemplate.from_messages([
+    ("system", "Extract the requested fields from the customer email. "
+               "Do not guess an account ID that is not written in the email."),
+    ("human", "{email}"),
+])
+
+def make_extractor(llm):
+    return extract_prompt | llm.with_structured_output(EmailInfo)
+
+def extract_with_repair(llm, email, retries=1):
+    """Validate; on failure, tell the model what was wrong and try again; else give up (route to a human)."""
+    structured = llm.with_structured_output(EmailInfo, include_raw=True)
+    messages = extract_prompt.invoke({"email": email}).to_messages()
+    for _ in range(retries + 1):
+        out = structured.invoke(messages)          # {"raw": AIMessage, "parsed": EmailInfo|None, "parsing_error": Exception|None}
+        if out["parsing_error"] is None:
+            return out["parsed"]
+        messages = messages + [HumanMessage(
+            f"Your previous answer failed validation: {out['parsing_error']}. "
+            "Return the fields again, following the schema exactly.")]
+    return None
+
+EMAILS = [
+    "Someone used my card AC-10423 for Rs 18,000 at 2am, I did not do this!! Block it now.",
+    "Hi, what is the charge for IMPS transfers above 1 lakh? Thanks",
+    "My KYC update is due next week, can I do it by video call? Account AC-55120.",
+    "I complained 3 weeks ago (GRV-2026-004512) and nobody has replied. This is unacceptable.",
+    "Please tell me the FD rate for 2 years for my mother, she is 67. acct no 99812",
+]</code></pre>
+<p>Expected (roughly): 1 → card_dispute/high/AC-10423; 2 → fee_query/low/None; 3 → kyc_update/medium/AC-55120; 4 → complaint/medium or high/None; 5 → fixed_deposit/low/None. Urgency for email 4 is a judgment call, which is exactly why field descriptions should define the levels.</p></div></details></div>
+
+<div class="card"><h4>Task 6: Tool calling in one round (3 min)</h4>
+<p>Bind the <code>get_fee</code> tool from Reading §8 and ask "How much is a debit card replacement?". Print <code>ai.tool_calls</code>, run the tool, and print the <code>ToolMessage</code>. Then ask "What's the capital of France?" and check that <code>tool_calls</code> is empty.</p></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> (1) "invoke vs batch vs stream: one use case each." (2) "Three methods behind with_structured_output, and which is strongest." (3) "What does a retriever return? (list[Document], not text)."</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. What does LCEL give you over plain Python?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>LCEL composes components that all share the Runnable interface, so a chain built with <code>|</code> automatically gets <code>invoke</code>, <code>batch</code> (parallel), <code>stream</code> and async versions, plus <code>with_retry</code>, <code>with_fallbacks</code> and per-step tracing. Components are swappable: changing the model provider or the retriever is one line, which makes A/B comparisons cheap. The cost is indirection: the data flow is implicit, errors surface deeper in the stack, and complex branching gets hard to read. My rule: LCEL for linear pipelines like prompt → model → parser or a basic RAG chain; plain functions for my own logic (chunking, fusion, validators); LangGraph when I need branches, loops or state. And I can always explain what goes over the wire, because the framework is a convenience, not a black box.</p></div></details></div>
+
+<div class="q"><strong>2. How does structured output work, and what happens if validation fails?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p><code>with_structured_output</code> converts a Pydantic model to a JSON Schema and sends it either as a forced tool call or through the provider's native structured-output mode, where constrained decoding can guarantee the output matches the schema's structure and enums. The response is parsed and validated by Pydantic, which also runs business-rule validators the schema can't express (formats, cross-field checks). If validation fails, by default it raises; with <code>include_raw=True</code> I get the raw message and the error instead. Then I repair: send the validation error back and ask for a corrected answer, with a cap of one or two attempts. Then fall back to a stronger model, and finally route to human review. I log every failure, because the validation-failure rate is a quality metric. Schema-valid doesn't mean correct, so I still measure field-level accuracy against labelled examples.</p></div></details></div>
+
+<div class="q"><strong>3. What are the risks of depending on a framework like LangChain?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Four main ones. (1) <strong>API churn</strong>: the ecosystem moves fast; classes get deprecated or moved between packages, so upgrades can break or silently change behaviour. (2) <strong>Hidden behaviour</strong>: default prompts, retries or truncation you didn't write, which matter for evaluation and compliance. (3) <strong>Debuggability and performance</strong>: deeper stacks and some overhead. (4) <strong>Supply chain</strong>: a large dependency tree to security-review, which matters in a bank. Mitigations: pin versions, depend on the stable core interfaces, keep business logic in my own functions, isolate vendor-specific code behind factories, run a golden-set regression on every upgrade, and trace what is actually sent to the model.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) Your RAG chain returns a confident wrong answer. How would you debug it in LangChain?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Split the chain. First call the retriever alone with the same query and check whether the right chunk is in the list. If not, it's a retrieval problem (chunking, embeddings, k, hybrid, filters). If it is, call the prompt alone and read the exact messages: is the chunk there, labelled, not truncated? Then call the model with that prompt: if it still answers wrongly with the right context, it's a generation problem (instructions, model choice, confusable chunks, needs a quote-first instruction). Tracing (LangSmith or Langfuse, or <code>set_debug(True)</code>) shows all of this in one view. Then I add the case to the golden set so it can't regress.</p></div></details></div>
+
+<div class="q"><strong>5. (Your project) In Rate Card / AdaptFiles, how did you guarantee the converted output was schema-valid and correct?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<ul>
+<li>How the target schema was enforced (structured output / tool calling / JSON mode plus parsing), in your real setup.</li>
+<li>Validators for business rules, and what happened to records that failed (retry, repair, human queue).</li>
+<li>The difference between "valid" and "correct": field-level accuracy against a labelled sample, and the measured error rate.</li>
+<li>If you didn't have some of these layers, say what you'd add now and why. Don't claim layers you didn't build.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+
+<div class="q"><span class="tag">Concept</span> invoke vs batch vs stream?
+<details><summary>Answer</summary><div class="answer"><code>invoke</code>: one input, one complete output, blocking. <code>batch</code>: a list of inputs processed in parallel (thread pool; <code>max_concurrency</code> limits it), returning a list of outputs in order. Use it for offline jobs and eval runs. <code>stream</code>: one input, output yielded incrementally as tokens arrive. Use it for chat UIs to cut time-to-first-token. All three (and the async versions) exist on every Runnable, including whole chains.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a chain: prompt | model | parser with a Pydantic schema that extracts <code>merchant</code> (str) and <code>amount</code> (positive float) from a transaction description.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from pydantic import BaseModel, Field
+from langchain_core.prompts import ChatPromptTemplate
+
+class Txn(BaseModel):
+    merchant: str = Field(description="merchant name as written")
+    amount: float = Field(gt=0, description="amount in rupees, positive number")
+
+prompt = ChatPromptTemplate.from_messages([
+    ("system", "Extract the merchant and amount from the transaction text."),
+    ("human", "{text}")])
+chain = prompt | llm.with_structured_output(Txn)
+chain.invoke({"text": "POS 14/03 AMAZON PAY INDIA Rs 1,249.00"})   # Txn(merchant='AMAZON PAY INDIA', amount=1249.0)</code></pre>
+<p>Here <code>with_structured_output</code> plays the role of model + parser. With a model that lacks structured output, the equivalent is <code>prompt | llm | PydanticOutputParser(pydantic_object=Txn)</code>, with the parser's format instructions added to the prompt.</p></div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does a retriever return?
+<details><summary>Answer</summary><div class="answer">A list of <code>Document</code> objects (each with <code>page_content</code> and <code>metadata</code>), ordered by relevance. It doesn't return a string or an answer. You format the documents into context yourself, which is also where you add chunk IDs for citations. A retriever is a Runnable (string in, documents out), so any function with that signature can act as one.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your chain breaks after a LangChain upgrade. How do you design to limit this?
+<details><summary>Answer</summary><div class="answer">Pin exact versions (lock file) and upgrade deliberately on a branch. Build on stable <code>langchain-core</code> interfaces and partner packages, not deep convenience classes. Keep prompts, chunking, fusion and validation in your own code. Wrap model and vector-store construction in one factory each. Have unit tests for each component and a golden-set regression (Day 73) in CI that fails if Recall@5 or faithfulness drops. Read the release notes and migration guides for major versions. If it does break, roll back the pin first, then fix.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Hybrid retrieval with RRF (k = 60). Chunk A is ranked 1st by BM25 and 3rd by dense. Chunk B is ranked 2nd by both. Which ranks higher after fusion?
+<details><summary>Answer</summary><div class="answer">A: 1/61 + 1/63 = 0.016393 + 0.015873 = <strong>0.032266</strong>. B: 1/62 + 1/62 = <strong>0.032258</strong>. A wins, but only just. With k = 60, RRF is very "flat": positions 1–3 differ by tiny amounts, so <em>agreement across retrievers</em> matters more than being first in one. A chunk at rank 1 in only one list (1/61 = 0.0164) loses to one at rank 10 in both (2/70 = 0.0286).</div></details></div>
+
+<div class="q"><span class="tag">Code</span> What does this print, and why? <code>RunnableParallel(a=RunnablePassthrough(), b=RunnableLambda(len)).invoke("hello")</code>
+<details><summary>Answer</summary><div class="answer"><code>{'a': 'hello', 'b': 5}</code>. Both branches get the same input; the passthrough returns it unchanged and the lambda returns its length. This is exactly the pattern behind <code>{"context": retriever | format_docs, "question": RunnablePassthrough()}</code>.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why are field descriptions in a Pydantic schema important for <code>with_structured_output</code>?
+<details><summary>Answer</summary><div class="answer">They're sent to the model as part of the JSON Schema (tool definition or response format), so they act as instructions: what each field means, the format, when to use null. Vague descriptions give inconsistent extraction (e.g. what counts as "high" urgency). <code>Literal</code> types become enums, which limit the allowed values. Validators, by contrast, are <em>not</em> seen by the model; they only check the result in Python.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://python.langchain.com/docs/concepts/lcel/">LangChain: LCEL concepts</a> <span class="src">(the "benefits" and "composition primitives" sections)</span></li>
+<li><a href="https://python.langchain.com/docs/concepts/runnables/">LangChain: Runnable interface</a> <span class="src">(invoke/batch/stream, config, and RunnableConfig)</span></li>
+<li><a href="https://docs.langchain.com/oss/python/langchain/structured-output">LangChain docs: Structured output</a> <span class="src">(provider strategy vs tool strategy, and error handling)</span></li>
+<li><a href="https://docs.langchain.com/oss/python/langchain/models">LangChain docs: Models</a> <span class="src">(init_chat_model, tool calling, and structured output on chat models)</span></li>
+<li><a href="https://docs.langchain.com/oss/python/integrations/splitters">LangChain docs: Text splitters</a> <span class="src">(recursive and Markdown header splitters)</span></li>
+<li><a href="https://docs.pydantic.dev/latest/concepts/models/">Pydantic: Models</a> <span class="src">(validation and model_json_schema)</span></li>
+</ul>
+
+<div class="pager"><a href="day-71.html">← Day 71: RAG architecture end to end</a><a href="day-73.html">Day 73: RAG evaluation &amp; debugging →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 72 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

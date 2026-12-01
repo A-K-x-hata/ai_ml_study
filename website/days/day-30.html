@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 30 · Support vector machines</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-31.html">Day 31 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 5 · More algorithms, features, explainability · Week 5</p>
+<h1>Day 30: Support vector machines</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Classical ML</span><span class="pill">Links to: Day 1 dot products, Day 18 logistic regression, text classification</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="30"> Mark Day 30 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: margins, support vectors, soft margin and C, hinge loss, kernels and γ, scaling, SVMs today</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards (KNN scaling, NB assumption, smoothing)</td></tr>
+<tr><td>45 min</td><td>Read the 7 sections below. Redo the margin and kernel examples by hand.</td></tr>
+<tr><td>35 min</td><td>Practice tasks 1–4 in <code>week05/day30_svm.ipynb</code></td></tr>
+<tr><td>15 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Margin maximization geometrically, and why the margin width is 2/‖w‖.</li>
+<li>What support vectors are and why only they determine the model.</li>
+<li>Hard vs soft margin, what C does, and how the hinge loss expresses the same idea.</li>
+<li>The kernel trick in plain words and in math, and what γ does in the RBF kernel.</li>
+<li>When an SVM is still a good choice (small/medium data, linear SVM on text) and when it isn't (millions of tabular rows).</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+<p>SVMs were the state of the art for many problems from the late 1990s to the early 2010s, before gradient boosting took tabular data and deep learning took text and images. Interviewers still ask about them because they test geometry (dot products, distances to a hyperplane), optimization (a constrained problem with a regularization trade-off), and the kernel trick, which reappears in attention and Gaussian processes.</p>
+
+<h3>1. Maximum margin: the picture</h3>
+<p><strong>Intuition.</strong> Draw two clouds of points on paper, red and blue, that can be separated by a straight line. Infinitely many lines separate them. Which one should you pick? The SVM's answer: the line that leaves the <em>widest street</em> between the two classes, with the line down the middle of the street. A wide street means a new point has to land far from the training data on the wrong side before it gets misclassified, so the classifier is robust to small noise.</p>
+<p>A linear classifier is a hyperplane:</p>
+<div class="formula">f(x) = w · x + b          predict +1 if f(x) ≥ 0, else −1       (labels y ∈ {−1, +1})
+Distance from a point x to the hyperplane  =  |w · x + b| / ‖w‖</div>
+<p>The weight vector w is perpendicular to the hyperplane (Day 1: the dot product w·x measures how far x reaches in the direction of w). Multiplying w and b by any positive constant gives the same hyperplane, so we fix the scale: require the closest points of each class to satisfy |w·x + b| = 1. Those closest points then sit at distance 1/‖w‖ from the hyperplane, on each side:</p>
+<div class="formula">margin width = 2 / ‖w‖
+
+Hard-margin SVM:   minimize  ½‖w‖²
+                   subject to  yᵢ (w · xᵢ + b) ≥ 1   for every training point i</div>
+<p>Maximizing 2/‖w‖ is the same as minimizing ‖w‖, and we minimize ½‖w‖² because it's smooth and convex (a quadratic program with a single global optimum, unlike neural nets).</p>
+<p><strong>Fully worked example.</strong> Class +1: (2, 2), (3, 3). Class −1: (0, 0), (−1, 0). The closest opposite pair is (2, 2) and (0, 0), so the best line is the perpendicular bisector between them: direction (1, 1), through the midpoint (1, 1).</p>
+<div class="formula">Try w = (a, a). Conditions at the two closest points:
+  (2,2):  2a + 2a + b = +1
+  (0,0):  0 + b       = −1   →  b = −1,  a = 0.5
+w = (0.5, 0.5),  b = −1,  ‖w‖ = 0.707
+margin = 2 / 0.707 = 2.83   (= the distance from (0,0) to (2,2), as the picture says)
+Check the others:  (3,3): 1.5+1.5−1 = 2 ≥ 1 ✓     (−1,0): −0.5−1 = −1.5 ≤ −1 ✓</div>
+<p>sklearn's <code>SVC(kernel="linear", C=1e6)</code> on these 4 points returns exactly <code>coef_ = [[0.5, 0.5]]</code>, <code>intercept_ = [-1.]</code>, and support vectors (0,0) and (2,2). You'll check this in Task 1.</p>
+
+<h3>2. Support vectors</h3>
+<p>The <strong>support vectors</strong> are the training points that lie on the edge of the street or inside it (or on the wrong side). Only they determine the hyperplane. In the example above, you could delete (3, 3) and (−1, 0), or move them anywhere further from the street, and the solution wouldn't change.</p>
+<p>The math makes this explicit. Solving the problem through its Lagrangian dual gives:</p>
+<div class="formula">w = Σᵢ αᵢ yᵢ xᵢ          with  αᵢ ≥ 0
+f(x) = Σᵢ αᵢ yᵢ (xᵢ · x) + b
+αᵢ &gt; 0  only for support vectors;  αᵢ = 0 for every other point</div>
+<p>So the model is a weighted vote of the support vectors, each one's vote depending on its dot-product similarity to the new point. In the example, the dual coefficients αᵢyᵢ are −0.25 for (0,0) and +0.25 for (2,2): w = −0.25·(0,0) + 0.25·(2,2) = (0.5, 0.5). ✓</p>
+<ul>
+<li><strong>Why it matters in practice:</strong> prediction cost scales with the number of support vectors. A noisy problem with heavy overlap can have a large fraction of training points as support vectors, which makes kernel SVMs slow to predict.</li>
+<li><strong>Contrast with logistic regression:</strong> every training point influences an LR fit (through the log-loss gradient, which is never exactly zero). The SVM ignores points that are classified correctly with room to spare.</li>
+</ul>
+
+<h3>3. Soft margin and C</h3>
+<p>Real data overlaps, so no street separates the classes perfectly, and the hard-margin problem has no solution. Even when it does, one outlier can force a terrible, narrow street. The <strong>soft margin</strong> lets points violate the margin, at a price:</p>
+<div class="formula">minimize   ½‖w‖²  +  C · Σᵢ ξᵢ
+subject to yᵢ (w · xᵢ + b) ≥ 1 − ξᵢ,    ξᵢ ≥ 0
+ξᵢ = 0: outside the street, correct side    0 &lt; ξᵢ ≤ 1: inside the street    ξᵢ &gt; 1: misclassified</div>
+<p><strong>C sets the price of violations:</strong></p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Small C (e.g. 0.01)</th><th>Large C (e.g. 1000)</th></tr>
+<tr><td>Violations are</td><td>Cheap</td><td>Expensive</td></tr>
+<tr><td>Street</td><td>Wide, tolerates many points inside</td><td>Narrow, bends to classify every training point</td></tr>
+<tr><td>Support vectors</td><td>Many</td><td>Few</td></tr>
+<tr><td>Bias / variance</td><td>Higher bias, lower variance (more regularized)</td><td>Lower bias, higher variance (overfit risk)</td></tr>
+</table></div>
+<div class="warn"><strong>Interview trap: C is the inverse of regularization strength</strong>, exactly like <code>C</code> in sklearn's <code>LogisticRegression</code>. Large C = <em>less</em> regularization. People who say "large C means more regularization" because they're thinking of λ in ridge regression get caught here. λ ≈ 1/C.</div>
+
+<h3>4. Hinge loss: the same model as a loss function</h3>
+<p>You can rewrite the soft-margin problem without constraints. At the optimum, each ξᵢ is as small as allowed, i.e. ξᵢ = max(0, 1 − yᵢ f(xᵢ)). Substituting:</p>
+<div class="formula">minimize   ½‖w‖²  +  C · Σᵢ max(0, 1 − yᵢ f(xᵢ))
+                       └── hinge loss ──┘
+equivalently:  Σᵢ hinge(yᵢ f(xᵢ))  +  λ‖w‖²     (an L2-regularized linear model with hinge loss)</div>
+<p>The quantity <strong>m = y·f(x)</strong> is the <em>margin</em> of a single point: positive when correct, and larger means more confidently correct.</p>
+<p><strong>Worked numbers</strong> (y = +1):</p>
+<div class="table-wrap"><table>
+<tr><th>f(x)</th><th>m = y·f(x)</th><th>Hinge loss max(0, 1 − m)</th><th>Log loss log(1 + e^(−m))</th></tr>
+<tr><td>2.5</td><td>2.5</td><td>0 (outside the street: ignored)</td><td>0.079</td></tr>
+<tr><td>0.4</td><td>0.4</td><td>0.6 (correct but inside the street)</td><td>0.513</td></tr>
+<tr><td>−1.0</td><td>−1.0</td><td>2.0 (wrong side)</td><td>1.313</td></tr>
+</table></div>
+<p>This puts the SVM in the same family as logistic regression: both are "linear model + L2 penalty + a loss on the margin". The only difference is the loss. Hinge is exactly zero once m ≥ 1 (hence sparse support vectors and no probabilities); log loss never reaches zero (hence every point matters and you get probabilities). sklearn's <code>SGDClassifier(loss="hinge")</code> trains a linear SVM by SGD, and <code>loss="log_loss"</code> trains logistic regression with the same code.</p>
+<div class="note"><strong>No probabilities by default.</strong> An SVM outputs a signed distance, not a probability. <code>SVC(probability=True)</code> fits Platt scaling (a logistic regression on the decision values) with internal 5-fold CV, which is slow and can disagree slightly with <code>predict</code>. For calibrated scores, prefer <code>CalibratedClassifierCV</code> (Day 19).</div>
+
+<h3>5. The kernel trick</h3>
+<p><strong>Without math.</strong> Some data can't be split by a straight line: picture one class forming a ring around the other. If you lift each point into a higher-dimensional space (add a feature "distance from the centre²"), the inner disc sits low and the ring sits high, and now a flat plane separates them. The kernel trick lets the SVM work in that lifted space <em>without ever computing the lifted coordinates</em>, because the algorithm only ever needs dot products between points, and a kernel function computes those dot products directly from the original points.</p>
+<p><strong>With math.</strong> Look at the dual again: training and prediction use the data only through dot products xᵢ · xⱼ. Replace every dot product with a kernel K(xᵢ, xⱼ) = φ(xᵢ) · φ(xⱼ) for some feature map φ:</p>
+<div class="formula">f(x) = Σᵢ αᵢ yᵢ K(xᵢ, x) + b</div>
+<p><strong>Worked example (polynomial kernel).</strong> In 2-D, take K(x, z) = (x · z)². With x = (1, 2), z = (3, 1):</p>
+<div class="formula">Kernel route:    x · z = 1·3 + 2·1 = 5           K = 5² = 25      (2 multiplies, 1 add, 1 square)
+Explicit route:  φ(v) = (v₁², √2·v₁v₂, v₂²)
+                 φ(x) = (1, 2√2, 4),  φ(z) = (9, 3√2, 1)
+                 φ(x)·φ(z) = 9 + 12 + 4 = 25  ✓</div>
+<p>Same number, but the kernel never built φ. For degree-d polynomials in many dimensions, φ has a combinatorially huge number of terms; for the RBF kernel, φ is <em>infinite-dimensional</em>, and the kernel is still one line.</p>
+<div class="table-wrap"><table>
+<tr><th>Kernel</th><th>K(x, z)</th><th>Hyperparameters</th><th>Use when</th></tr>
+<tr><td>Linear</td><td>x · z</td><td>C</td><td>Many features (text, TF-IDF), n large; often enough</td></tr>
+<tr><td>Polynomial</td><td>(γ x·z + r)^d</td><td>C, d, γ, r</td><td>Feature interactions of known order; rarely the best choice</td></tr>
+<tr><td>RBF (Gaussian)</td><td>exp(−γ ‖x − z‖²)</td><td>C, γ</td><td>Default for small/medium dense data with non-linear boundaries</td></tr>
+<tr><td>Sigmoid</td><td>tanh(γ x·z + r)</td><td>C, γ, r</td><td>Historical; not a valid kernel for all settings. Avoid.</td></tr>
+</table></div>
+
+<h3>6. γ in the RBF kernel, and why scaling matters</h3>
+<p>The RBF kernel is a similarity that decays with squared distance: 1 when x = z, falling toward 0 far away. <strong>γ sets how fast it decays</strong>, i.e. how far each support vector's influence reaches (γ = 1/(2σ²) for a Gaussian of width σ).</p>
+<p><strong>Worked example.</strong> x = (1, 2), z = (2, 0): ‖x − z‖² = 1 + 4 = 5.</p>
+<div class="formula">γ = 0.1:  K = exp(−0.5)  ≈ 0.607    (still quite similar: wide influence)
+γ = 1:    K = exp(−5)    ≈ 0.0067   (essentially unrelated: narrow influence)</div>
+<div class="table-wrap"><table>
+<tr><th></th><th>Small γ</th><th>Large γ</th></tr>
+<tr><td>Each support vector influences</td><td>A wide region</td><td>Only a tiny bubble around itself</td></tr>
+<tr><td>Boundary</td><td>Smooth, nearly linear</td><td>Wiggly islands around individual points</td></tr>
+<tr><td>Risk</td><td>Underfit</td><td>Overfit (memorizes training points, like 1-NN)</td></tr>
+</table></div>
+<p>C and γ interact, so tune them together on a log grid, e.g. C ∈ {0.1, 1, 10, 100}, γ ∈ {0.01, 0.1, 1, 10}. sklearn's default <code>gamma="scale"</code> = 1/(n_features · Var(X)) is a sensible starting point.</p>
+<p><strong>Scaling.</strong> RBF uses Euclidean distance, so the KNN argument from Day 29 applies in full: an unscaled income column turns ‖x − z‖² into "income gap²", and γ becomes meaningless for the other features. Even the linear SVM needs scaling, because the ‖w‖² penalty treats all weights equally, which only makes sense if features are on comparable scales. Always <code>make_pipeline(StandardScaler(), SVC())</code>.</p>
+
+<h3>7. Why SVMs became less common, and when they're still the right tool</h3>
+<p><strong>Cost.</strong> A kernel SVM needs the n × n kernel matrix (or a cache of it). Training time with libsvm (sklearn's <code>SVC</code>) grows between O(n²) and O(n³). For n = 2,000,000, the full kernel matrix in float64 is 2M² × 8 bytes = 32 TB. Even with caching tricks, training takes days, and prediction cost grows with the number of support vectors.</p>
+<div class="table-wrap"><table>
+<tr><th>Situation</th><th>Good choice?</th><th>Why</th></tr>
+<tr><td>2M rows of tabular bank data</td><td>No (RBF SVM)</td><td>Training cost; GBMs are more accurate on tabular data, handle missing values and mixed types, and give SHAP explanations</td></tr>
+<tr><td>Text classification with TF-IDF, 10k–1M docs</td><td>Yes: <code>LinearSVC</code></td><td>High-dimensional sparse data is often linearly separable; liblinear scales linearly in n; very strong baseline</td></tr>
+<tr><td>A few thousand rows, clean dense features, non-linear</td><td>Yes: RBF <code>SVC</code></td><td>Strong accuracy, convex, few hyperparameters</td></tr>
+<tr><td>Need calibrated probabilities or reason codes</td><td>Weak</td><td>No native probabilities; kernel models are hard to explain</td></tr>
+<tr><td>Novelty detection with few/no positive labels</td><td>Sometimes: <code>OneClassSVM</code></td><td>Learns a boundary around normal data (but Isolation Forest is usually easier, Day 31)</td></tr>
+</table></div>
+<div class="tip"><strong>For large n with a non-linear boundary</strong>, approximate the kernel: <code>Nystroem</code> or <code>RBFSampler</code> (random Fourier features) maps the data to a few hundred explicit features, then a linear SVM or SGDClassifier trains in linear time.</div>
+<div class="warn"><strong>Project connection: "Why XGBoost on embeddings and not an SVM?"</strong> (an Artemis follow-up). Embeddings are dense, a few hundred dimensions, and text classes are often close to linearly separable in embedding space, so a linear SVM or logistic regression on embeddings is a very reasonable baseline. A strong answer: you compared (or would compare) LR / linear SVM vs XGBoost on the same embeddings; XGBoost may win when classes need non-linear boundaries, but linear models are cheaper, easier to calibrate and less prone to overfit rare classes. Be ready to say which you'd pick and why.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week05/day30_svm.ipynb</code>.</p>
+
+<div class="card"><h4>Task 1: Check the hand-worked margin (5 min)</h4>
+<pre><code>import numpy as np
+from sklearn.svm import SVC
+X = np.array([[2, 2], [3, 3], [0, 0], [-1, 0]]); y = np.array([1, 1, -1, -1])
+# TODO: fit a hard-margin linear SVM (very large C). Print coef_, intercept_, support_vectors_,
+#       dual_coef_, the margin 2/‖w‖, and decision_function(X)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>m = SVC(kernel="linear", C=1e6).fit(X, y)
+print(m.coef_, m.intercept_)            # [[0.5 0.5]] [-1.]
+print(m.support_vectors_, m.dual_coef_) # [[0 0] [2 2]]  [[-0.25  0.25]]
+print(2 / np.linalg.norm(m.coef_))      # 2.828
+print(m.decision_function(X))           # [ 1.   2.  -1.  -1.5]</code></pre>
+<p>The support vectors have decision value exactly ±1 (on the street's edges). The other two are further out and have α = 0.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Linear vs RBF on make_moons, with boundary plots (15 min)</h4>
+<pre><code>import matplotlib.pyplot as plt
+from sklearn.datasets import make_moons
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+X, y = make_moons(n_samples=500, noise=0.25, random_state=0)
+Xtr, Xte, ytr, yte = train_test_split(X, y, test_size=0.3, random_state=0, stratify=y)
+
+def plot_boundary(model, X, y, ax, title):
+    xx, yy = np.meshgrid(np.linspace(X[:, 0].min()-.5, X[:, 0].max()+.5, 300),
+                         np.linspace(X[:, 1].min()-.5, X[:, 1].max()+.5, 300))
+    Z = model.decision_function(np.c_[xx.ravel(), yy.ravel()]).reshape(xx.shape)
+    ax.contourf(xx, yy, Z &gt; 0, alpha=0.3)
+    ax.contour(xx, yy, Z, levels=[-1, 0, 1], linestyles=["--", "-", "--"], colors="k")
+    ax.scatter(X[:, 0], X[:, 1], c=y, s=10); ax.set_title(title)
+
+# TODO: fit linear and RBF SVC pipelines; print train/test accuracy and number of support vectors;
+#       then a 2×3 grid of RBF boundaries for (C, γ) in {(0.1,1),(1,1),(100,1),(1,0.1),(1,100),(100,100)}</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>fig, axes = plt.subplots(1, 2, figsize=(10, 4))
+for ax, k in zip(axes, ["linear", "rbf"]):
+    m = make_pipeline(StandardScaler(), SVC(kernel=k)).fit(Xtr, ytr)
+    print(k, m.score(Xtr, ytr), m.score(Xte, yte), m[-1].n_support_.sum())
+    # wrap so the plot function sees scaled inputs via the pipeline
+    plot_boundary(m, X, y, ax, k)
+plt.show()
+
+fig, axes = plt.subplots(2, 3, figsize=(14, 8))
+for ax, (C, g) in zip(axes.ravel(), [(0.1,1),(1,1),(100,1),(1,0.1),(1,100),(100,100)]):
+    m = make_pipeline(StandardScaler(), SVC(C=C, gamma=g)).fit(Xtr, ytr)
+    plot_boundary(m, X, y, ax, f"C={C}, γ={g}: test {m.score(Xte, yte):.3f}, SV={m[-1].n_support_.sum()}")
+plt.tight_layout(); plt.show()</code></pre>
+<p>What you should see (350 training points):</p>
+<div class="table-wrap"><table>
+<tr><th>Model</th><th>Train acc</th><th>Test acc</th><th>Support vectors</th></tr>
+<tr><td>Linear</td><td>0.860</td><td>0.840</td><td>118</td></tr>
+<tr><td>RBF (defaults)</td><td>0.923</td><td>0.940</td><td>101</td></tr>
+<tr><td>C=0.1, γ=1</td><td>0.917</td><td>0.920</td><td>172</td></tr>
+<tr><td>C=1, γ=1</td><td>0.931</td><td>0.947</td><td>94</td></tr>
+<tr><td>C=100, γ=1</td><td>0.934</td><td>0.940</td><td>67</td></tr>
+<tr><td>C=1, γ=0.1</td><td>0.874</td><td>0.880</td><td>131</td></tr>
+<tr><td>C=1, γ=100</td><td>0.994</td><td>0.887</td><td>324</td></tr>
+<tr><td>C=100, γ=100</td><td>1.000</td><td>0.893</td><td>315</td></tr>
+</table></div>
+<p>Small C → more support vectors (wider street). γ = 0.1 is nearly linear (underfit). γ = 100 draws islands around individual points: train accuracy ≈ 1.0, test drops, and almost every point becomes a support vector.</p></div></details></div>
+
+<div class="card"><h4>Task 3: GridSearchCV over C and γ (5 min)</h4>
+<pre><code>from sklearn.model_selection import GridSearchCV
+# TODO: pipeline(StandardScaler, SVC) + grid C in [0.1,1,10,100], gamma in [0.01,0.1,1,10], cv=5</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>gs = GridSearchCV(make_pipeline(StandardScaler(), SVC()),
+                  {"svc__C": [0.1, 1, 10, 100], "svc__gamma": [0.01, 0.1, 1, 10]},
+                  cv=5, n_jobs=-1).fit(Xtr, ytr)
+print(gs.best_params_, gs.best_score_, gs.score(Xte, yte))
+# {'svc__C': 10, 'svc__gamma': 1} 0.934 0.953</code></pre></div></details></div>
+
+<div class="card"><h4>Task 4: LinearSVC on TF-IDF text (10 min)</h4>
+<p>Reuse banking77 from Day 29 (<code>load_dataset("PolyAI/banking77")</code>, or the CSV fallback).</p>
+<pre><code>from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.svm import LinearSVC
+from sklearn.metrics import accuracy_score, f1_score
+# TODO: TfidfVectorizer(ngram_range=(1,2), sublinear_tf=True) + LinearSVC(C=1); time the fit;
+#       compare with yesterday's MultinomialNB and LogisticRegression numbers</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>import time
+svm = make_pipeline(TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True), LinearSVC(C=1.0))
+t = time.time(); svm.fit(tr.text, tr.label); print(f"fit {time.time()-t:.1f}s")
+p = svm.predict(te.text)
+print(accuracy_score(te.label, p), f1_score(te.label, p, average="macro"))
+# ≈ 0.894 / 0.894 in about a second (vs MNB 0.862, LR 0.894 in several seconds)</code></pre>
+<p>LinearSVC matches logistic regression and trains several times faster. That's why "TF-IDF + linear SVM" is still the text baseline to beat.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: "Margin width formula and why (2/‖w‖)", "Large C → ? Large γ → ? (both: overfit)", "Kernel trick in one sentence (dot products in a lifted space without computing the lift)".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. What are support vectors?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>They're the training points that lie on the margin boundary, inside the margin, or on the wrong side: the points with non-zero Lagrange multipliers in the dual solution. The decision function is a weighted sum over only those points, f(x) = Σ αᵢyᵢK(xᵢ, x) + b, so every other point could be removed or moved (as long as it stays outside the margin) without changing the model. Practically, the number of support vectors drives prediction cost for kernel SVMs, and a very high fraction of support vectors is a sign of heavy class overlap or overfitting with a large γ.</p></div></details></div>
+
+<div class="q"><strong>2. Explain the kernel trick, first without math, then with math.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p><strong>Without math:</strong> if the classes can't be split by a straight line, map the data into a richer feature space where they can, for example adding "distance from the centre" lifts a ring away from the disc inside it. The trick is that the SVM only needs similarities between pairs of points, and a kernel computes the similarity in the rich space directly from the original points, so you never build the big feature vectors.</p>
+<p><strong>With math:</strong> the dual SVM and its prediction depend on the data only through inner products xᵢ·xⱼ. Replace them with K(xᵢ, xⱼ) = φ(xᵢ)·φ(xⱼ). For example, (x·z)² in 2-D equals the dot product of φ(v) = (v₁², √2v₁v₂, v₂²). The RBF kernel exp(−γ‖x−z‖²) corresponds to an infinite-dimensional φ, yet costs one distance computation. Any K that produces a positive semi-definite Gram matrix (Mercer's condition) is valid. The cost is that you work with an n×n kernel matrix, which is why kernel SVMs don't scale to millions of rows.</p></div></details></div>
+
+<div class="q"><strong>3. SVM vs logistic regression?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Both are L2-regularized linear classifiers; they differ in the loss. LR uses log loss, which never reaches zero, so every point influences the fit and the output is a probability. A linear SVM uses hinge loss, which is zero for points beyond the margin, so only support vectors matter and the output is a distance, not a probability. In practice, accuracy is usually very similar on linear problems. I'd choose LR when I need calibrated probabilities, coefficient interpretation (odds ratios) or easy explanations, which is most credit-risk work. I'd choose a linear SVM for high-dimensional text where it's fast and slightly more robust to outliers far from the boundary, and a kernel SVM for small, dense, non-linear problems. For large tabular data, I'd go to a GBM instead of either.</p></div></details></div>
+
+<div class="q"><strong>4. You have 2M rows of tabular transaction data. Would you use an RBF SVM?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>No. Kernel SVM training scales between O(n²) and O(n³), and the full kernel matrix at n = 2M would be 32 TB in float64. Prediction cost grows with the number of support vectors, which on noisy overlapping fraud-style data can be a large share of n. Beyond cost: no native probabilities for thresholding, no native missing-value handling, mixed categorical types need encoding, and kernel models are hard to explain to model-risk reviewers. A GBM handles all of this and usually wins on tabular data. If I really wanted SVM-like behaviour, I'd try a linear SVM or kernel approximation (Nystroem / random Fourier features + SGDClassifier), which scale linearly.</p></div></details></div>
+
+<div class="q"><strong>5. What happens if you don't scale features before an RBF SVM?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The kernel depends on ‖x − z‖², so the feature with the largest numeric range dominates the distance. A single γ can't suit features on different scales: for the large-range feature, almost any two points look far apart (kernel ≈ 0, so it behaves like memorization), while small-range features contribute nothing. The result is poor accuracy and a grid search that can't find a good γ. The fix is a StandardScaler (or RobustScaler) inside the pipeline so it's fit only on training folds.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> A linear SVM has w = [3, 4]. What is the margin width 2/‖w‖?
+<details><summary>Answer</summary><div class="answer">‖w‖ = √(9 + 16) = 5, so margin width = 2/5 = <strong>0.4</strong>. (Each side of the hyperplane gets 1/‖w‖ = 0.2.)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What happens with a large C? With a large γ?
+<details><summary>Answer</summary><div class="answer">Large C: margin violations are expensive, so the street narrows to classify nearly every training point correctly; fewer support vectors; less regularization, more variance (overfit risk). Large γ: each support vector's RBF influence becomes tiny, so the boundary forms tight islands around individual points; overfit (train ≈ 100%, test drops). Small C and small γ both push toward smoother, simpler boundaries (underfit risk).</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a GridSearchCV for an RBF SVM with scaling inside a pipeline.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
+from sklearn.model_selection import GridSearchCV, StratifiedKFold
+
+pipe = Pipeline([("scale", StandardScaler()), ("svc", SVC(kernel="rbf"))])
+grid = {"svc__C": [0.1, 1, 10, 100], "svc__gamma": [0.001, 0.01, 0.1, 1, "scale"]}
+gs = GridSearchCV(pipe, grid, cv=StratifiedKFold(5, shuffle=True, random_state=0),
+                  scoring="roc_auc", n_jobs=-1)
+gs.fit(X_train, y_train)
+print(gs.best_params_, gs.best_score_)</code></pre>
+Note the <code>step__param</code> naming and that the scaler is refit inside each fold. <code>SVC</code> has <code>decision_function</code>, so ROC-AUC works without <code>probability=True</code>.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> 2M rows of tabular data: would you use an RBF SVM?
+<details><summary>Answer</summary><div class="answer">No: O(n²)–O(n³) training, a 32 TB kernel matrix at float64, slow prediction with many support vectors, no native probabilities or missing-value handling, and hard to explain. Use a GBM; if you want an SVM, use LinearSVC or a kernel approximation (Nystroem + linear model).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> For y = +1, compute the hinge loss when f(x) = 2.5, 0.4 and −1.0. Which of these points are support vectors?
+<details><summary>Answer</summary><div class="answer">max(0, 1 − y·f): 2.5 → <strong>0</strong>; 0.4 → <strong>0.6</strong>; −1.0 → <strong>2.0</strong>. The points with f = 0.4 (inside the margin) and f = −1.0 (misclassified) are support vectors. The point with f = 2.5 is beyond the margin, has zero loss and α = 0, so it isn't one.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> RBF kernel with γ = 1 and γ = 10. Two points are at Euclidean distance 0.5. Compute K for each γ.
+<details><summary>Answer</summary><div class="answer">‖x − z‖² = 0.25. γ = 1: exp(−0.25) ≈ <strong>0.779</strong>. γ = 10: exp(−2.5) ≈ <strong>0.082</strong>. With γ = 10, points only half a unit apart already look nearly unrelated: that's the "narrow influence, overfit" regime.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> A point is far from the boundary and classified correctly. How does it affect (a) a logistic regression fit, (b) an SVM fit?
+<details><summary>Answer</summary><div class="answer">(a) It still contributes a small, non-zero gradient to the log loss, so it slightly influences LR. (b) Its hinge loss is exactly 0 and α = 0, so it has no effect at all on the SVM; you could delete it and get the same model.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/modules/svm.html">scikit-learn user guide: Support Vector Machines</a> <span class="src">(§1.4.6 kernel functions, §1.4.7 the math formulation, and "Tips on practical use")</span></li>
+<li><a href="https://scikit-learn.org/stable/auto_examples/svm/plot_rbf_parameters.html">scikit-learn example: RBF SVM parameters</a> <span class="src">(the C × γ heat map and boundary grid: the best picture of their interaction)</span></li>
+<li><a href="https://www.csie.ntu.edu.tw/~cjlin/libsvm/">Hsu, Chang &amp; Lin: A Practical Guide to Support Vector Classification</a> <span class="src">(sections 2–3: scaling, RBF default, log-grid search; 16 pages)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/kernel_approximation.html">scikit-learn: Kernel approximation</a> <span class="src">(Nystroem and RBFSampler for large n)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Hinge_loss">Wikipedia: Hinge loss</a> <span class="src">(the comparison plot with log loss)</span></li>
+</ul>
+
+<div class="pager"><a href="day-29.html">← Day 29: KNN &amp; Naive Bayes</a><a href="day-31.html">Day 31: Clustering &amp; anomaly detection →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 30 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

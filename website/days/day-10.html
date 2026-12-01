@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 10 · Expectation, variance, correlation, CLT</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-11.html">Day 11 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 2 · Probability &amp; statistics · Week 2</p>
+<h1>Day 10: Expectation, variance, correlation, CLT</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Moments · LLN · CLT</span><span class="pill">Links to: A/B tests, feature selection, multicollinearity</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="10"> Mark Day 10 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: expectation, variance, covariance, correlation, causation, LLN, CLT, standard error</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: Binomial vs Poisson, PDF vs CDF, log-normal (Day 9 flashcards)</td></tr>
+<tr><td>40 min</td><td>Read the 8 sections below; work the numeric examples by hand</td></tr>
+<tr><td>40 min</td><td>Practice tasks 1–4: CLT demo, LLN, Pearson vs Spearman, correlation matrix</td></tr>
+<tr><td>15 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Linearity of expectation and the rules for Var(aX + b) and Var(X + Y).</li>
+<li>Covariance vs correlation, Pearson vs Spearman, and why zero correlation doesn't imply independence.</li>
+<li>The law of large numbers vs the central limit theorem, and why the CLT is what makes confidence intervals and A/B tests work.</li>
+<li>Standard error, and why halving it costs four times the data.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Expectation: the long-run average</h3>
+<p>The <strong>expected value</strong> E[X] is the probability-weighted average of the values X can take. It's the average you'd see if you repeated the experiment forever.</p>
+<div class="formula">Discrete:    E[X] = Σ x · P(X = x)
+Continuous:  E[X] = ∫ x · f(x) dx</div>
+<p><strong>Example (die):</strong> E[X] = (1+2+3+4+5+6)/6 = 3.5. No single roll gives 3.5. The expectation is a long-run average, not a "typical value".</p>
+<p><strong>Example (credit expected loss).</strong> Banks compute expected loss on a loan as EL = PD × LGD × EAD: probability of default × loss given default (the fraction lost) × exposure at default. With PD = 2%, LGD = 45%, EAD = ₹1,00,000: EL = 0.02 × 0.45 × 1,00,000 = ₹900. That's an expectation: on average across many similar loans, you lose ₹900 per loan. This number drives pricing and provisioning.</p>
+<p><strong>Example (campaign decision).</strong> Sending a loan offer costs ₹50. 4% of recipients take it, each worth ₹2,000 profit. E[profit per offer] = 0.04 × 2,000 − 50 = ₹30. Positive, so send, if the 4% estimate is reliable. Tomorrow's statistics tell you how reliable.</p>
+<p><strong>Linearity of expectation</strong> is the most useful rule in this topic:</p>
+<div class="formula">E[aX + b]  = a·E[X] + b
+E[X + Y]   = E[X] + E[Y]        ← always true, even if X and Y are dependent
+E[XY]      = E[X]·E[Y]          ← only if X and Y are independent (strictly: uncorrelated)</div>
+<p>Linearity is why the expected number of defaults in a portfolio is just the sum of each loan's PD, no matter how correlated the loans are. Correlation affects the <em>spread</em> of losses, not the expectation.</p>
+<div class="warn"><strong>Trap: E[g(X)] ≠ g(E[X]) in general.</strong> E[X²] ≠ (E[X])² (the difference is the variance). E[log X] ≠ log E[X] (this is why exp(mean of log amounts) gives you the median, not the mean, from Day 9). In ML: averaging predictions in log space and then exponentiating systematically underestimates the mean.</div>
+
+<h3>2. Variance and standard deviation: spread</h3>
+<p><strong>Variance</strong> is the expected squared distance from the mean. <strong>Standard deviation</strong> is its square root, in the original units.</p>
+<div class="formula">Var(X) = E[(X − μ)²] = E[X²] − (E[X])²        SD(X) = √Var(X)</div>
+<p>For a die: E[X²] = (1+4+9+16+25+36)/6 = 91/6 ≈ 15.17, so Var = 15.17 − 3.5² ≈ 2.92.</p>
+<p><strong>Rules</strong> (memorize these; they come up in every stats interview):</p>
+<div class="formula">Var(aX + b)  = a²·Var(X)                  shifting doesn't change spread; scaling by a scales variance by a²
+Var(X + Y)   = Var(X) + Var(Y) + 2·Cov(X, Y)
+Var(X − Y)   = Var(X) + Var(Y) − 2·Cov(X, Y)
+Independent: Var(X ± Y) = Var(X) + Var(Y)  ← variances ADD even for a difference
+Sum of n iid:   Var(X₁ + … + Xₙ) = n·σ²
+Mean of n iid:  Var(X̄) = σ²/n</div>
+<p><strong>Worked example.</strong> Var(X) = 4, Var(Y) = 9, Cov(X, Y) = 3. Then Var(X + Y) = 4 + 9 + 6 = 19 and Var(X − Y) = 4 + 9 − 6 = 7.</p>
+<p><strong>Why "variances add for a difference" matters for A/B tests:</strong> the lift estimate is p̂_treatment − p̂_control. The two groups are independent, so Var(lift) = Var(p̂_T) + Var(p̂_C). The uncertainty of a difference is <em>bigger</em> than the uncertainty of either part. That's why A/B tests need large samples.</p>
+<p><strong>Diversification, in one formula.</strong> Two investments, each with SD 20%, equal weights 0.5. If uncorrelated: portfolio SD = √(0.25·0.04 + 0.25·0.04) ≈ 14.1%. If correlation is 0.5: √(0.01 + 0.01 + 2·0.25·0.5·0.2·0.2) = √0.03 ≈ 17.3%. Correlation eats the diversification benefit. Credit portfolios behave the same way: correlated defaults widen the loss distribution.</p>
+
+<h3>3. Covariance and correlation</h3>
+<p><strong>Covariance</strong> measures whether two variables move together:</p>
+<div class="formula">Cov(X, Y) = E[(X − μ_X)(Y − μ_Y)] = E[XY] − E[X]E[Y]
+Sample:    s_XY = Σ (xᵢ − x̄)(yᵢ − ȳ) / (n − 1)</div>
+<p>When X is above its mean and Y is too (or both below), the product is positive. Consistently positive products mean positive covariance. The problem: covariance has units (₹ × days, say) and its size depends on scale, so "Cov = 4.67" is hard to interpret.</p>
+<p><strong>Pearson correlation</strong> fixes this by dividing by both SDs:</p>
+<div class="formula">r = Cov(X, Y) / (SD(X)·SD(Y))        −1 ≤ r ≤ 1, unitless</div>
+<p><strong>Worked example.</strong> x = [2, 4, 6, 8], y = [1, 3, 2, 6].</p>
+<div class="formula">x̄ = 5, ȳ = 3
+deviations x: −3, −1, 1, 3       deviations y: −2, 0, −1, 3
+products:      6,  0, −1, 9   → sum = 14
+s_XY = 14/3 ≈ 4.67
+s_X² = (9+1+1+9)/3 ≈ 6.67        s_Y² = (4+0+1+9)/3 ≈ 4.67
+r = 4.67 / √(6.67 × 4.67) = 4.67 / 5.58 ≈ 0.837</div>
+<p><strong>What Pearson r measures:</strong> the strength of a <em>linear</em> relationship. r² is the fraction of Y's variance explained by a straight-line fit on X. It's 1 or −1 only for a perfect line.</p>
+<p><strong>Zero correlation does not mean independence.</strong> Let X ~ Normal(0, 1) and Y = X². Y is completely determined by X, yet Cov(X, Y) = E[X³] − E[X]E[X²] = 0 − 0 = 0 because the distribution is symmetric. The relationship is a U-shape, which no straight line captures. Independence implies zero correlation; the reverse fails. (Exception: for jointly normal variables, zero correlation does imply independence.)</p>
+
+<h3>4. Pearson vs Spearman</h3>
+<p><strong>Spearman's ρ</strong> is the Pearson correlation of the <em>ranks</em>. Replace each value with its rank (1 = smallest), then compute Pearson. It measures whether the relationship is <strong>monotonic</strong> (consistently up, or consistently down), not whether it's linear.</p>
+<p><strong>Worked example (outlier).</strong> x = 1…10, y = [2, 4, 5, 4, 5, 7, 8, 9, 10, 100]. The last point is a data-entry error.</p>
+<div class="formula">Pearson  r ≈ 0.589      (dragged down by one extreme point)
+Spearman ρ ≈ 0.970      (ranks don't care that 100 is huge, only that it's the biggest)
+Without the outlier: Pearson ≈ 0.966, Spearman ≈ 0.958</div>
+<div class="table-wrap"><table>
+<tr><th></th><th>Pearson</th><th>Spearman</th></tr>
+<tr><td>Measures</td><td>Linear association</td><td>Monotonic association</td></tr>
+<tr><td>Uses</td><td>Raw values</td><td>Ranks</td></tr>
+<tr><td>Outliers</td><td>Very sensitive</td><td>Robust</td></tr>
+<tr><td>Skewed data (amounts)</td><td>Distorted; log first</td><td>Fine as is</td></tr>
+<tr><td>Detects y = eˣ?</td><td>Partly (r &lt; 1)</td><td>Fully (ρ = 1)</td></tr>
+<tr><td>Detects U-shapes?</td><td>No</td><td>No (use mutual information or a scatter plot)</td></tr>
+</table></div>
+<p><strong>In ML:</strong> use correlation matrices to find redundant features (|r| &gt; 0.8–0.9), which cause multicollinearity in linear models (unstable coefficients, Day 16). Spearman is the safer default for skewed financial features. Spearman is also used to compare rankings, like whether two credit models rank applicants similarly.</p>
+
+<h3>5. Correlation is not causation</h3>
+<p>Correlation tells you two things move together. It doesn't tell you why. The common reasons a correlation is not causal:</p>
+<ul>
+<li><strong>Confounding:</strong> a third variable drives both. Customers with premium cards have lower default rates. The card doesn't cause repayment; income drives both card tier and repayment ability.</li>
+<li><strong>Reverse causation:</strong> customers who call support more often churn more. The calls don't cause churn; the problems that make them leave also make them call.</li>
+<li><strong>Selection bias:</strong> you only observe outcomes for approved loans. Among approved applicants, a feature might look unrelated to default only because the approval policy already filtered on it.</li>
+<li><strong>Chance:</strong> test 1,000 features and some correlate with the target by luck (multiple testing, Day 13).</li>
+</ul>
+<p><strong>The fix is randomization.</strong> If a random coin flip decides who sees the loan banner, then on average nothing else differs between the groups, and a difference in outcome is caused by the banner. That's exactly why A/B tests exist, and why Project 1 checks that randomization actually worked (sample ratio mismatch).</p>
+<div class="warn"><strong>Interview trap: "your model found that X predicts default, so we should change X".</strong> Predictive ≠ causal. A model can use "number of credit inquiries" to predict default, but forcing fewer inquiries won't lower risk. If a stakeholder wants to <em>intervene</em>, you need an experiment or causal inference methods. Say this clearly when asked how you'd use feature importances or SHAP values.</div>
+
+<h3>6. The law of large numbers (LLN)</h3>
+<p>The <strong>LLN</strong> says the sample mean converges to the true mean as the sample grows:</p>
+<div class="formula">X̄ₙ = (X₁ + … + Xₙ)/n  →  μ    as n → ∞</div>
+<p>It's why estimating a default rate from 100,000 loans works and from 20 loans doesn't, and why casinos always win over many bets. It says nothing about any single outcome. The "gambler's fallacy" ("five reds in a row, black is due") is a misreading: the LLN works by <em>swamping</em> early deviations with many new observations, not by correcting them.</p>
+<p>The LLN tells you <em>that</em> the sample mean converges. It doesn't tell you <em>how fast</em> or how uncertain the estimate is at a given n. That's the CLT's job.</p>
+
+<h3>7. The central limit theorem (CLT)</h3>
+<p>The <strong>CLT</strong> says that for n independent draws from almost any distribution with mean μ and finite variance σ², the sample mean is approximately normal:</p>
+<div class="formula">X̄ₙ  ≈  Normal(μ, σ²/n)         for large n
+equivalently   (X̄ₙ − μ) / (σ/√n)  ≈  Normal(0, 1)</div>
+<p>The individual data can be skewed, discrete, or ugly: transaction amounts, 0/1 conversions, waiting times. Their <em>average</em> still becomes bell-shaped. Intuition: averaging cancels out the extremes. To get an extreme average you need many extreme draws at once, which is unlikely.</p>
+<p><strong>How large is "large"?</strong> It depends on skew. For roughly symmetric data, n = 30 is plenty. The skewness of the sample mean is the data's skewness divided by √n. An exponential has skewness 2, so the mean of 30 exponentials has skewness 2/√30 ≈ 0.37 (still a bit skewed), and at n = 100 it's 0.2. Heavy-tailed data like transaction amounts with a few huge values can need thousands. For conversion rates, the usual rule is at least about 10 successes and 10 failures per group.</p>
+<p><strong>Why the CLT is the foundation of A/B testing and confidence intervals:</strong></p>
+<ul>
+<li>A conversion rate p̂ is a sample mean of 0/1 outcomes. By the CLT, p̂ ≈ Normal(p, p(1−p)/n).</li>
+<li>The difference p̂_T − p̂_C is a difference of two independent approximately-normal variables, so it's approximately normal too, with variance p_T(1−p_T)/n_T + p_C(1−p_C)/n_C.</li>
+<li>Because we know the shape (normal) and the spread (SE), we can say "a difference this large would happen less than 5% of the time by chance" (Day 13) and build "estimate ± 1.96 SE" intervals (Day 12).</li>
+</ul>
+<p>Without the CLT, you'd need to know the exact distribution of every metric. With it, one recipe works for means, proportions, and many model metrics.</p>
+<div class="warn"><strong>Where the CLT breaks:</strong> very heavy tails (infinite variance; the CLT doesn't apply), strong dependence between observations (time series, or multiple transactions from the same customer counted as independent), and small samples of skewed data. In A/B tests on revenue per user, a few whales can make the normal approximation poor; use the bootstrap (Day 12), trimming/winsorizing, or a log transform.</div>
+
+<h3>8. Standard error</h3>
+<p>The <strong>standard error</strong> (SE) is the standard deviation of an estimate across hypothetical repeated samples. For a mean:</p>
+<div class="formula">SE(X̄) = σ / √n          (estimate σ with the sample SD s)
+SE(p̂) = √(p(1 − p) / n)</div>
+<p><strong>SD vs SE.</strong> SD describes the spread of <em>individual</em> observations (how different customers are). SE describes the uncertainty of the <em>estimate</em> (how precisely you know the average). Adding data doesn't shrink the SD, but it shrinks the SE.</p>
+<p><strong>Examples:</strong> σ = 20, n = 100 → SE = 20/10 = 2. A 10% conversion rate with n = 2,000 → SE = √(0.1·0.9/2000) ≈ 0.0067, i.e. ±0.67 percentage points.</p>
+<p><strong>The √n law:</strong> SE shrinks with √n, so to halve the SE you need 4× the data; to get 10× more precise you need 100×. If σ = 20 and you want SE = 0.5, you need n = (20/0.5)² = 1,600. This is why detecting small lifts in A/B tests is so expensive, and why "just collect more data" has diminishing returns.</p>
+<div class="warn"><strong>Project connection: "80% precision" in Artemis.</strong> A metric estimated on a test set is a sample mean, so it has a standard error. If the 80% precision for a class came from 50 predicted positives, SE ≈ √(0.8·0.2/50) ≈ 0.057, so the true value could plausibly be anywhere from about 69% to 91%. Interviewers ask "how many test examples was that on?" A strong answer gives the test-set size and an interval (Day 12 shows how, with the bootstrap).</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week02/day10_clt.ipynb</code>.</p>
+
+<div class="card"><h4>Task 1: CLT demo with a skewed distribution (15 min)</h4>
+<p>Draw 10,000 sample means from an Exponential(mean 1) distribution for n = 1, 5, 30, 100. Plot the four histograms with a normal curve overlaid using mean 1 and SD 1/√n. Print the skewness of the sample means for each n.</p>
+<pre><code>import numpy as np, matplotlib.pyplot as plt
+from scipy import stats
+rng = np.random.default_rng(0)
+ns = [1, 5, 30, 100]
+fig, axes = plt.subplots(1, 4, figsize=(16, 3.5))
+for ax, n in zip(axes, ns):
+    means = ...     # shape (10_000,): each entry is the mean of n exponential draws
+    # histogram + normal pdf with loc=1, scale=1/np.sqrt(n)
+plt.show()</code></pre>
+<p><strong>Expect:</strong> n = 1 looks exactly like the exponential (piled at 0, long right tail). By n = 30, it's close to a bell; skewness drops roughly like 2/√n (≈ 2, 0.89, 0.37, 0.2).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>for ax, n in zip(axes, ns):
+    means = rng.exponential(scale=1.0, size=(10_000, n)).mean(axis=1)
+    ax.hist(means, bins=60, density=True, alpha=0.6)
+    grid = np.linspace(means.min(), means.max(), 300)
+    ax.plot(grid, stats.norm.pdf(grid, loc=1, scale=1/np.sqrt(n)))
+    ax.set_title(f"n={n}  skew={stats.skew(means):.2f}  sd={means.std():.3f}")
+plt.tight_layout(); plt.show()</code></pre>
+<p>Also check the SD of the means against 1/√n: 1, 0.447, 0.183, 0.1.</p></div></details></div>
+
+<div class="card"><h4>Task 2: LLN running mean (5 min)</h4>
+<p>Simulate 20,000 Bernoulli(0.03) "default" flags and plot the running default rate against n, with a horizontal line at 0.03. Repeat for 5 seeds on the same plot.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>n = np.arange(1, 20_001)
+for seed in range(5):
+    x = np.random.default_rng(seed).random(20_000) &lt; 0.03
+    plt.plot(n, np.cumsum(x) / n, lw=0.8)
+plt.axhline(0.03, color="k", ls="--"); plt.xscale("log"); plt.ylim(0, 0.1)
+plt.xlabel("n loans"); plt.ylabel("running default rate"); plt.show()</code></pre>
+<p>Early on the paths jump wildly (one default among 10 loans = 10%). They all funnel toward 0.03, and the funnel narrows like 1/√n.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Pearson vs Spearman with outliers (10 min)</h4>
+<pre><code>rng = np.random.default_rng(3)
+income = rng.lognormal(10.5, 0.5, 500)                  # skewed
+spend = 0.3 * income * rng.lognormal(0, 0.3, 500)       # monotone in income, noisy
+# 1. Pearson and Spearman between income and spend
+# 2. add 3 outliers: spend = 50 × median spend for 3 low-income customers; recompute
+# 3. Pearson on log(income), log(spend) before and after the outliers</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def both(x, y):
+    return round(float(stats.pearsonr(x, y)[0]), 3), round(float(stats.spearmanr(x, y)[0]), 3)
+
+print("clean:", both(income, spend))
+spend_o = spend.copy()
+low = np.argsort(income)[:3]
+spend_o[low] = 50 * np.median(spend)
+print("with outliers:", both(income, spend_o))
+print("log clean:", both(np.log(income), np.log(spend)))
+print("log outliers:", both(np.log(income), np.log(spend_o)))</code></pre>
+<p>Pearson drops sharply with just 3 outliers out of 500; Spearman barely moves. Logging helps Pearson but doesn't fully protect it.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Correlation matrix, highly correlated pairs (10 min)</h4>
+<p>Load the breast-cancer dataset (30 numeric features) and list all feature pairs with |r| &gt; 0.8, each pair once, sorted by |r|.</p>
+<pre><code>import pandas as pd
+from sklearn.datasets import load_breast_cancer
+X = load_breast_cancer(as_frame=True).data
+corr = X.corr()                  # Pearson; use method="spearman" for ranks
+# your code: pairs with |r| &gt; 0.8, no duplicates, no self-pairs</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>mask = np.triu(np.ones(corr.shape, dtype=bool), k=1)     # upper triangle, no diagonal
+pairs = (corr.where(mask).stack()                       # stack drops the NaNs
+             .rename("r").reset_index()
+             .rename(columns={"level_0": "f1", "level_1": "f2"}))
+high = pairs.loc[pairs.r.abs() &gt; 0.8].sort_values("r", key=abs, ascending=False)
+print(len(high)); print(high.head(10))</code></pre>
+<p>You'll see near-perfect correlations like <code>mean radius</code> vs <code>mean perimeter</code> (r ≈ 0.998): geometrically, they measure the same thing. In a linear model, keep one or use regularization.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: "Var(aX + b) = ?", "SD vs SE in one sentence", "Example of zero correlation but dependence".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Explain the central limit theorem and why it matters.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The CLT says that the average of many independent observations from almost any distribution with finite variance is approximately normal, centred on the true mean, with standard deviation σ/√n. It matters because most of what we report are averages: conversion rates, default rates, mean spend, and model metrics on a test set. The CLT gives us their sampling distribution without knowing the underlying distribution, which is what lets us build confidence intervals (estimate ± 1.96·SE) and run z-tests in A/B testing. Caveats I'd mention: it needs independence (not true for repeated transactions from the same customer unless you aggregate per user), finite variance, and enough samples given the skew. For heavy-tailed metrics like revenue per user, I'd check with a bootstrap.</p></div></details></div>
+
+<div class="q"><strong>2. Pearson vs Spearman correlation?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Pearson measures linear association on raw values; Spearman is Pearson on ranks, so it measures monotonic association. Spearman is robust to outliers and to skew and captures non-linear but monotone relationships like y = eˣ perfectly. Pearson is right when you care about linear fit (for example, before a linear regression) and the data is roughly symmetric without outliers. In finance data, which is skewed and outlier-heavy, I default to Spearman for screening features, or Pearson on log-transformed values. Neither detects non-monotone relationships like U-shapes. For those I'd look at scatter plots, binned means, or mutual information.</p></div></details></div>
+
+<div class="q"><strong>3. Give an example of correlation without causation from finance.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Customers who hold more products with the bank (a savings account, card, and loan) have lower churn. It's tempting to cross-sell to reduce churn, but much of the correlation is confounding: engaged, financially stable customers both buy more products and stay longer. Another: customers who enroll in auto-pay have lower default rates, but people who choose auto-pay are already more organized and liquid (self-selection). To estimate the causal effect, you'd randomize, for example by A/B testing an auto-pay nudge, or use quasi-experimental methods like difference-in-differences or propensity matching with care about unobserved confounders.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) Your team reports average transaction amount per user per day with a 95% interval using ±1.96·s/√n over all transactions. What's wrong?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Transactions aren't independent: the same user contributes many, and their amounts are correlated. Treating each transaction as an independent observation understates the SE because the effective sample size is closer to the number of users. Fixes: aggregate to one value per user first and compute the SE across users; or use a cluster-robust SE or a user-level bootstrap. Also, amounts are heavily skewed, so with modest numbers of users the normal approximation may be poor; a bootstrap or a log-scale analysis is safer.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> What is Var(2X + 3) in terms of Var(X)?
+<details><summary>Answer</summary><div class="answer"><strong>4·Var(X).</strong> Adding 3 shifts every value equally, so spread doesn't change. Multiplying by 2 doubles every deviation from the mean, and squared deviations by 4.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> σ = 20, n = 100. What is the standard error of the mean? What n would you need for SE = 0.5?
+<details><summary>Answer</summary><div class="answer">SE = 20/√100 = <strong>2</strong>. For SE = 0.5: n = (20/0.5)² = <strong>1,600</strong>. A 4× smaller SE costs 16× the data.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Y = X² with X ~ N(0, 1). What is corr(X, Y)? Are X and Y independent?
+<details><summary>Answer</summary><div class="answer">Cov(X, Y) = E[X³] − E[X]·E[X²] = 0 − 0·1 = 0, so <strong>corr = 0</strong>. But they're <strong>not independent</strong>: knowing X tells you Y exactly. Correlation only measures linear association, and the relationship is a symmetric U-shape whose linear trend is flat. (A simulation with a million draws gives r ≈ 0.000.)</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Compute a correlation matrix of DataFrame <code>X</code> and list feature pairs with |r| &gt; 0.8, each pair once.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>corr = X.corr()
+mask = np.triu(np.ones(corr.shape, dtype=bool), k=1)
+pairs = corr.where(mask).stack()
+print(pairs[pairs.abs() &gt; 0.8].sort_values(key=abs, ascending=False))</code></pre>
+The upper-triangle mask with <code>k=1</code> removes the diagonal (self-correlation 1) and the mirrored duplicates. <code>stack()</code> drops the NaNs.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Var(X) = 4, Var(Y) = 9, Cov(X, Y) = 3. Compute Var(X + Y), Var(X − Y), and corr(X, Y).
+<details><summary>Answer</summary><div class="answer">Var(X + Y) = 4 + 9 + 2·3 = <strong>19</strong>. Var(X − Y) = 4 + 9 − 6 = <strong>7</strong>. corr = 3/(2·3) = <strong>0.5</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A conversion rate is 10% on n = 2,000 users. What's its standard error?
+<details><summary>Answer</summary><div class="answer">SE = √(0.1 × 0.9 / 2000) = √0.000045 ≈ <strong>0.0067</strong>, about 0.67 percentage points.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A colleague says, "By the law of large numbers, after 10 losing months the strategy is due for a winning one." Respond.
+<details><summary>Answer</summary><div class="answer">That's the gambler's fallacy. If months are independent, past losses don't change the next month's probability. The LLN says the long-run <em>average</em> converges, because the early streak gets diluted by many future observations, not because the future compensates. And 10 straight losses is itself evidence the strategy's true expected return may be lower than assumed. Update the estimate rather than expecting a correction.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://seeing-theory.brown.edu/probability-distributions/index.html#section3">Seeing Theory: Central limit theorem</a> <span class="src">(section 3 of "Probability distributions": drag the sample size and watch the sampling distribution become normal)</span></li>
+<li><a href="https://seeing-theory.brown.edu/basic-probability/index.html">Seeing Theory: Basic probability</a> <span class="src">(the "Expectation" and "Variance" panels)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Central_limit_theorem">Wikipedia: Central limit theorem</a> <span class="src">(the intro and "Classical CLT"; skip the proofs)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Spearman%27s_rank_correlation_coefficient">Wikipedia: Spearman's rank correlation</a> <span class="src">(the comparison figure vs Pearson)</span></li>
+<li><a href="https://mml-book.github.io/">Mathematics for Machine Learning</a> <span class="src">(Ch. 6.4: summary statistics, sums and transformations of random variables)</span></li>
+</ul>
+
+<div class="pager"><a href="day-09.html">← Day 9: Random variables &amp; distributions</a><a href="day-11.html">Day 11: MLE &amp; MAP: where loss functions come from →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 10 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 12 · Sampling &amp; confidence intervals</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-13.html">Day 13 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 2 · Probability &amp; statistics · Week 2</p>
+<h1>Day 12: Sampling &amp; confidence intervals</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Descriptive &amp; inferential stats</span><span class="pill">Links to: metric uncertainty, stratified splits, Artemis 80/80</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="12"> Mark Day 12 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: descriptive stats, populations and samples, sampling methods and bias, sampling distributions, z and t intervals, bootstrap</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: MLE vs MAP, MSE ↔ Gaussian, L2 ↔ Gaussian prior (Day 11 flashcards)</td></tr>
+<tr><td>40 min</td><td>Read the 7 sections below</td></tr>
+<tr><td>45 min</td><td>Practice: bootstrap CI on F1, stratified vs random sampling, CI coverage simulation</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud</td></tr>
+<tr><td>15 min</td><td>Quiz</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Mean vs median vs mode, IQR, and skew, and which to report for money data.</li>
+<li>Random, stratified, cluster, and systematic sampling, and the common sampling biases in lending data.</li>
+<li>What a 95% confidence interval does and doesn't mean.</li>
+<li>z vs t intervals, and how to put a CI on any model metric using the bootstrap.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. Descriptive vs inferential statistics</h3>
+<p><strong>Descriptive statistics</strong> summarize the data you have: "the median transaction in this file is ₹200". No uncertainty is involved; it's arithmetic.</p>
+<p><strong>Inferential statistics</strong> use a sample to say something about a bigger population or process you didn't fully observe: "the median transaction for <em>all</em> customers next month is probably between ₹185 and ₹215". Inference always comes with uncertainty, which is what confidence intervals and hypothesis tests quantify.</p>
+<p>Model evaluation is inference. Your test set is a sample; the number you care about is the model's performance on future traffic. "F1 = 0.82 on the test set" is descriptive. "F1 on production traffic is likely between 0.78 and 0.86" is inferential, and that's the claim that matters to a business.</p>
+
+<h3>2. Describing a distribution: centre, spread, shape</h3>
+<p><strong>Centre:</strong></p>
+<ul>
+<li><strong>Mean</strong> x̄ = Σxᵢ/n. Uses every value, so it's pulled by extremes.</li>
+<li><strong>Median</strong>: the middle value when sorted (the 50th percentile). Ignores how extreme the extremes are.</li>
+<li><strong>Mode</strong>: the most frequent value. Useful for categories ("most common complaint type") and discrete data.</li>
+</ul>
+<p><strong>Spread:</strong></p>
+<ul>
+<li><strong>Standard deviation</strong> s = √(Σ(xᵢ − x̄)²/(n − 1)). Same sensitivity to outliers as the mean.</li>
+<li><strong>Percentiles / quantiles</strong>: the p-th percentile has p% of values below it.</li>
+<li><strong>IQR</strong> (interquartile range) = Q3 − Q1, the range of the middle 50%. Robust to outliers. The classic outlier rule flags values below Q1 − 1.5·IQR or above Q3 + 1.5·IQR (box-plot whiskers).</li>
+</ul>
+<p><strong>Shape:</strong> <strong>skew</strong> measures asymmetry. Right (positive) skew means a long right tail and mean &gt; median: amounts, incomes, claim sizes, time-to-resolution. Left skew is rarer (e.g., credit scores near a cap, exam scores when most people do well).</p>
+<p><strong>Worked example.</strong> Ten transactions (₹): 120, 250, 90, 400, 180, 75, 60, 15000, 220, 310.</p>
+<div class="formula">Sorted: 60, 75, 90, 120, 180, 220, 250, 310, 400, 15000
+Mean   = 16,705 / 10 = 1,670.5
+Median = (180 + 220)/2 = 200
+Q1 = 97.5, Q3 = 295 (NumPy's default linear interpolation)  →  IQR = 197.5
+Outlier fence: Q3 + 1.5·IQR = 295 + 296.25 = 591.25  → 15,000 is flagged</div>
+<p>One ₹15,000 purchase makes the mean 8× the median. "Average transaction ₹1,670" describes nobody. Report the median (and maybe a high percentile like p95) for skewed money data. The mean still matters when you need <em>totals</em>: total spend = mean × count, so revenue forecasts need the mean.</p>
+<div class="tip"><strong>Quartile definitions differ.</strong> NumPy, pandas, Excel, and textbooks use slightly different interpolation rules for percentiles, so Q1 and Q3 on small samples can differ by a few units between tools. On large data it doesn't matter. In an interview, just say which convention you used.</div>
+
+<h3>3. Populations, samples, and sampling methods</h3>
+<p>The <strong>population</strong> is everyone you want to draw conclusions about (all current cardholders; all future loan applicants). A <strong>sample</strong> is the subset you actually measure. A <strong>parameter</strong> is a population quantity (true default rate p); a <strong>statistic</strong> is its sample estimate (p̂).</p>
+<div class="table-wrap"><table>
+<tr><th>Method</th><th>How</th><th>Good for</th><th>Watch out</th></tr>
+<tr><td><strong>Simple random</strong></td><td>Every unit has the same chance; pick n at random</td><td>Default choice when the population is homogeneous</td><td>Rare groups may be under- or over-represented by chance</td></tr>
+<tr><td><strong>Stratified</strong></td><td>Split into groups (strata), sample randomly within each, usually proportionally</td><td>Guaranteeing rare classes or key segments appear in the right proportion; lower variance</td><td>Need the stratum variable for everyone in advance</td></tr>
+<tr><td><strong>Cluster</strong></td><td>Randomly pick whole groups (branches, days) and take everyone in them</td><td>When reaching individuals is expensive (audit 10 branches fully)</td><td>Units in a cluster are similar, so the effective sample size is smaller</td></tr>
+<tr><td><strong>Systematic</strong></td><td>Every k-th unit from a list (every 100th transaction)</td><td>Simple to run on streams and files</td><td>Breaks if the list has a periodic pattern aligned with k</td></tr>
+</table></div>
+<p><strong>Stratified splitting in ML.</strong> With 2% fraud and a 1,000-row test set, a random split gives "about 20" frauds, but it could easily be 12 or 28. Stratifying on the label (<code>train_test_split(..., stratify=y)</code>, <code>StratifiedKFold</code>) fixes the class proportions in every split. That gives more stable metric estimates and avoids folds with almost no positives. You can also stratify on important segments (product, region) to make sure each is represented.</p>
+
+<h3>4. Sampling bias: when the sample isn't the population</h3>
+<p>No amount of data fixes a biased sampling process. The estimate converges, to the wrong answer. The biases that matter most in banking:</p>
+<ul>
+<li><strong>Selection bias / reject inference.</strong> You only observe repayment for approved loans. A model trained on them has never seen the people you rejected, yet it will score them. This is a core, well-known problem in credit risk.</li>
+<li><strong>Survivorship bias.</strong> Analysing only accounts that are still open hides the ones that churned or were charged off.</li>
+<li><strong>Label-delay bias.</strong> Recent fraud labels are incomplete because chargebacks arrive 45–90 days later. Recent months look cleaner than they are.</li>
+<li><strong>Convenience / non-response bias.</strong> Satisfaction surveys are answered mostly by very happy or very angry customers.</li>
+<li><strong>Time bias.</strong> Training on data from a calm period and deploying in a recession. That's a population change rather than a sampling error, but the effect is the same.</li>
+</ul>
+<div class="warn"><strong>Project connection: Artemis training data.</strong> Expect "How was your labelled dataset built?" If emails were labelled by agents through a routing system, the labels reflect that system's behaviour, and categories that were rare or misrouted may be systematically under-represented. If you sampled emails for LLM cleaning or human review, was it random or stratified by category? A strong answer states the sampling process, any stratification, the class distribution of the test set vs production, and how that affects which metrics you trust.</div>
+
+<h3>5. Sampling distributions and standard error (recap)</h3>
+<p>Imagine repeating your study many times: new random sample, compute x̄, repeat. The x̄ values form the <strong>sampling distribution</strong> of the mean. Its SD is the <strong>standard error</strong>, σ/√n, and by the CLT (Day 10) it's approximately normal. Every confidence interval is built from this one idea: if you know how much your estimate would wobble across hypothetical repeats, you know how far from the truth it's likely to be.</p>
+
+<h3>6. Confidence intervals: z and t</h3>
+<p>A confidence interval is "estimate ± critical value × standard error":</p>
+<div class="formula">z-interval (σ known, or n large):     x̄ ± z* · σ/√n           z* = 1.96 for 95%, 2.576 for 99%, 1.645 for 90%
+t-interval (σ estimated by s):         x̄ ± t*ₙ₋₁ · s/√n
+proportion (Wald, large n):            p̂ ± 1.96 · √(p̂(1 − p̂)/n)</div>
+<p><strong>Why t?</strong> When you estimate σ with s from the same sample, there's extra uncertainty, so the critical value must be larger. The t-distribution has heavier tails than the normal and depends on degrees of freedom n − 1. It converges to the normal as n grows: t* for 95% is 2.776 at 4 df, 2.262 at 9 df, 2.045 at 29 df, 1.984 at 99 df, and 1.962 at 1,000 df.</p>
+<p><strong>Worked example 1 (large n).</strong> x̄ = 50, s = 10, n = 100. SE = 10/√100 = 1.</p>
+<div class="formula">z: 50 ± 1.96 × 1 = (48.04, 51.96)
+t: 50 ± 1.984 × 1 = (48.02, 51.98)        ← practically identical at n = 100</div>
+<p><strong>Worked example 2 (small n).</strong> 10 loans, mean processing time 120 minutes, s = 30.</p>
+<div class="formula">SE = 30/√10 ≈ 9.49        t*₉ = 2.262
+120 ± 2.262 × 9.49 = (98.5, 141.5)        (a z-interval would wrongly give 101.4 to 138.6)</div>
+<p><strong>Worked example 3 (a model metric as a proportion).</strong> Precision is 80/100 = 0.80 on 100 predicted positives.</p>
+<div class="formula">SE = √(0.8 × 0.2 / 100) = 0.04       95% CI ≈ 0.80 ± 0.078 = (0.722, 0.878)</div>
+<p><strong>Sample size for a target margin.</strong> Solve 1.96·√(p(1−p)/n) = m for n: n = 1.96²·p(1−p)/m². To estimate a ~10% rate within ±2 points: n = 3.8416 × 0.09 / 0.0004 ≈ 865.</p>
+
+<h4>What a 95% CI means (and what it doesn't)</h4>
+<p><strong>Correct:</strong> the <em>procedure</em> captures the true parameter 95% of the time. If you repeated the sampling 100 times and built an interval each time, about 95 of the intervals would contain the true value. Any single interval either contains it or doesn't; the 95% is a property of the method.</p>
+<p><strong>Not correct:</strong></p>
+<ul>
+<li>"There's a 95% probability the true mean is in (48.04, 51.96)." In frequentist statistics the parameter is fixed, not random. (A Bayesian <em>credible</em> interval does have this interpretation, and with a flat prior and large n they're numerically similar, which is why people blur them.)</li>
+<li>"95% of the data lies in the interval." No, that's a <em>prediction</em> or reference interval, which is much wider. The CI is about the mean, not individual values.</li>
+<li>"If two CIs overlap, the difference isn't significant." Not reliable: two 95% CIs can overlap a bit while the difference is still significant. Compute a CI for the <em>difference</em> instead.</li>
+</ul>
+<p><strong>The CI gets narrower with</strong> more data (√n), less noisy data (smaller σ), or a lower confidence level. It does <em>not</em> fix bias: a biased sample gives a narrow interval around the wrong number.</p>
+
+<h3>7. The bootstrap: a CI for anything</h3>
+<p>Formulas exist for means and proportions. But what's the SE of an F1 score, a PR-AUC, a median, or "recall at 500 alerts per day"? The <strong>bootstrap</strong> answers this by simulation.</p>
+<p><strong>Idea:</strong> you can't resample from the population, so treat your sample as a stand-in for it. Resample from your sample, <em>with replacement</em>, many times, recompute the statistic each time, and look at how much it varies.</p>
+<div class="formula">Percentile bootstrap, for a test set of n examples:
+1. Repeat B times (B = 1,000 to 10,000):
+     draw n row indices with replacement → compute the metric on those rows
+2. 95% CI = (2.5th percentile, 97.5th percentile) of the B metric values
+3. Bootstrap SE = SD of the B values</div>
+<p>With replacement means some rows appear twice and some not at all (on average about 63.2% of distinct rows appear in each resample). That mimics the variability of drawing a fresh sample.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Formula CI (z/t)</th><th>Bootstrap CI</th></tr>
+<tr><td>Works for</td><td>Means, proportions, regression coefficients</td><td>Almost any statistic: F1, AUC, median, ratios, custom business metrics</td></tr>
+<tr><td>Assumptions</td><td>Approximately normal sampling distribution</td><td>Sample is representative; observations are independent (or you resample the right units)</td></tr>
+<tr><td>Cost</td><td>Instant</td><td>B metric evaluations (cheap for metrics, expensive if refitting models)</td></tr>
+<tr><td>Fails when</td><td>Small n with skew</td><td>Very small n; statistics driven by extremes (max); dependent data resampled naively</td></tr>
+</table></div>
+<div class="warn"><strong>Resample the right unit.</strong> If one customer has many transactions in the test set, resample <em>customers</em> (and take all their rows), not individual rows. Otherwise the bootstrap treats correlated rows as independent and the interval is too narrow. For time series, use block bootstrap or evaluate over multiple time windows.</div>
+<div class="note"><strong>Comparing two models on the same test set:</strong> bootstrap the <em>difference</em> (use the same resampled indices for both models in each iteration). That's a paired comparison and is much more sensitive than checking whether two separate CIs overlap. Day 13 covers McNemar's test, the classical alternative.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week02/day12_ci.ipynb</code>.</p>
+
+<div class="card"><h4>Task 1: A reusable bootstrap CI function (15 min)</h4>
+<p>Write <code>bootstrap_ci(y_true, y_pred, metric, n_boot=1000, alpha=0.05, seed=0)</code> returning (point estimate, lower, upper). Test it on a logistic regression for the breast-cancer dataset.</p>
+<pre><code>import numpy as np
+from sklearn.datasets import load_breast_cancer
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import f1_score, recall_score
+
+X, y = load_breast_cancer(return_X_y=True)
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.3, stratify=y, random_state=0)
+model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)).fit(X_tr, y_tr)
+y_pred = model.predict(X_te)
+
+def bootstrap_ci(y_true, y_pred, metric, n_boot=1000, alpha=0.05, seed=0):
+    ...
+
+print(bootstrap_ci(y_te, y_pred, f1_score))</code></pre>
+<p><strong>Expect:</strong> a point F1 around 0.967 on 171 test rows, with a 95% interval of roughly (0.94, 0.99).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def bootstrap_ci(y_true, y_pred, metric, n_boot=1000, alpha=0.05, seed=0):
+    y_true, y_pred = np.asarray(y_true), np.asarray(y_pred)
+    rng = np.random.default_rng(seed)
+    n = len(y_true)
+    scores = np.empty(n_boot)
+    for b in range(n_boot):
+        idx = rng.integers(0, n, n)                 # n indices WITH replacement
+        scores[b] = metric(y_true[idx], y_pred[idx])
+    lo, hi = np.percentile(scores, [100*alpha/2, 100*(1 - alpha/2)])
+    return metric(y_true, y_pred), lo, hi</code></pre>
+<p>For metrics that need scores (ROC-AUC, PR-AUC), pass predicted probabilities instead of labels. For rare positives, a resample can contain no positives; guard with <code>if y_true[idx].sum() == 0: continue</code>, or stratify the resampling within each class.</p></div></details></div>
+
+<div class="card"><h4>Task 2: Stratified vs random sampling on imbalanced data (10 min)</h4>
+<p>Create 20,000 rows with 2% positives. Take 200 different 5% test splits, half random and half stratified. Compare the distribution of the positive rate in the test set.</p>
+<pre><code>from sklearn.datasets import make_classification
+Xi, yi = make_classification(n_samples=20_000, weights=[0.98], flip_y=0, random_state=0)
+# for seed in range(200): split with and without stratify=yi, record y_test.mean()</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>res = {"random": [], "stratified": []}
+for seed in range(200):
+    *_, yt = train_test_split(Xi, yi, test_size=0.05, random_state=seed)
+    *_, ys = train_test_split(Xi, yi, test_size=0.05, random_state=seed, stratify=yi)
+    res["random"].append(yt.mean()); res["stratified"].append(ys.mean())
+for k, v in res.items():
+    print(f"{k:10s} mean={np.mean(v):.4f} sd={np.std(v):.4f} min={np.min(v):.3f} max={np.max(v):.3f}")</code></pre>
+<p>Random splits give a positive rate anywhere from about 0.8% to 3.5% across seeds (SD ≈ 0.45 points) on a 1,000-row test set. Stratified gives exactly 2.0% every time. Metrics computed on the random splits will vary more for no good reason.</p></div></details></div>
+
+<div class="card"><h4>Task 3: What "95% confidence" means, by simulation (10 min)</h4>
+<p>Draw 1,000 samples of size 50 from a population with known mean 100. For each, build a 95% t-interval and check whether it contains 100. Do it for a Normal(100, 20) population and for a skewed Exponential(mean 100) population. Plot the first 50 intervals as horizontal lines.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from scipy import stats
+import matplotlib.pyplot as plt
+def coverage(draw, mu=100, n=50, reps=1000, seed=0):
+    rng = np.random.default_rng(seed); hits = []; ints = []
+    t = stats.t.ppf(0.975, n - 1)
+    for _ in range(reps):
+        x = draw(rng, n); se = x.std(ddof=1) / np.sqrt(n)
+        lo, hi = x.mean() - t*se, x.mean() + t*se
+        hits.append(lo &lt;= mu &lt;= hi); ints.append((lo, hi))
+    return np.mean(hits), ints
+
+cov_n, ints = coverage(lambda r, n: r.normal(100, 20, n))
+cov_e, _    = coverage(lambda r, n: r.exponential(100, n))
+print(cov_n, cov_e)
+for i, (lo, hi) in enumerate(ints[:50]):
+    plt.plot([lo, hi], [i, i], c="C0" if lo &lt;= 100 &lt;= hi else "C3")
+plt.axvline(100, c="k"); plt.show()</code></pre>
+<p>Normal: coverage ≈ 0.95. Exponential: a bit under (about 0.93 with n = 50), because the CLT hasn't fully kicked in for skewed data. The red lines are the intervals that missed: the "5%" made visible.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Report uncertainty like a scientist (5 min)</h4>
+<p>Use your function to compute a 95% CI for recall on the same test set, then write one sentence you'd put in a model report.</p>
+<details><summary>Show solution</summary><div class="answer">
+<p>Recall ≈ 0.963 with a bootstrap 95% CI of roughly (0.925, 0.991), on 107 positive test cases. Sentence: "Recall on the held-out test set was 0.96 (95% bootstrap CI 0.92–0.99, n = 107 positives), so we can be fairly confident the model catches at least 92% of positives on similar data."</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards: "Correct interpretation of a 95% CI", "Bootstrap CI in 3 steps", "When use t instead of z?".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Interpret a 95% confidence interval correctly.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A 95% CI comes from a procedure that, over repeated samples, produces intervals containing the true parameter 95% of the time. For a specific interval, like a default rate of 3.1% to 3.9%, the true value is either in it or not; the 95% describes the method's reliability, not the probability for this particular interval. Practically, I read it as the range of parameter values consistent with the data at that confidence level. It's not a range for individual observations, and it assumes the sample is unbiased and observations are independent; a biased sample gives a confidently wrong interval. If stakeholders want "probability the value is in this range", that's a Bayesian credible interval, which under a weak prior is usually numerically close.</p></div></details></div>
+
+<div class="q"><strong>2. Why stratify train/test splits?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>To make sure each split has the same class proportions (and, optionally, the same mix of important segments) as the full data. With imbalanced labels, a random split can give a test set with noticeably more or fewer positives just by chance, or folds with almost none, which makes metrics noisy and CV scores unstable. Stratifying reduces this variance at no cost. Two caveats: stratification is about representativeness, not leakage, so for time-dependent problems like fraud you still need a time-based split; and if the same customer appears many times, you need group-aware splitting (<code>StratifiedGroupKFold</code>) so one customer doesn't land in both train and test.</p></div></details></div>
+
+<div class="q"><strong>3. How would you report uncertainty on your model's 80% precision?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>First state the denominator: precision is computed over predicted positives, so 80% on 50 flagged cases is much less certain than on 5,000. For a quick interval I'd use the binomial: with 100 predicted positives, SE = √(0.8·0.2/100) = 0.04, giving roughly 72%–88%. I'd usually bootstrap the test set instead, because it works for any metric and lets me resample at the right unit (customers rather than emails, if there are repeats). I'd also report the CI per important class or segment, since the overall number can hide weak slices, and compare against the baseline with a paired bootstrap of the difference. Finally I'd mention that precision depends on prevalence, so the test set should reflect production class balance.</p></div></details></div>
+
+<div class="q"><strong>4. (Extra) Your test set has 10,000 emails but they come from 800 customers. How do you bootstrap?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Emails from the same customer are correlated (similar issues, writing style), so they aren't 10,000 independent observations. I'd do a cluster bootstrap: resample the 800 customers with replacement, include all emails from each sampled customer, and compute the metric on that set. The interval will be wider than a naive row-level bootstrap, and more honest. I'd also check that the train/test split itself was done by customer, otherwise the metric is inflated by leakage before uncertainty even comes in.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> x̄ = 50, s = 10, n = 100. What's the 95% CI for the mean?
+<details><summary>Answer</summary><div class="answer">SE = 10/√100 = 1. z-interval: 50 ± 1.96 = <strong>(48.04, 51.96)</strong>. Strictly, σ is estimated, so use t with 99 df: t* = 1.984, giving (48.02, 51.98). At n = 100 the difference is negligible.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Median vs mean for transaction amounts: which, and why?
+<details><summary>Answer</summary><div class="answer"><strong>Median</strong> for describing a "typical" transaction, because amounts are right-skewed and a few huge values drag the mean far above what most customers spend. Example: 10 transactions with one ₹15,000 purchase give a mean of ₹1,670 and a median of ₹200. Use the <strong>mean</strong> when you need totals (revenue = mean × volume) or when the statistic feeds an expected-value calculation. Often report both, plus p95.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Write a bootstrap CI function for any metric.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>def bootstrap_ci(y_true, y_pred, metric, n_boot=1000, alpha=0.05, seed=0):
+    y_true, y_pred = np.asarray(y_true), np.asarray(y_pred)
+    rng = np.random.default_rng(seed); n = len(y_true)
+    scores = [metric(y_true[i], y_pred[i])
+              for i in (rng.integers(0, n, n) for _ in range(n_boot))]
+    return np.percentile(scores, [100*alpha/2, 100*(1-alpha/2)])</code></pre>
+Key points: sample indices <em>with replacement</em>, same size as the original, apply the same indices to labels and predictions, and take percentiles of the resulting distribution.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> The test set has 50 positives. Your recall went from 0.80 to 0.84. Is that a real improvement?
+<details><summary>Answer</summary><div class="answer">Probably not demonstrable. 0.80 → 0.84 on 50 positives is 40 → 42 caught: <strong>2 more cases</strong>. The SE of a recall of 0.8 on 50 positives is √(0.8·0.2/50) ≈ 0.057, so a single-model 95% CI is roughly 0.69–0.91, much wider than the 0.04 change. The right test is <em>paired</em>, because both models score the same 50 positives: look at the discordant cases (caught by one model but not the other) with McNemar's test or a paired bootstrap. With only a handful of discordant cases, the difference won't be significant. Get more positives (more data, or cross-validation) before claiming an improvement.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 10 loans have mean processing time 120 min, s = 30. Give a 95% CI. Why is it wider than the z-interval?
+<details><summary>Answer</summary><div class="answer">SE = 30/√10 ≈ 9.49. t* with 9 df = 2.262. CI = 120 ± 21.5 = <strong>(98.5, 141.5)</strong>. The z-interval (±1.96·9.49 = ±18.6) is too narrow because it ignores the uncertainty in estimating σ from only 10 points; the t-distribution's heavier tails account for that.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> You want to estimate a roughly 10% conversion rate to within ±2 percentage points (95%). How many users do you need?
+<details><summary>Answer</summary><div class="answer">n = 1.96² · p(1 − p) / m² = 3.8416 × 0.09 / 0.02² ≈ 864.4, so <strong>865 users</strong>. For ±1 point, it's 4× that (about 3,458).</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> A credit model is trained and evaluated only on approved applicants. What bias does that introduce, and why can't a bigger sample fix it?
+<details><summary>Answer</summary><div class="answer">Selection bias: outcomes are observed only for people the previous policy approved, so the data under-represents risky applicants, and the model will be scored on a population (all applicants) it never saw labels for. More approved-only data shrinks the variance but leaves the bias intact: you converge to the right answer for the wrong population. Mitigations: reject inference techniques, a small randomized "approve some below the cutoff" program where policy allows, or bureau data on rejected applicants' later performance elsewhere.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://seeing-theory.brown.edu/frequentist-inference/index.html">Seeing Theory: Frequentist inference</a> <span class="src">(the "Confidence interval" panel: watch the 95% of intervals that cover the truth)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Confidence_interval">Wikipedia: Confidence interval</a> <span class="src">("Interpretation" and "Common misunderstandings")</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Bootstrapping_(statistics)">Wikipedia: Bootstrapping (statistics)</a> <span class="src">("Approach" and "Deriving confidence intervals from the bootstrap distribution")</span></li>
+<li><a href="https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.bootstrap.html">SciPy <code>stats.bootstrap</code></a> <span class="src">(a built-in bootstrap with BCa intervals; compare with your function)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/cross_validation.html">scikit-learn: Cross-validation</a> <span class="src">(section 3.1.2.2 on stratified k-fold and group k-fold)</span></li>
+</ul>
+
+<div class="pager"><a href="day-11.html">← Day 11: MLE &amp; MAP: where loss functions come from</a><a href="day-13.html">Day 13: Hypothesis testing &amp; A/B testing →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 12 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

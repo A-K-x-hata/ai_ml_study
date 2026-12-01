@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 6 · Gradient descent &amp; optimization</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-07.html">Day 7 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 1 · Math foundations · Week 1</p>
+<h1>Day 6: Gradient descent &amp; optimization</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Optimization</span><span class="pill">From scratch in NumPy (the only one in the plan)</span><span class="pill">Links to: every model you'll train</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="6"> Mark Day 6 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: loss surfaces, the update rule, learning rate, convexity, local minima and saddles, batch/SGD/mini-batch, stopping</a></li>
+<li><a href="#practice">Hands-on practice: GD for linear regression from scratch</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards. Write the MSE gradient (2/n)Xᵀ(Xw − y) from memory.</td></tr>
+<tr><td>35 min</td><td>Read the 7 sections below. Do the (w − 3)² iterations by hand.</td></tr>
+<tr><td>50 min</td><td>Practice tasks 1–4: batch GD, learning-rate sweep, mini-batch GD, early stopping</td></tr>
+<tr><td>10 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Gradient descent step by step, and implement it for linear regression from scratch.</li>
+<li>What happens with too small or too large a learning rate, and how to pick one.</li>
+<li>Why convexity matters, and why linear and logistic regression are "safe" while neural nets aren't.</li>
+<li>The trade-offs between batch, stochastic, and mini-batch gradient descent.</li>
+<li>When to stop training.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The loss surface</h3>
+<p>Every setting of the weights w gives a loss L(w). Picture the loss as the height of a landscape, with one horizontal axis per weight. Training means finding the lowest point.</p>
+<ul>
+<li>For linear regression with MSE, the landscape is a smooth <strong>bowl</strong> (a paraboloid). There's one bottom, and it's the same bottom the normal equation (Day 3) jumps to directly.</li>
+<li>For a neural net, it's a rugged mountain range with valleys, ridges, flat plateaus, and saddle-shaped passes, in millions of dimensions.</li>
+</ul>
+<p>You can't see the landscape. You can only stand somewhere and measure the slope under your feet: the gradient (Day 5). Gradient descent is the strategy "repeatedly take a step downhill".</p>
+<p>The shape of a bowl matters too. If it's round, downhill points straight at the bottom. If it's a long, narrow valley (one direction much steeper than another), downhill points mostly across the valley, so GD zig-zags. Feature scaling makes the bowl rounder, which is why standardizing features speeds up gradient-based training.</p>
+
+<h3>2. The update rule</h3>
+<div class="formula">w ← w − η · ∇L(w)          η (eta) = learning rate, a small positive number</div>
+<p>Each step: compute the gradient at the current weights, take a step of size η against it, repeat. When the slope is steep, steps are big; as you approach the bottom, the gradient shrinks and so do the steps.</p>
+<p><strong>Fully worked example.</strong> Minimize f(w) = (w − 3)². The minimum is obviously at w = 3. The gradient is f'(w) = 2(w − 3). Start at w₀ = 0 with η = 0.1.</p>
+<div class="formula">step  w        f'(w) = 2(w−3)    update: w − 0.1·f'(w)
+0     0.000    −6.000            0 + 0.600     = 0.600
+1     0.600    −4.800            0.6 + 0.480   = 1.080
+2     1.080    −3.840            1.08 + 0.384  = 1.464
+3     1.464    −3.072            1.464 + 0.307 = 1.771
+…
+20    2.965    (3 − 3·0.8²⁰ = 2.965)</div>
+<p>Notice the pattern: the distance to the minimum shrinks by a factor of 0.8 every step. In general for this function, w − 3 is multiplied by (1 − 2η) each step:</p>
+<div class="formula">w_{t+1} − 3 = (w_t − 3) − η·2(w_t − 3) = (1 − 2η)(w_t − 3)</div>
+<p>That one line explains every learning-rate behaviour:</p>
+<div class="table-wrap"><table>
+<tr><th>η</th><th>Factor 1 − 2η</th><th>Behaviour from w₀ = 0</th></tr>
+<tr><td>0.01</td><td>0.98</td><td>Very slow: 0, 0.06, 0.119, … (100+ steps to get close)</td></tr>
+<tr><td>0.1</td><td>0.8</td><td>Steady convergence: 0, 0.6, 1.08, 1.464, …</td></tr>
+<tr><td>0.5</td><td>0</td><td>Lands exactly on 3 in one step (perfect for this function only)</td></tr>
+<tr><td>0.9</td><td>−0.8</td><td>Overshoots and bounces, but still converges: 0, 5.4, 1.08, 4.536, …</td></tr>
+<tr><td>1.0</td><td>−1</td><td>Oscillates forever: 0, 6, 0, 6, …</td></tr>
+<tr><td>1.1</td><td>−1.2</td><td>Diverges: 0, 6.6, −1.32, 8.184, …</td></tr>
+</table></div>
+
+<h3>3. The learning rate: the most important hyperparameter</h3>
+<p>The condition from the table generalizes. For a quadratic loss, GD converges if and only if <strong>η &lt; 2 / λ_max</strong>, where λ_max is the largest curvature (the largest eigenvalue of the Hessian, the matrix of second derivatives). For f = (w − 3)², the curvature is 2, so η &lt; 1. That ties together Day 4's eigenvalues and Day 5's second derivatives.</p>
+<p><strong>Worked example on real data.</strong> Fit y = wx (no intercept) to (1, 2), (2, 4), (3, 6). The answer is w = 2. With L(w) = (1/3)Σ(wxᵢ − yᵢ)²:</p>
+<div class="formula">L'(w) = (2/3) Σ xᵢ(wxᵢ − yᵢ) = (2/3)·14·(w − 2) = 9.333·(w − 2)
+curvature = 9.333   ⇒   converges iff η &lt; 2/9.333 = 0.214
+
+η = 0.1:   w: 0 → 1.867 → 1.991 → 1.999 → 2.000     (factor 1 − 0.933 = 0.067)
+η = 0.25:  w: 0 → 4.667 → −1.556 → 6.741 → −4.321  (factor 1 − 2.333 = −1.333: diverges)</div>
+<p>Same data, η changed from 0.1 to 0.25, and training blows up. If the x values were 10× larger (say, amounts in rupees instead of thousands), the curvature would be 100× larger and the safe η 100× smaller. <strong>This is why you scale features.</strong></p>
+<p><strong>Symptoms in a loss curve:</strong></p>
+<ul>
+<li><strong>Too small:</strong> loss decreases smoothly but painfully slowly; you run out of iterations far from the minimum.</li>
+<li><strong>Slightly too large:</strong> loss decreases but zig-zags or plateaus above the best value.</li>
+<li><strong>Too large:</strong> loss oscillates wildly or goes to inf/NaN.</li>
+</ul>
+<p><strong>How to choose it in practice:</strong> try a log-spaced grid (1e-4, 1e-3, 1e-2, 1e-1) and keep the largest η that decreases the loss stably; use a learning-rate range test (increase η each mini-batch and watch where loss starts to blow up); use schedules (warmup then decay; cosine decay) and adaptive optimizers like Adam (Day 46), which scale the step per parameter. Rough defaults: Adam 1e-3 for training from scratch, 2e-5 to 5e-5 for fine-tuning BERT-type models, and 0.05–0.3 for the GBM "learning rate" (shrinkage), which is a related idea.</p>
+
+<h3>4. Convex vs non-convex</h3>
+<p>A function is <strong>convex</strong> if the straight line between any two points on its graph lies on or above the graph. Picture a bowl: no bumps, no separate valleys.</p>
+<div class="formula">f(θa + (1−θ)b) ≤ θ f(a) + (1−θ) f(b)     for all a, b and 0 ≤ θ ≤ 1
+twice-differentiable test: the Hessian is positive semi-definite everywhere</div>
+<p><strong>Why it matters:</strong> for a convex function, every local minimum is a global minimum. Gradient descent with a suitable learning rate is guaranteed to get there, from any starting point. No luck needed.</p>
+<p><strong>Why MSE for linear regression is convex.</strong> Its Hessian is H = (2/n)XᵀX. For any vector v, vᵀHv = (2/n)vᵀXᵀXv = (2/n)‖Xv‖² ≥ 0. So H is positive semi-definite and the loss is convex. If X has full column rank, ‖Xv‖² &gt; 0 for v ≠ 0, so it's <em>strictly</em> convex with a unique minimum. If features are collinear (Day 3), the bowl has a flat valley floor: many minima, all with equal loss.</p>
+<p><strong>Logistic regression with log loss is also convex</strong> (its Hessian is XᵀDX with D a diagonal of p(1 − p) ≥ 0). Note: logistic regression with <em>MSE</em> is not convex, another reason to use log loss.</p>
+<p><strong>Neural nets are non-convex.</strong> Hidden layers, non-linear activations, and symmetries (you can swap two hidden units and get the same function) create many minima. In practice, for large networks, most local minima found by SGD are about equally good, and the bigger obstacles are saddle points and plateaus.</p>
+
+<h3>5. Local minima, saddle points, and plateaus</h3>
+<ul>
+<li><strong>Local minimum:</strong> lower than everything nearby but not the lowest overall. A problem in small non-convex problems.</li>
+<li><strong>Saddle point:</strong> the gradient is zero, but it's a minimum along some directions and a maximum along others (f = x² − y² at the origin). In high dimensions, a random stationary point is much more likely to be a saddle than a minimum, because it would need positive curvature in <em>every</em> one of millions of directions to be a minimum. GD slows down near saddles because the gradient is tiny.</li>
+<li><strong>Plateau:</strong> a broad flat region (saturated sigmoids, Day 5). The gradient is near zero, so progress crawls.</li>
+</ul>
+<p>What helps: the noise in mini-batch gradients jostles you off saddles; momentum carries you through flat regions; adaptive methods like Adam rescale small gradients; good initialization and normalization keep you out of plateaus. You'll cover these on Days 46–47.</p>
+
+<h3>6. Batch vs stochastic vs mini-batch gradient descent</h3>
+<p>The loss is an average over n examples, so the gradient is too: ∇L = (1/n)Σᵢ ∇Lᵢ. The variants differ in how many examples you use to estimate it per step.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Batch GD</th><th>Stochastic GD (SGD)</th><th>Mini-batch GD</th></tr>
+<tr><td>Examples per step</td><td>all n</td><td>1</td><td>B (typically 32–512)</td></tr>
+<tr><td>Gradient quality</td><td>Exact</td><td>Very noisy</td><td>Noisy, with variance shrinking as 1/B</td></tr>
+<tr><td>Cost per step</td><td>O(nd): expensive for big n</td><td>O(d): cheap</td><td>O(Bd)</td></tr>
+<tr><td>Updates per epoch</td><td>1</td><td>n</td><td>n/B</td></tr>
+<tr><td>Hardware use</td><td>Good, but may not fit in memory</td><td>Poor (no vectorization)</td><td>Best: matches GPU/vectorized matmuls</td></tr>
+<tr><td>Path to minimum</td><td>Smooth</td><td>Erratic; bounces around the minimum unless η decays</td><td>Mildly noisy</td></tr>
+<tr><td>Typical use</td><td>Small data, convex problems</td><td>Online learning, streaming</td><td>Default for deep learning</td></tr>
+</table></div>
+<p><strong>Why noisy can be good:</strong> mini-batch noise helps escape saddles and sharp minima, and many cheap noisy steps often beat a few exact expensive ones. On 1 million rows, one epoch of batch GD gives 1 update; mini-batch with B = 100 gives 10,000.</p>
+<p><strong>Why noisy can be bad:</strong> with a fixed η, SGD never settles exactly at the minimum; it jitters around it. That's why learning-rate decay is used. One <strong>epoch</strong> = one full pass over the training data. Shuffle the data every epoch so batches differ.</p>
+<div class="note">"SGD" in PyTorch (<code>torch.optim.SGD</code>) means "the plain update rule", applied to whatever batch you feed it, which is usually a mini-batch. People say "SGD" loosely for mini-batch GD.</div>
+
+<h3>7. Stopping criteria</h3>
+<ul>
+<li><strong>Max iterations/epochs:</strong> a budget. Always set one.</li>
+<li><strong>Small gradient:</strong> stop when ‖∇L‖ &lt; tol. You're at (or near) a stationary point.</li>
+<li><strong>Small improvement:</strong> stop when the loss improves by less than tol over the last step or epoch. sklearn's <code>SGDRegressor</code> uses this (<code>tol</code>, <code>n_iter_no_change</code>).</li>
+<li><strong>Early stopping on validation loss:</strong> track loss on held-out data; stop when it hasn't improved for <em>patience</em> epochs, and restore the best weights. This is also a <strong>regularizer</strong>: it stops before the model starts to overfit the training data. XGBoost's <code>early_stopping_rounds</code> is the same idea for trees.</li>
+</ul>
+<div class="warn"><strong>Interview trap / project connection (Artemis XGBoost, and every model you've trained).</strong> "How many trees did you use, and how did you choose? What was the learning rate?" In gradient boosting, the learning rate shrinks each tree's contribution, playing the same role as η here: smaller η needs more trees but usually generalizes better. A strong answer: "I set a moderate learning rate (e.g., 0.05–0.1), used early stopping on a validation set to choose the number of trees, and the validation set was separate from the final test set." If you used the test set for early stopping, say so honestly and explain why it's optimistic.</div>
+<div class="note"><strong>In banking:</strong> GD-trained models include logistic-regression scorecards (fitted with L-BFGS or Newton-type solvers, which are smarter cousins of GD that use curvature), neural fraud models, and every LLM you fine-tune. The concepts today (learning rate, mini-batches, early stopping) carry straight over to those.</div>
+
+<h2 id="practice">Hands-on practice: gradient descent from scratch</h2>
+<p>Do these in <code>week01/day06_gradient_descent.ipynb</code>. This is the only algorithm in the plan you build from scratch. From Day 15 on you'll use libraries.</p>
+
+<div class="card"><h4>Task 1: Data, loss, and gradient (10 min)</h4>
+<pre><code>import numpy as np
+import matplotlib.pyplot as plt
+
+rng = np.random.default_rng(0)
+n = 1000
+X_raw = np.column_stack([rng.normal(0, 1.5, n), rng.normal(0, 1.0, n)])
+y = 3 * X_raw[:, 0] - 2 * X_raw[:, 1] + 5 + rng.normal(0, 1.0, n)
+X = np.column_stack([np.ones(n), X_raw])      # (1000, 3): intercept column first
+
+def mse(w, X, y):
+    ...
+
+def grad(w, X, y):
+    ...                                        # (2/n) Xᵀ(Xw − y)
+
+# check grad against a numerical gradient (Day 5) at a random w
+w_test = rng.normal(size=3)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def mse(w, X, y):
+    r = X @ w - y
+    return np.mean(r**2)
+
+def grad(w, X, y):
+    return 2 / len(y) * X.T @ (X @ w - y)
+
+def numerical_grad(f, x, eps=1e-5):
+    g = np.zeros_like(x)
+    for i in range(x.size):
+        e = np.zeros_like(x); e[i] = eps
+        g[i] = (f(x + e) - f(x - e)) / (2 * eps)
+    return g
+
+print(np.allclose(grad(w_test, X, y), numerical_grad(lambda w: mse(w, X, y), w_test), atol=1e-5))  # True</code></pre></div></details></div>
+
+<div class="card"><h4>Task 2: Batch GD and the learning-rate sweep (15 min)</h4>
+<p>Write <code>gd(X, y, lr, n_iters=200)</code> that starts at w = 0 and returns the final w and the loss history. Run it for η ∈ {0.001, 0.01, 0.1, 1.0}, plot loss vs iteration (log scale on y), and compare the final w to <code>np.linalg.lstsq</code>.</p>
+<pre><code>def gd(X, y, lr, n_iters=200):
+    w = np.zeros(X.shape[1])
+    losses = []
+    for _ in range(n_iters):
+        ...
+    return w, np.array(losses)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def gd(X, y, lr, n_iters=200):
+    w = np.zeros(X.shape[1])
+    losses = [mse(w, X, y)]
+    for _ in range(n_iters):
+        w = w - lr * grad(w, X, y)
+        losses.append(mse(w, X, y))
+    return w, np.array(losses)
+
+fig, ax = plt.subplots()
+with np.errstate(over="ignore", invalid="ignore"):
+    for lr in [0.001, 0.01, 0.1, 1.0]:
+        w, L = gd(X, y, lr)
+        print(lr, w.round(3), L[-1])
+        ax.plot(L, label=f"lr={lr}")
+ax.set_yscale("log"); ax.set_ylim(0.5, 1e3); ax.set_xlabel("iteration"); ax.set_ylabel("MSE"); ax.legend(); plt.show()
+
+w_ols = np.linalg.lstsq(X, y, rcond=None)[0]
+print("OLS", w_ols.round(3), mse(w_ols, X, y).round(4))</code></pre>
+<p>What you should see (seed 0):</p>
+<pre><code>0.001 [ 1.59   1.598 -0.634]   loss ≈ 17.3     far from done after 200 steps
+0.01  [ 4.861  2.956 -1.961]   loss ≈ 0.971    nearly there
+0.1   [ 4.952  2.965 -1.993]   loss ≈ 0.961    converged; matches OLS exactly
+1.0   [~1e103 ...]             loss ≈ 1e209    diverged
+OLS   [ 4.952  2.965 -1.993]   loss = 0.9612   (the noise floor: noise variance is 1)</code></pre>
+<p>Why does 1.0 diverge? The Hessian (2/n)XᵀX has largest eigenvalue ≈ 4.33 (because x₁ has variance 2.25), so the stable limit is 2/4.33 ≈ 0.46. Check it: <code>2 / np.linalg.eigvalsh(2/n * X.T @ X).max()</code>. Standardizing x₁ would raise that limit.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Mini-batch GD and comparison (15 min)</h4>
+<p>Write <code>minibatch_gd(X, y, lr, batch_size=32, n_epochs=20)</code>: each epoch, shuffle the indices, loop over batches, and update with the batch gradient. Record the full-data loss at the end of each epoch. Compare with batch GD at the same η = 0.05 run for the same number of <em>epochs</em> (20 steps).</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def minibatch_gd(X, y, lr, batch_size=32, n_epochs=20, seed=0):
+    r = np.random.default_rng(seed)
+    w = np.zeros(X.shape[1])
+    hist = []
+    for epoch in range(n_epochs):
+        idx = r.permutation(len(y))                   # reshuffle every epoch
+        for start in range(0, len(y), batch_size):
+            b = idx[start:start + batch_size]
+            w -= lr * grad(w, X[b], y[b])             # gradient on the batch only
+        hist.append(mse(w, X, y))
+    return w, np.array(hist)
+
+w_mb, h_mb = minibatch_gd(X, y, lr=0.05)
+w_b, h_b = gd(X, y, lr=0.05, n_iters=20)
+print(w_mb.round(3), h_mb[[0, 1, 2, -1]].round(3))   # ≈ [4.994 2.915 -1.963], [1.004 0.977 0.981 0.969]
+print(h_b[-1].round(3))                              # ≈ 1.416 after 20 full-batch steps
+plt.plot(range(1, 21), h_mb, label="mini-batch (32 updates/epoch)")
+plt.plot(range(0, 21), h_b, label="batch (1 update/epoch)")
+plt.yscale("log"); plt.xlabel("epoch"); plt.legend(); plt.show()</code></pre>
+<p>Observe: after a single epoch, mini-batch GD (≈32 updates) is already near the noise floor (≈1.00), while batch GD needs many epochs. But mini-batch GD then jitters slightly above the OLS loss (0.969 vs 0.961) because of gradient noise. Decaying η (e.g., <code>lr / (1 + 0.1 * epoch)</code>) fixes that.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Early stopping with patience = 5 (10 min)</h4>
+<p>Split the data 800/200 into train/validation. Modify the batch GD loop: after each step, compute the validation loss; keep the best weights; stop if validation loss hasn't improved by at least <code>min_delta</code> for 5 consecutive steps.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def gd_early_stopping(Xtr, ytr, Xva, yva, lr, max_iters=10_000, patience=5, min_delta=1e-6):
+    w = np.zeros(Xtr.shape[1])
+    best_loss, best_w, wait = np.inf, w.copy(), 0
+    for it in range(max_iters):
+        w = w - lr * grad(w, Xtr, ytr)
+        val = mse(w, Xva, yva)
+        if val &lt; best_loss - min_delta:
+            best_loss, best_w, wait = val, w.copy(), 0
+        else:
+            wait += 1
+            if wait &gt;= patience:
+                break
+    return best_w, best_loss, it
+
+w_es, best_val, stopped_at = gd_early_stopping(X[:800], y[:800], X[800:], y[800:], lr=0.1)
+print(w_es.round(3), round(best_val, 4), stopped_at)   # stops after ~26 iterations</code></pre>
+<p>Key details: restore the <em>best</em> weights, not the last; use <code>w.copy()</code> (otherwise you store a reference that keeps changing in code that updates in place); and in deep learning, check once per epoch rather than per step.</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "GD update rule?" → w ← w − η∇L. "Convergence condition on a quadratic?" → η &lt; 2/λ_max (largest Hessian eigenvalue). "Why is linear-regression MSE convex?" → Hessian (2/n)XᵀX is PSD: vᵀXᵀXv = ‖Xv‖² ≥ 0.</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Explain gradient descent to a non-ML engineer.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Imagine you're on a hill in thick fog and want to reach the lowest point. You can't see the valley, but you can feel which way the ground slopes under your feet. So you take a step in the steepest downhill direction, feel the slope again, take another step, and repeat until the ground is flat. In ML, the "hill" is the model's error as a function of its parameters, the slope is the gradient, which calculus gives us cheaply, and the step size is the learning rate. Too big a step and you overshoot and bounce across the valley; too small and you take forever. For simple models like linear regression the landscape is a single bowl, so you're guaranteed to reach the bottom. For neural nets it's bumpier, but in practice it works very well.</p></div></details></div>
+
+<div class="q"><strong>2. How do you choose the learning rate?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Start from known defaults for the optimizer and setting (Adam around 1e-3 from scratch, 2e-5 to 5e-5 for fine-tuning transformers), then search on a log scale (1e-4, 3e-4, 1e-3, …) and pick by validation loss. A learning-rate range test is a quick way: increase η over a few hundred mini-batches and pick a value somewhat below where the loss starts to rise. I watch the loss curve: very slow decrease means too small, oscillation or NaNs means too large. Theory says that for a quadratic loss you need η below 2 over the largest curvature, which is why scaling features matters: unscaled features create large curvature and force a tiny η. In practice I also use a schedule (warmup then cosine or step decay), because a larger η early speeds progress and a smaller η late lets you settle. Batch size interacts with η: larger batches often tolerate a larger η.</p></div></details></div>
+
+<div class="q"><strong>3. Batch vs SGD vs mini-batch: what are the trade-offs?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Batch GD uses all the data per step: exact gradients and a smooth path, but each step costs a full pass, it needs all data in memory, and you get only one update per epoch. Pure SGD uses one example: very cheap and many updates per epoch, but the gradient is very noisy, it can't use vectorized hardware, and it bounces around the minimum unless the learning rate decays. Mini-batch, typically 32–512 examples, is the practical compromise: gradients are noisy but usable, it maps well onto GPU matrix multiplication, and there are many updates per epoch. The noise also has benefits: it helps escape saddle points and tends to find flatter minima that generalize better. Very large batches reduce noise but can generalize worse and need learning-rate adjustments. For small convex problems, full-batch second-order methods like L-BFGS are often best, and that's what sklearn's LogisticRegression uses by default.</p></div></details></div>
+
+<div class="q"><strong>4. Your training loss goes to NaN after a few hundred steps. What do you check?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>First the learning rate: divergence is the most common cause, so try 10× smaller and see if it goes away. Then the data: NaNs or infs in the inputs, unscaled features with huge values, or labels outside the valid range (e.g., log loss with labels that aren't 0/1). Then numerics: taking log(0) or exp of a large number, so I'd use the stable fused loss (<code>BCEWithLogitsLoss</code>, <code>CrossEntropyLoss</code> on logits) rather than sigmoid followed by log. Exploding gradients in deep or recurrent nets call for gradient clipping. In mixed precision, use a loss scaler or bf16. I'd log the gradient norm and loss per step, and find the first batch where it breaks.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> f(w) = (w − 3)², w₀ = 0, η = 0.1. Compute w₁ and w₂. Then redo with η = 1.0. What happens?
+<details><summary>Answer</summary><div class="answer">f'(w) = 2(w − 3).<br>
+η = 0.1: w₁ = 0 − 0.1·(−6) = <strong>0.6</strong>; w₂ = 0.6 − 0.1·2(0.6 − 3) = 0.6 + 0.48 = <strong>1.08</strong>. The gap to 3 shrinks by a factor 0.8 per step.<br>
+η = 1.0: w₁ = 0 − 1·(−6) = <strong>6</strong>; w₂ = 6 − 1·2(6 − 3) = <strong>0</strong>; then 6, 0, 6, … forever. The factor is 1 − 2η = −1, so the iterate jumps across the minimum to the mirror point every step, and the loss stays at 9. Any η &gt; 1 diverges; η = 0.5 lands on 3 in one step.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> Why is MSE for linear regression convex?
+<details><summary>Answer</summary><div class="answer">L(w) = (1/n)‖Xw − y‖² is a quadratic in w with Hessian H = (2/n)XᵀX. For any v, vᵀHv = (2/n)‖Xv‖² ≥ 0, so H is positive semi-definite everywhere, which is the condition for convexity. (Equivalently: it's a convex function, the squared norm, composed with an affine map.) If X has full column rank, it's strictly convex and has a unique minimizer. Consequence: GD with a small enough η reaches the global minimum from any start.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Add early stopping (patience = 5) to your GD loop.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>best, best_w, wait = np.inf, w.copy(), 0
+for it in range(max_iters):
+    w = w - lr * grad(w, Xtr, ytr)
+    val = mse(w, Xva, yva)
+    if val &lt; best - min_delta:
+        best, best_w, wait = val, w.copy(), 0
+    else:
+        wait += 1
+        if wait &gt;= 5:
+            break
+w = best_w   # restore the best weights</code></pre>
+Monitor a <em>validation</em> loss (not training), require a minimum improvement, reset the counter on improvement, and restore the best weights at the end.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Training loss oscillates wildly. List 3 causes.
+<details><summary>Answer</summary><div class="answer">(1) <strong>Learning rate too high</strong>: steps overshoot the minimum (factor |1 − ηλ| &gt; 1 along steep directions). Lower η or add warmup/decay. (2) <strong>Unscaled features</strong>: one feature with a huge range creates a narrow, steep valley, so any η big enough for the flat directions overshoots in the steep one. Standardize. (3) <strong>Batch too small / noisy data</strong>: mini-batch gradients have high variance; outliers or mislabeled examples in a batch cause spikes. Increase batch size, clip gradients, or check data quality. Also possible: the data isn't shuffled (batches sorted by label or date, so consecutive batches pull in different directions), or exploding gradients in deep/recurrent nets.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Fit y = wx to (1, 2), (2, 4), (3, 6) with MSE, starting at w = 0. What is the largest learning rate that converges? Compute w₁ for η = 0.1.
+<details><summary>Answer</summary><div class="answer">L'(w) = (2/3)Σxᵢ(wxᵢ − yᵢ) = (2/3)(1 + 4 + 9)(w − 2) = 9.333(w − 2). The curvature is 9.333, so convergence needs |1 − 9.333η| &lt; 1 ⇒ <strong>η &lt; 0.214</strong>. With η = 0.1: w₁ = 0 − 0.1 × 9.333 × (−2) = <strong>1.867</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> You have 50 million transactions. Why is mini-batch GD more practical than batch GD here?
+<details><summary>Answer</summary><div class="answer">Batch GD needs a full pass over 50M rows (and possibly all of them in memory) for a single update. Mini-batch with B = 512 gives about 98,000 updates per pass, streams data from disk in chunks, and maps onto GPU/vectorized matmuls. The gradient estimate from 512 rows is noisy but unbiased, and good enough to make progress; in practice the model often converges in a fraction of one epoch's worth of compute compared with batch GD.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://developers.google.com/machine-learning/crash-course/linear-regression/gradient-descent">Google ML Crash Course: Gradient descent</a> <span class="src">(plus the next page on hyperparameters: learning rate, batch size, epochs)</span></li>
+<li><a href="https://d2l.ai/chapter_optimization/gd.html">Dive into Deep Learning §12.3: Gradient Descent</a> <span class="src">(learning-rate effects with plots)</span></li>
+<li><a href="https://d2l.ai/chapter_optimization/minibatch-sgd.html">Dive into Deep Learning §12.5: Minibatch SGD</a> <span class="src">(vectorization and why mini-batches are efficient)</span></li>
+<li><a href="https://distill.pub/2017/momentum/">Distill: Why Momentum Really Works</a> <span class="src">(the interactive first section shows the narrow-valley zig-zag; skim the rest)</span></li>
+<li><a href="https://arxiv.org/abs/1609.04747">Ruder (2016): An overview of gradient descent optimization algorithms</a> <span class="src">(sections 2–3 now; the optimizer sections are for Day 46)</span></li>
+</ul>
+
+<div class="pager"><a href="day-05.html">← Day 5: Derivatives, gradients &amp; the chain rule</a><a href="day-07.html">Day 7: Week 1 review + SQL basics →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 6 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 67 · Embeddings in depth</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-68.html">Day 68 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 10 · Fine-tuning, evaluation, retrieval · Week 10</p>
+<h1>Day 67: Embeddings in depth</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">NLP · retrieval</span><span class="pill">Links to: Artemis label merging, SmartSOP RAG</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="67"> Mark Day 67 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: how embeddings are made, bi- vs cross-encoders, geometry, cost, model choice, failure modes</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards (LLM evaluation, judge biases, golden sets)</td></tr>
+<tr><td>45 min</td><td>Read the 7 sections below. Work the pooling, contrastive-loss and storage examples by hand.</td></tr>
+<tr><td>40 min</td><td>Practice tasks 1–4: compare 3 embedding models on banking77, then break them</td></tr>
+<tr><td>10 min</td><td>Interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>How a sentence-embedding model is built (transformer + pooling) and trained (contrastive learning with in-batch and hard negatives).</li>
+<li>Why a cross-encoder is more accurate than a bi-encoder but far too slow to search a whole corpus, and how the two are combined.</li>
+<li>What anisotropy is, why you normalize, and how cosine, dot and L2 relate.</li>
+<li>How dimension drives cost, and how Matryoshka embeddings let you cut dimensions cheaply.</li>
+<li>How to choose an embedding model (and why the MTEB leaderboard is only a starting point).</li>
+<li>Where embeddings fail: negation, numbers, exact IDs, domain shift, long text.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. From tokens to one vector: the bi-encoder and pooling</h3>
+<p>On Day 1 you used <code>all-MiniLM-L6-v2</code> as a black box that turns a sentence into 384 numbers. Today you open the box.</p>
+<p><strong>Intuition.</strong> A transformer encoder (Day 58) reads a sentence and outputs one contextual vector <em>per token</em>. "Card" in "my card was declined" gets a different vector from "card" in "birthday card", because attention mixes in context. But search needs <em>one</em> vector per text, so you can compare a query with a million documents by a single dot product. <strong>Pooling</strong> squashes the token vectors into one.</p>
+<div class="table-wrap"><table>
+<tr><th>Pooling</th><th>How</th><th>Used by</th></tr>
+<tr><td>Mean pooling</td><td>Average all token vectors (ignoring padding via the attention mask)</td><td>Sentence-BERT, MiniLM, e5</td></tr>
+<tr><td>CLS pooling</td><td>Take the vector of the special first token <code>[CLS]</code></td><td>BGE models</td></tr>
+<tr><td>Last-token pooling</td><td>Take the final token's vector (it has "seen" everything in a causal model)</td><td>LLM-based embedders (decoder models)</td></tr>
+</table></div>
+<p><strong>Worked example (mean pooling).</strong> A 3-token sentence produces token vectors (3-D to keep it small):</p>
+<div class="formula">t₁ = [1, 0, 2]    t₂ = [3, 2, 0]    t₃ = [2, 4, 1]
+mean  = [(1+3+2)/3, (0+2+4)/3, (2+0+1)/3] = [2, 2, 1]
+‖mean‖ = √(4+4+1) = 3
+normalized embedding = [0.667, 0.667, 0.333]</div>
+<p>If the batch was padded to 5 tokens, the two padding vectors must be excluded. Averaging them in would drag the embedding toward whatever the pad vectors look like, and the same sentence would get a different embedding depending on what it was batched with. Libraries do this masking for you, which is one reason to use <code>sentence-transformers</code> rather than hand-rolling <code>model(**tok).last_hidden_state.mean(1)</code>.</p>
+<p>This architecture is called a <strong>bi-encoder</strong> (or dual encoder): the query and the document each go through the encoder <em>separately</em>, and they only meet at the very end in a dot product. That separation is the whole point. You can embed all documents once, offline, store them, and at query time do one encoder pass plus a fast vector search.</p>
+<div class="note"><strong>Why not just use a raw BERT?</strong> A BERT pre-trained with masked-language modelling was never asked to put similar sentences close together. Mean-pooled raw BERT embeddings perform badly on similarity, sometimes worse than averaged GloVe vectors (this is a headline finding of the Sentence-BERT paper). The geometry comes from the <em>training objective</em>, which is section 2.</div>
+
+<h3>2. Contrastive learning: how the space gets its shape</h3>
+<p><strong>Intuition.</strong> Imagine arranging people in a hall. You are given pairs of friends and told: "put each pair close together, and away from everyone else". After enough pairs the room organizes itself into neighbourhoods. Contrastive learning does this with texts. The training data is <strong>(anchor, positive)</strong> pairs that should be close: a question and its answer, a query and the clicked document, two paraphrases, a title and its body. Everything else is a <strong>negative</strong>.</p>
+<p><strong>The loss (InfoNCE / "multiple negatives ranking loss").</strong> For an anchor q with positive p⁺ and negatives p₁…pₙ, using cosine similarity s(·,·) and a temperature τ:</p>
+<div class="formula">L = −log [ exp(s(q,p⁺)/τ) / ( exp(s(q,p⁺)/τ) + Σⱼ exp(s(q,pⱼ)/τ) ) ]</div>
+<p>Read it as a softmax classification: "out of all these candidates, which one is the positive?" The loss is the cross-entropy of picking the right one. Minimizing it pushes s(q,p⁺) up and every s(q,pⱼ) down.</p>
+<p><strong>In-batch negatives.</strong> You don't have to label negatives. In a batch of B pairs (q₁,p₁)…(q_B,p_B), each q_i uses its own p_i as positive and the other B−1 passages as negatives. One B×B similarity matrix gives B classification problems for the price of one forward pass. Bigger batches mean more negatives per anchor, which is why embedding models are trained with batch sizes in the thousands (and why tricks like gradient caching exist).</p>
+<p><strong>Worked example: why temperature and hard negatives matter.</strong> An anchor has cosine 0.8 with its positive and 0.3, 0.1 with two negatives.</p>
+<div class="formula">τ = 1.0 :  softmax([0.8, 0.3, 0.1]) = [0.476, 0.288, 0.236]   → L = −log 0.476 = 0.743
+τ = 0.05:  softmax([16, 6, 2])        = [≈1.000, 0.000, 0.000] → L ≈ 0.00005</div>
+<p>With τ = 1 the cosine range [−1, 1] is too narrow for the softmax to be confident, so the model keeps getting pushed. With a small τ (typical values 0.01–0.05) the same gaps become decisive. Now make one negative <strong>hard</strong>: cosine 0.75 instead of 0.3, at τ = 0.05.</p>
+<div class="formula">softmax([16, 15, 2]) = [0.731, 0.269, 0.000]   → L = −log 0.731 = 0.313</div>
+<p>The easy negative contributes nothing; the hard one produces almost all the learning signal. This is why practitioners <strong>mine hard negatives</strong>: passages that look relevant (high BM25 score, same topic) but aren't the answer. For banking: "How do I <em>freeze</em> my card?" vs "How do I <em>cancel</em> my card?".</p>
+<div class="warn"><strong>False negatives.</strong> In-batch negatives assume every other passage in the batch is irrelevant. If two people in the batch asked near-identical questions, the model is told to push apart texts that actually mean the same thing. Mined hard negatives have the same risk at a higher rate: a "hard negative" is sometimes an unlabelled positive. Good pipelines filter mined negatives with a cross-encoder score threshold.</div>
+<p><strong>Why negatives are essential.</strong> With only "pull positives together", the trivial solution is to map every text to the same vector: all distances become zero and the loss is perfect. This is called <strong>collapse</strong>. Negatives are what force the space to spread out and discriminate.</p>
+<p>Modern models (e5, BGE, GTE) are trained in two stages: weakly supervised contrastive pre-training on hundreds of millions of mined pairs (title–body, question–answer from forums), then fine-tuning on smaller, high-quality labelled sets (MS MARCO, NLI, etc.) with hard negatives. Some add <strong>instructions</strong> or prefixes so one model can serve different tasks, which is why e5 wants <code>"query: "</code>/<code>"passage: "</code> and BGE has a query instruction.</p>
+
+<h3>3. Bi-encoder vs cross-encoder</h3>
+<p>A <strong>cross-encoder</strong> concatenates query and document into one input, <code>[CLS] query [SEP] document [SEP]</code>, runs a full transformer over it, and outputs a single relevance score. Every query token can attend to every document token in every layer. It can notice that "not" in the query flips the meaning, or that the document mentions the exact fee the query asks about.</p>
+<p><strong>Analogy.</strong> A bi-encoder is a librarian who has written a one-line summary card for every book and compares your one-line request with the cards. A cross-encoder reads your request and the full book side by side. The second is more accurate, but you can't do it for a million books per query.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Bi-encoder</th><th>Cross-encoder</th></tr>
+<tr><td>Input</td><td>Query and doc encoded separately</td><td>Query + doc encoded together</td></tr>
+<tr><td>Output</td><td>Two vectors, compared by cosine</td><td>One relevance score</td></tr>
+<tr><td>Precompute docs?</td><td>Yes, once, offline</td><td>No, every pair needs a forward pass</td></tr>
+<tr><td>Cost per query over N docs</td><td>1 encoder pass + vector search</td><td>N encoder passes</td></tr>
+<tr><td>Accuracy</td><td>Good</td><td>Higher (full token interaction)</td></tr>
+<tr><td>Role</td><td>Retrieval (recall): find the top 50–100</td><td>Reranking (precision): order the top 50–100</td></tr>
+</table></div>
+<p><strong>Worked cost example.</strong> 1 million policy chunks. A cross-encoder pass on a small model takes maybe 5 ms per pair on a GPU in batches. Scoring every chunk: 1,000,000 × 5 ms ≈ 83 minutes per query. Reranking only the top 50 from a bi-encoder: 50 × 5 ms = 250 ms (much less in one batch). That's the standard <strong>retrieve-then-rerank</strong> pipeline you'll build tomorrow and on Day 69.</p>
+<p>A middle ground, <strong>late interaction</strong> (ColBERT), keeps one vector per token for every document and scores with "MaxSim" (each query token finds its best-matching document token). It gets close to cross-encoder quality with precomputable documents, at the cost of storing tens to hundreds of vectors per document.</p>
+
+<h3>4. The geometry: anisotropy, normalization, and metrics</h3>
+<p><strong>Anisotropy.</strong> In an ideal space, random unrelated sentences would be scattered in all directions and have cosine near 0. In practice, many transformer embeddings occupy a <strong>narrow cone</strong>: every vector shares a big common component, so even unrelated sentences score cosine 0.3–0.7 with some models. Raw BERT embeddings are notoriously anisotropic. Contrastive training reduces it, but you will still see models where "everything is between 0.6 and 0.9".</p>
+<p><strong>Consequences:</strong></p>
+<ul>
+<li><strong>Absolute thresholds don't transfer between models.</strong> "Cosine &gt; 0.8 means duplicate" might be right for one model and flag everything as duplicate for another. Thresholds must be calibrated per model on labelled pairs.</li>
+<li><strong>Ranking still works.</strong> Even in a cone, the relative order of neighbours carries the signal. Retrieval cares about order, so it's less affected than thresholding.</li>
+<li>Fixes when you need calibrated scores: mean-centering (subtract the corpus mean vector), whitening, or simply choosing a contrastively trained model.</li>
+</ul>
+<p><strong>Similarity metrics recap (Day 1).</strong> Cosine (angle only), dot product (angle × lengths), L2 distance. After L2-normalizing:</p>
+<div class="formula">â · b̂ = cos θ          ‖â − b̂‖² = 2 − 2 cos θ</div>
+<p>so all three give the same ranking. Example: a = [2, 1, 2], b = [1, 0, 1]. ‖a‖ = 3, ‖b‖ = √2, a·b = 4, cos = 4 / (3·1.414) = 0.943. After normalizing, â·b̂ = 0.943 directly.</p>
+<p><strong>Benefits of normalizing:</strong> (1) inner-product indexes (FAISS <code>IndexFlatIP</code>, HNSW with inner product) then return cosine rankings; (2) scores live in [−1, 1] so thresholds are comparable across queries; (3) a document can't win just by having a large norm. <strong>When not to:</strong> if the model was trained with a dot-product objective where the norm carries information (some retrieval models, e.g. those trained on MS MARCO with dot product), normalizing can slightly hurt. Use the metric the model card says it was trained with.</p>
+
+<h3>5. Dimensions, cost, and Matryoshka embeddings</h3>
+<p>Embedding dimension (384 for MiniLM/bge-small/e5-small, 768 for base models, 1024 for large, 1536–3072 for common API models) drives storage, memory, and search time linearly.</p>
+<p><strong>Worked storage example: 1 million chunks.</strong></p>
+<div class="formula">1536 dims × 4 bytes (float32) × 1,000,000 = 6.144 GB
+ 256 dims × 4 bytes × 1,000,000           = 1.024 GB
+1536 dims × 1 byte  (int8)  × 1,000,000  = 1.536 GB
+1536 dims × 1 bit   (binary) × 1,000,000 = 0.192 GB</div>
+<p>If your vector DB keeps the index in RAM (HNSW usually does), 6 GB vs 1 GB is the difference between one small instance and a much bigger bill, multiplied by replicas.</p>
+<p><strong>Matryoshka Representation Learning (MRL).</strong> Named after Russian nesting dolls. During training, the contrastive loss is applied not just to the full vector but also to its first 64, 128, 256, 512… dimensions. The model learns to pack the most important information into the leading dimensions. At inference you can <strong>truncate</strong> to the first k dimensions (then re-normalize) and lose surprisingly little quality. Several open models and the OpenAI <code>text-embedding-3</code> family support this (the API exposes a <code>dimensions</code> parameter).</p>
+<pre><code>from sentence_transformers import SentenceTransformer
+m = SentenceTransformer("tomaarsen/mpnet-base-nli-matryoshka", truncate_dim=128)
+E = m.encode(texts, normalize_embeddings=True)   # shape (n, 128)</code></pre>
+<div class="warn"><strong>Pitfall:</strong> truncating a model that was <em>not</em> trained with MRL degrades it badly, because its information is spread across all dimensions. Check the model card before truncating. Also always re-normalize after truncation.</div>
+<p>A common production pattern: search with short (or binary/int8) vectors to get the top 100, then rescore those 100 with the full-precision vectors. You get most of the memory savings and most of the quality.</p>
+
+<h3>6. Choosing an embedding model</h3>
+<p>The <strong>MTEB</strong> (Massive Text Embedding Benchmark) leaderboard scores models across retrieval, classification, clustering, reranking, STS and more, in many languages. It's the natural starting point, and a poor finishing point.</p>
+<p><strong>MTEB caveats:</strong></p>
+<ul>
+<li><strong>Average ≠ your task.</strong> The headline score averages many task types. If you're doing retrieval, look at the retrieval column only.</li>
+<li><strong>Domain.</strong> MTEB data is mostly web, Wikipedia, science, and forums. Bank policy text, transaction descriptions and internal jargon ("NACH mandate", "chargeback reason code 4837") are not there.</li>
+<li><strong>Contamination and overfitting.</strong> Some models are trained on the training splits of benchmark datasets, so their scores are inflated relative to unseen data.</li>
+<li><strong>Size and cost are not penalized</strong> in the ranking. A 7B-parameter embedder at the top may be 100× slower than a 33M model a few points lower.</li>
+</ul>
+<p><strong>A practical selection checklist:</strong></p>
+<div class="table-wrap"><table>
+<tr><th>Criterion</th><th>Question to ask</th></tr>
+<tr><td>Task fit</td><td>Symmetric (similarity, dedup) or asymmetric (short query → long passage)? Does it need prefixes/instructions?</td></tr>
+<tr><td>Domain</td><td>How does it do on <em>your</em> 100–200 labelled queries? (The only number that really matters.)</td></tr>
+<tr><td>Language</td><td>English-only or multilingual (e.g. Hindi/Hinglish customer messages)?</td></tr>
+<tr><td>Max tokens</td><td>MiniLM was trained on short inputs (truncates at 256 word pieces by default in sentence-transformers); bge-small/e5-small take 512. Longer chunks get silently cut.</td></tr>
+<tr><td>Dimension</td><td>Storage and RAM (section 5). Is Matryoshka supported?</td></tr>
+<tr><td>Latency and cost</td><td>Can it run on CPU at your QPS? API cost per million tokens? Re-embedding cost when you switch?</td></tr>
+<tr><td>Open vs API</td><td>Banks often can't send customer text to an external API. Open models can be hosted in your VPC and versioned; API models can be deprecated under you.</td></tr>
+<tr><td>Licence</td><td>Commercial use allowed?</td></tr>
+</table></div>
+<div class="tip"><strong>Switching models means re-embedding everything.</strong> Vectors from different models live in unrelated spaces; you cannot mix them in one index. Store the model name and version with every vector, and budget re-indexing time when you upgrade.</div>
+<p><strong>Fine-tuning an embedder</strong> is the step after selection, when off-the-shelf recall is too low on your domain. With a few thousand (query, relevant passage) pairs, a few epochs of <code>MultipleNegativesRankingLoss</code> on a small model often gives large gains on in-domain retrieval. You can generate the pairs by asking an LLM to write questions for each chunk (synthetic queries), then filtering.</p>
+
+<h3>7. Where embeddings fail</h3>
+<p>Knowing these is what separates someone who has used embeddings from someone who has shipped them.</p>
+<div class="table-wrap"><table>
+<tr><th>Failure</th><th>Example</th><th>Why</th><th>Mitigation</th></tr>
+<tr><td>Negation / polarity</td><td>"I did NOT authorize this payment" ≈ "I authorized this payment"</td><td>One token of difference; the topic dominates the vector</td><td>Cross-encoder rerank, classifier on top, training with negation hard negatives</td></tr>
+<tr><td>Numbers and amounts</td><td>"fee of ₹500" vs "fee of ₹5,000"</td><td>Numbers tokenize into arbitrary pieces; models encode "there's an amount", not its value</td><td>Extract numbers as structured fields; filter on metadata</td></tr>
+<tr><td>Exact IDs and codes</td><td>"AC-99812", "MCC 6011", "error E-417"</td><td>IDs are rare strings with no learned meaning; nearby IDs look identical</td><td>BM25/keyword search, exact-match lookup, hybrid search (Day 68)</td></tr>
+<tr><td>Domain shift</td><td>Internal acronyms, product names</td><td>Never seen in training</td><td>Evaluate on your data, domain fine-tune, hybrid</td></tr>
+<tr><td>Long text</td><td>A 20-page policy embedded as one vector</td><td>Truncation beyond max tokens; averaging dilutes specific facts</td><td>Chunking (Day 71), multi-vector or late interaction</td></tr>
+<tr><td>Asymmetry misuse</td><td>e5 used without "query:" / "passage:"</td><td>Model expects the prefixes it was trained with</td><td>Read the model card; test both</td></tr>
+</table></div>
+<div class="warn"><strong>Interview trap / project connection: Artemis and SmartSOP.</strong>
+<ul>
+<li><strong>Artemis:</strong> you used embeddings both to merge near-duplicate labels and as features for XGBoost. Expect: "Which embedding model and why? Did you compare it with TF-IDF features? Did you normalize? Did you check how it handles negated or opposite-outcome labels?" A strong answer names the model, gives a reason (cost, privacy, quality on a held-out sample), and admits the negation limitation with a mitigation (human approval of merges, cross-encoder verification).</li>
+<li><strong>SmartSOP:</strong> "How did you pick the embedding model for the RAG system? What was the chunk size relative to the model's max tokens? How would you choose now?" A strong "now" answer: build 50–100 labelled queries from real users, measure Recall@5 for 2–3 candidates (one API, two open), check max tokens vs chunk size, check data-residency constraints, and use hybrid search for SOP IDs and form numbers.</li>
+</ul>
+Fill in your real choices; if you didn't evaluate alternatives at the time, say so and describe how you would.</div>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week10/day67_embeddings.ipynb</code>. Install: <code>pip install -U sentence-transformers datasets</code>. Everything runs on CPU (each small model is roughly 100–130 MB).</p>
+
+<div class="card"><h4>Task 1: Load banking77 and build the retrieval setup (5 min)</h4>
+<p>Frame intent detection as retrieval: a small labelled "corpus" of 10 examples per intent (770 texts), and 200 test queries. A query is correct if its nearest corpus text has the same intent (top-1 accuracy).</p>
+<pre><code>import numpy as np, time
+from datasets import load_dataset
+from sentence_transformers import SentenceTransformer
+
+ds = load_dataset("PolyAI/banking77")
+names = ds["train"].features["label"].names
+train, test = ds["train"].to_pandas(), ds["test"].to_pandas()
+
+corpus  = train.groupby("label").head(10).reset_index(drop=True)      # 770 rows
+queries = test.sample(200, random_state=0).reset_index(drop=True)      # 200 rows
+print(len(corpus), len(queries), names[:5])</code></pre>
+<p>Expected: <code>770 200 ['activate_my_card', 'age_limit', 'apple_pay_or_google_pay', ...]</code>.</p></div>
+
+<div class="card"><h4>Task 2: Compare three embedding models (20 min)</h4>
+<p>Write <code>top1_accuracy(model_name, q_prefix, p_prefix)</code> that encodes the corpus and the queries (normalized), finds each query's nearest corpus row, and returns accuracy plus query-encoding time. Run it for:</p>
+<ul>
+<li><code>sentence-transformers/all-MiniLM-L6-v2</code>, no prefixes.</li>
+<li><code>BAAI/bge-small-en-v1.5</code>, query prefix <code>"Represent this sentence for searching relevant passages: "</code>, no passage prefix. Then also try with no prefix at all.</li>
+<li><code>intfloat/e5-small-v2</code>, with <code>"query: "</code> on <em>both</em> sides (the e5 card recommends this for symmetric tasks like ours), then with <code>"query: "</code>/<code>"passage: "</code>, then with no prefixes.</li>
+</ul>
+<pre><code>def top1_accuracy(model_name, q_prefix=None, p_prefix=None):
+    m = SentenceTransformer(model_name)
+    P = ...   # encode corpus.text with prompt=p_prefix, normalize_embeddings=True
+    t0 = time.perf_counter()
+    Q = ...   # encode queries.text with prompt=q_prefix
+    ms_per_query = ...
+    pred = ...  # label of the argmax similarity row
+    return (pred == queries.label.values).mean(), ms_per_query</code></pre>
+<p><strong>Observe:</strong> the three models should land within a few points of each other (all are 384-d, roughly 22–33M parameters). Record the table. Does e5 get worse without prefixes? Does the BGE instruction help or hurt on this short-to-short task? Which intents are confused most (look at mismatched pairs)? You'll likely see pairs like <code>card_arrival</code> vs <code>card_delivery_estimate</code>.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>def top1_accuracy(model_name, q_prefix=None, p_prefix=None):
+    m = SentenceTransformer(model_name)
+    P = m.encode(corpus.text.tolist(), prompt=p_prefix, normalize_embeddings=True, batch_size=64)
+    t0 = time.perf_counter()
+    Q = m.encode(queries.text.tolist(), prompt=q_prefix, normalize_embeddings=True, batch_size=64)
+    ms_per_query = 1000 * (time.perf_counter() - t0) / len(queries)
+    pred = corpus.label.values[(Q @ P.T).argmax(axis=1)]
+    return (pred == queries.label.values).mean(), ms_per_query
+
+BGE_Q = "Represent this sentence for searching relevant passages: "
+runs = {
+    "MiniLM":              ("sentence-transformers/all-MiniLM-L6-v2", None, None),
+    "bge-small + instr":   ("BAAI/bge-small-en-v1.5", BGE_Q, None),
+    "bge-small no instr":  ("BAAI/bge-small-en-v1.5", None, None),
+    "e5 query/query":      ("intfloat/e5-small-v2", "query: ", "query: "),
+    "e5 query/passage":    ("intfloat/e5-small-v2", "query: ", "passage: "),
+    "e5 no prefix":        ("intfloat/e5-small-v2", None, None),
+}
+for k, (name, qp, pp) in runs.items():
+    acc, ms = top1_accuracy(name, qp, pp)
+    print(f"{k:22s} top1={acc:.3f}  {ms:.1f} ms/query")
+
+# error analysis for the best model
+m = SentenceTransformer("BAAI/bge-small-en-v1.5")
+P = m.encode(corpus.text.tolist(), normalize_embeddings=True)
+Q = m.encode(queries.text.tolist(), normalize_embeddings=True)
+pred = corpus.label.values[(Q @ P.T).argmax(1)]
+import collections
+errs = collections.Counter((names[t], names[p]) for t, p in zip(queries.label, pred) if t != p)
+print(errs.most_common(5))</code></pre>
+<p>Note <code>prompt=None</code> means "no prefix". Exact accuracies depend on the sample and library version, so record your own numbers; what matters is the comparison and the error pairs. With 200 queries, a difference of 2–3 points is within noise (a 95% CI on 85% accuracy with n = 200 is about ±5 points), so don't over-read small gaps.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Break the models (10 min)</h4>
+<pre><code>from sentence_transformers import CrossEncoder
+pairs = [
+  ("I did NOT authorize this payment", "I authorized this payment"),
+  ("Transfer of 500 rupees failed", "Transfer of 50,000 rupees failed"),
+  ("Status of account AC-99812", "Status of account AC-99813"),
+  ("Freeze my card", "Cancel my card"),
+  ("My card was stolen", "Someone took my card"),          # true paraphrase, for contrast
+]
+m = SentenceTransformer("BAAI/bge-small-en-v1.5")
+for a, b in pairs:
+    ea, eb = m.encode([a, b], normalize_embeddings=True)
+    print(f"{float(ea @ eb):.3f}  {a!r} vs {b!r}")
+
+ce = CrossEncoder("cross-encoder/stsb-distilroberta-base")   # predicts similarity in [0, 1]
+print(ce.predict(pairs).round(3))</code></pre>
+<p><strong>Observe:</strong> the bi-encoder probably gives the negation pair and the two account IDs cosines as high as (or higher than) the true paraphrase. Does the STS cross-encoder separate them better? Write one sentence per pair on what a production system should do instead (rule, metadata filter, exact match, reranker, or classifier).</p></div>
+
+<div class="card"><h4>Task 4: Measure anisotropy and the cost of dimensions (5 min)</h4>
+<pre><code>rng = np.random.default_rng(0)
+idx = rng.choice(len(corpus), size=(500, 2))
+for name in ["sentence-transformers/all-MiniLM-L6-v2", "BAAI/bge-small-en-v1.5"]:
+    E = SentenceTransformer(name).encode(corpus.text.tolist(), normalize_embeddings=True)
+    rand_cos = (E[idx[:, 0]] * E[idx[:, 1]]).sum(1)
+    print(name, "mean cosine of random pairs:", rand_cos.mean().round(3))</code></pre>
+<p><strong>Observe:</strong> the two models give very different "baseline" cosines for unrelated pairs. BGE models are known for a compressed similarity range (often 0.4–0.9). That is exactly why a merge threshold like 0.85 can't be reused across models. Then compute the float32 storage for 1M vectors at 384 dims (answer: 1.536 GB).</p>
+<details><summary>Show solution</summary><div class="answer"><p>Storage: 384 × 4 bytes × 1,000,000 = 1,536,000,000 bytes ≈ 1.536 GB. For the anisotropy check, the code above is complete; the point is to compare the mean random-pair cosine across models and conclude that thresholds must be calibrated per model on labelled pairs (e.g. pick the threshold that gives 95% precision on 200 hand-labelled pairs).</p></div></details></div>
+
+<div class="tip"><strong>Flashcards for today:</strong> "Why do contrastive losses need negatives? (prevents collapse; hard negatives give the gradient)" · "Bi-encoder vs cross-encoder: cost per query over N docs" · "Five embedding failure modes (negation, numbers, IDs, domain shift, long text)".</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. How are sentence-embedding models trained?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Start from a pre-trained transformer encoder, add a pooling step (mean or CLS) to get one vector per text, and train it with a contrastive objective. The data is pairs that should be close: question–answer, query–clicked document, paraphrases, title–body. The loss is InfoNCE, also called multiple-negatives ranking loss: for each anchor, a softmax over its positive and a set of negatives, with cross-entropy on picking the positive, using cosine similarity divided by a small temperature. Negatives are usually the other positives in the batch (in-batch negatives), so large batches help, plus mined hard negatives: passages that look relevant but aren't. Modern models do it in two stages: large-scale weakly supervised pairs mined from the web, then fine-tuning on curated labelled data with hard negatives, sometimes with task instructions or prefixes. The risks are false negatives in the batch and collapse if negatives are too few or too easy.</p></div></details></div>
+
+<div class="q"><strong>2. Bi-encoder vs cross-encoder: what's the difference and when do you use each?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A bi-encoder encodes query and document separately into vectors and compares them with a dot product. Documents can be embedded once offline and indexed, so search over millions is fast; but the two texts never interact token-by-token, which limits accuracy. A cross-encoder feeds the query and document together into one transformer and outputs a relevance score. Full cross-attention makes it more accurate, especially for negation, exact details and subtle relevance, but every query–document pair needs a forward pass and nothing can be precomputed, so it can't search a corpus. The standard design is both: bi-encoder (often plus BM25) retrieves the top 50–100 for recall, and the cross-encoder reranks them for precision. The trade-off is added latency, so I'd measure the MRR/nDCG gain against the latency budget and tune the rerank depth.</p></div></details></div>
+
+<div class="q"><strong>3. (Your project) How did you pick the embedding model for Artemis/SmartSOP, and how would you pick it now?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<p>Use your real details. A strong answer covers:</p>
+<ul>
+<li>What you actually used and the honest reason (availability on the platform, cost, data-privacy rules, a quick sanity check).</li>
+<li>Now: a labelled evaluation set from real queries (100–200), the right metric for the job (Recall@k for SmartSOP retrieval; downstream macro-F1 for Artemis features, label-merge precision for the merge step).</li>
+<li>Two or three candidates spanning open and API, compared on that set, with latency, cost, max tokens vs chunk size, language, and data residency.</li>
+<li>Known limitations and mitigations: hybrid search for IDs, a reranker, per-model threshold calibration for merges.</li>
+<li>Operational points: versioning vectors with the model name, and the re-embedding cost of switching.</li>
+</ul></div></details></div>
+
+<div class="q"><strong>4. The MTEB leaderboard says model X is best. Would you use it?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>I'd use it to shortlist, not to decide. The headline score averages task types I may not care about, so I'd look at the retrieval sub-score. MTEB data is general-domain, some models have trained on benchmark training sets, and the ranking ignores size, latency and cost; the top model may be a 7B embedder that I can't serve at my QPS or that has a 4k-dimension vector that multiplies my storage. I'd shortlist 2–3 candidates of a feasible size, check licence, language and max tokens, and evaluate them on my own labelled queries. A smaller model fine-tuned on in-domain pairs often beats a bigger general one.</p></div></details></div>
+
+<div class="q"><strong>5. What are Matryoshka embeddings and why would a bank care?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>They're embeddings trained so that prefixes of the vector (first 64, 128, 256 dims…) are themselves good embeddings, by applying the contrastive loss at several truncation lengths. You can truncate and re-normalize at inference with small quality loss. For a bank with tens of millions of documents or transactions, going from 1536 to 256 dims cuts vector storage and RAM about 6×, speeds up search, and lowers infrastructure cost. A typical pattern is searching with short vectors, then rescoring the top candidates with full vectors. It only works for models trained with MRL; truncating a normal model hurts a lot.</p></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Concept</span> Why does contrastive training need negatives?
+<details><summary>Answer</summary><div class="answer">Without negatives, the objective "make positives close" is perfectly solved by mapping every input to the same vector (collapse), which carries no information. Negatives force different texts apart, so the space discriminates. Hard negatives (similar-looking but wrong) carry most of the learning signal, because easy negatives already have near-zero softmax probability and contribute almost no gradient.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What's the benefit of normalizing embeddings?
+<details><summary>Answer</summary><div class="answer">After L2 normalization, dot product equals cosine, and squared L2 distance equals 2 − 2·cos, so all three metrics give the same ranking. You can use fast inner-product indexes and get cosine results; scores are bounded in [−1, 1] and comparable across queries; and long or high-norm documents can't dominate by magnitude. Exception: models trained for raw dot product, where the norm carries signal; follow the model card.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Queries contain account IDs like "AC-99812". Will dense retrieval find them? What's the fix?
+<details><summary>Answer</summary><div class="answer">Unreliably. The ID tokenizes into fragments ("AC", "-", "998", "12") with no learned meaning, so "AC-99812" and "AC-99813" get nearly identical vectors, and the ID is a tiny part of the overall embedding. Fixes: detect IDs with a regex and do exact lookup or metadata filtering (<code>account_id = 'AC-99812'</code>); add BM25/keyword search and fuse it with dense results (hybrid search with RRF, Day 68); optionally rerank with a cross-encoder. Exact identifiers belong in structured fields, not in vectors.</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Batch-encode a list of texts and return the top-5 neighbours of each query with NumPy.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>import numpy as np
+from sentence_transformers import SentenceTransformer
+
+def top5(model, corpus_texts, query_texts, k=5):
+    D = model.encode(corpus_texts, batch_size=64, normalize_embeddings=True)   # (n, d)
+    Q = model.encode(query_texts,  batch_size=64, normalize_embeddings=True)   # (m, d)
+    S = Q @ D.T                                                                # (m, n) cosines
+    idx = np.argpartition(-S, kth=k - 1, axis=1)[:, :k]                        # unordered top-k, O(n)
+    order = np.take_along_axis(S, idx, axis=1).argsort(axis=1)[:, ::-1]        # sort those k
+    top = np.take_along_axis(idx, order, axis=1)
+    return top, np.take_along_axis(S, top, axis=1)</code></pre>
+<code>argpartition</code> avoids a full O(n log n) sort per row. For millions of documents you'd use a FAISS index instead of a dense (m, n) matrix (Day 68).</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> An anchor has cosine 0.8 with its positive and 0.75 and 0.1 with two negatives. Temperature τ = 0.05. What's the InfoNCE loss? What would it be if the 0.75 negative were 0.3 instead?
+<details><summary>Answer</summary><div class="answer">Logits = cos/τ = [16, 15, 2]. softmax = e¹⁶ / (e¹⁶ + e¹⁵ + e²) = 1 / (1 + e⁻¹ + e⁻¹⁴) ≈ 1 / 1.3679 = 0.731. Loss = −ln 0.731 ≈ 0.313. With 0.3 instead: logits [16, 6, 2], p ≈ 1 / (1 + e⁻¹⁰ + e⁻¹⁴) ≈ 0.99995, loss ≈ 0.00005. The hard negative produces nearly 7,000× more loss, which is why hard-negative mining matters.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> You store 5 million chunks with a 1024-dim model in float32. How much memory do the raw vectors need? How much if you use a Matryoshka truncation to 256 dims in int8?
+<details><summary>Answer</summary><div class="answer">5,000,000 × 1024 × 4 bytes = 20.48 GB. Truncated and int8: 5,000,000 × 256 × 1 byte = 1.28 GB, a 16× reduction (4× from dimensions, 4× from precision). Index overhead (e.g. HNSW links) comes on top.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A colleague reuses the label-merge threshold "cosine ≥ 0.85" after switching from MiniLM to a BGE model. The number of merges triples. What happened?
+<details><summary>Answer</summary><div class="answer">Different models have different similarity distributions (anisotropy). BGE scores are compressed into a higher range, so unrelated or loosely related labels clear 0.85 easily. Thresholds don't transfer between models. Re-calibrate on hand-labelled pairs (pick the threshold that hits the target precision), and keep human approval for merges.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://arxiv.org/abs/1908.10084">Sentence-BERT (Reimers &amp; Gurevych, 2019)</a> <span class="src">(sections 1–3: why raw BERT embeddings are poor, siamese training, pooling ablations)</span></li>
+<li><a href="https://lilianweng.github.io/posts/2021-05-31-contrastive/">Lilian Weng: Contrastive Representation Learning</a> <span class="src">(the InfoNCE, hard-negative, and "language: sentence embedding" sections)</span></li>
+<li><a href="https://www.sbert.net/docs/sentence_transformer/training_overview.html">Sentence-Transformers: training overview</a> <span class="src">(dataset formats and loss functions; read the MultipleNegativesRankingLoss part)</span></li>
+<li><a href="https://arxiv.org/abs/2212.03533">E5: Text Embeddings by Weakly-Supervised Contrastive Pre-training</a> <span class="src">(section 3 on the two-stage training recipe and the query/passage prefixes)</span></li>
+<li><a href="https://huggingface.co/blog/matryoshka">Hugging Face blog: Matryoshka embeddings</a> <span class="src">(how MRL training works and the truncation results)</span></li>
+<li><a href="https://huggingface.co/spaces/mteb/leaderboard">MTEB leaderboard</a> <span class="src">(filter to the Retrieval tab and sort by model size to see the size–quality trade-off)</span></li>
+</ul>
+
+<div class="pager"><a href="day-66.html">← Day 66: LLM evaluation + Rate Card defense</a><a href="day-68.html">Day 68: Vector search, hybrid search &amp; reranking →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 67 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

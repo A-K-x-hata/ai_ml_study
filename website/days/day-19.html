@@ -1,0 +1,420 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 19 · Classification metrics in depth</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-20.html">Day 20 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 3 · ML foundations &amp; linear models · Week 3</p>
+<h1>Day 19: Classification metrics in depth</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Evaluation</span><span class="pill">Links to: Artemis 80% P / 80% R, credit &amp; fraud thresholds</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="19"> Mark Day 19 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#read">Reading: confusion matrix, precision/recall/F, ROC, PR, averaging, thresholds, calibration, cost</a></li>
+<li><a href="#practice">Hands-on practice</a></li>
+<li><a href="#interview">Interview questions (with model answers)</a></li>
+<li><a href="#quiz">Quiz (with answers)</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>10 min</td><td>Recall: yesterday's flashcards (sigmoid, log loss, odds ratios)</td></tr>
+<tr><td>45 min</td><td>Read the 8 sections below. Recompute every worked example by hand.</td></tr>
+<tr><td>40 min</td><td>Practice tasks 1–5 on the German Credit logistic model</td></tr>
+<tr><td>10 min</td><td>Answer the interview questions out loud, then open the model answers</td></tr>
+<tr><td>15 min</td><td>Quiz: write your answers first, then check</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can explain:</strong>
+<ul>
+<li>Every cell of a confusion matrix and the metrics built from it, without mixing up precision and recall.</li>
+<li>When ROC-AUC misleads (heavy imbalance) and why PR-AUC is then the better summary.</li>
+<li>How to pick a decision threshold from business costs instead of defaulting to 0.5.</li>
+<li>What "calibrated" means, how to check it, and how Platt and isotonic calibration fix it.</li>
+<li>What "80% precision and 80% recall" actually means for Artemis, and which averaging it should use.</li>
+</ul></div>
+
+<h2 id="read">Reading</h2>
+
+<h3>1. The confusion matrix: the source of every metric</h3>
+<p>A binary classifier makes a yes/no call. Comparing that call to the truth gives four outcomes. Picture a loan-default model where "positive" means <em>this applicant will default</em>:</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Predicted positive (flag as default)</th><th>Predicted negative (approve)</th></tr>
+<tr><td><strong>Actually positive (defaults)</strong></td><td>TP: true positive (caught a bad loan)</td><td>FN: false negative (approved someone who defaulted)</td></tr>
+<tr><td><strong>Actually negative (repays)</strong></td><td>FP: false positive (rejected a good customer)</td><td>TN: true negative (approved a good customer)</td></tr>
+</table></div>
+<p>The naming rule: the second word is what the model <em>said</em> (positive/negative), and the first word says whether it was right (true/false). So a "false negative" is a case the model called negative, wrongly.</p>
+<div class="note"><strong>Which class is "positive"?</strong> By convention it's the rare, interesting class: fraud, default, churn, the specific intent you want to route. Precision and recall are defined relative to it, so always say which class you treat as positive. In the German Credit data the target is "good"/"bad"; we encode <code>bad = 1</code>.</div>
+<p>The confusion matrix is a <em>count</em> table at one specific threshold. Change the threshold and the four numbers move: lower the threshold and you flag more cases, so TP and FP go up while FN and TN go down. Every threshold-based metric is a different way of summarising these four counts, and the curves (ROC, PR) are what you get by sweeping the threshold.</p>
+<p>In sklearn, the layout is rows = truth, columns = prediction, classes sorted, so for 0/1 labels:</p>
+<pre><code>from sklearn.metrics import confusion_matrix
+tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()</code></pre>
+
+<h3>2. Accuracy, precision, recall, specificity</h3>
+<div class="formula">Accuracy    = (TP + TN) / (TP + FP + FN + TN)    fraction of all calls that are right
+Precision   = TP / (TP + FP)                     of the cases I flagged, how many were real?
+Recall      = TP / (TP + FN)                     of the real cases, how many did I catch?   (= sensitivity = TPR)
+Specificity = TN / (TN + FP)                     of the real negatives, how many did I leave alone?  (= TNR)
+FPR         = FP / (FP + TN) = 1 − specificity   false alarm rate among negatives</div>
+<p><strong>Intuition with a fishing net.</strong> Recall is "what fraction of the fish in the lake ended up in my net". Precision is "what fraction of the things in my net are fish rather than old boots". A huge net has high recall and low precision. A tiny careful net has high precision and low recall.</p>
+<p><strong>Worked example.</strong> A fraud model scores 1,000 transactions: TP = 80, FP = 20, FN = 20, TN = 880.</p>
+<div class="formula">Accuracy    = (80 + 880) / 1000 = 0.960
+Precision   = 80 / (80 + 20)   = 0.800
+Recall      = 80 / (80 + 20)   = 0.800
+Specificity = 880 / (880 + 20) = 0.978
+FPR         = 20 / 900         = 0.022</div>
+<p>Now the trap: a model that predicts "not fraud" for everything gets TP = 0, FP = 0, FN = 100, TN = 900, so accuracy = 0.90. It catches zero fraud and still scores 90%. With 0.2% fraud, the do-nothing model scores 99.8%. <strong>Accuracy is dominated by the majority class</strong>, which is why it's almost never the headline metric in banking problems.</p>
+<div class="table-wrap"><table>
+<tr><th>Metric</th><th>Answers</th><th>Prioritise it when</th><th>Banking example</th></tr>
+<tr><td>Precision</td><td>"When I raise an alert, is it real?"</td><td>False positives are expensive or annoy people</td><td>Blocking a card (customer friction), auto-closing accounts, analyst alert queues</td></tr>
+<tr><td>Recall</td><td>"Did I catch the real cases?"</td><td>Misses are expensive</td><td>Fraud, AML screening, default on large loans</td></tr>
+<tr><td>Specificity</td><td>"Do I leave good cases alone?"</td><td>You care about the good-customer experience</td><td>Approval rate among creditworthy applicants</td></tr>
+<tr><td>Accuracy</td><td>"How often am I right overall?"</td><td>Classes are roughly balanced and errors cost the same</td><td>Rarely the right choice in risk work</td></tr>
+</table></div>
+<div class="warn"><strong>Pitfall: precision depends on prevalence, recall doesn't.</strong> Recall and specificity are computed within one true class, so they don't change if the class mix changes. Precision mixes both classes (TP and FP), so the same model has lower precision when positives get rarer. A model validated on a 50/50 balanced sample will show much worse precision in production at 1% prevalence. Always report precision at the real-world base rate.</div>
+
+<h3>3. F1 and Fβ: one number for the trade-off</h3>
+<p>Precision and recall pull against each other. F1 combines them with the <strong>harmonic mean</strong>:</p>
+<div class="formula">F1 = 2 · P · R / (P + R)
+Fβ = (1 + β²) · P · R / (β² · P + R)          β &gt; 1 weights recall more; β &lt; 1 weights precision more</div>
+<p><strong>Why harmonic, not arithmetic?</strong> The harmonic mean is dragged down by the smaller value. A model with P = 1.0 and R = 0.01 (flags one case, correctly) has an arithmetic mean of 0.505 but F1 ≈ 0.02. F1 refuses to reward a model that is good at only one of the two.</p>
+<p><strong>Worked example.</strong> P = 0.8, R = 0.5.</p>
+<div class="formula">F1   = 2·0.8·0.5 / (0.8 + 0.5)            = 0.8 / 1.3   ≈ 0.615
+F2   = 5·0.8·0.5 / (4·0.8 + 0.5)          = 2.0 / 3.7   ≈ 0.541    (recall matters more → penalised for low recall)
+F0.5 = 1.25·0.8·0.5 / (0.25·0.8 + 0.5)    = 0.5 / 0.7   ≈ 0.714    (precision matters more → rewarded)</div>
+<p>β means "recall is β times as important as precision". F2 is common for fraud and AML screening, F0.5 for things like auto-actions where a wrong action is costly.</p>
+<div class="warn"><strong>Pitfall:</strong> F1 ignores TN completely and assumes FP and FN cost the same (for F1). If you actually know the costs, optimise expected cost directly (section 8). F-scores are a convenient proxy when you don't.</div>
+
+<h3>4. ROC curve and AUC</h3>
+<p>Most classifiers output a score or probability, and you turn it into a decision with a threshold. The <strong>ROC curve</strong> plots, for every possible threshold, the recall (TPR) on the y-axis against the false positive rate (FPR) on the x-axis. At threshold 1.0 you flag nothing: point (0, 0). At threshold 0 you flag everything: point (1, 1). A good model climbs steeply towards the top-left corner: it catches most positives before raising many false alarms.</p>
+<p><strong>AUC</strong> (area under the ROC curve) has a beautiful interpretation:</p>
+<div class="formula">AUC = P( score(random positive) &gt; score(random negative) )      (ties count ½)</div>
+<p>So AUC is a <em>ranking</em> metric. 1.0 means every positive outranks every negative. 0.5 means the ranking is no better than a coin flip (the diagonal line). Below 0.5 means the ranking is inverted (flip the scores and you'd beat chance).</p>
+<p><strong>Worked example.</strong> 8 cases, sorted by score:</p>
+<div class="formula">score:  0.90  0.80  0.70  0.60  0.55  0.40  0.30  0.20
+label:    1     1     1     0     1     0     0     0
+Positive/negative pairs: 4 × 4 = 16
+Mis-ordered pairs: positive 0.55 below negative 0.60 → 1 pair
+AUC = 15 / 16 = 0.9375</div>
+<p><strong>Why people like AUC:</strong> it's threshold-free and insensitive to class balance, so you can compare models before deciding on an operating point. In credit risk it's tied to the <strong>Gini coefficient</strong> that scorecard teams report: <code>Gini = 2·AUC − 1</code>. An AUC of 0.80 is a Gini of 0.60.</p>
+<p><strong>When AUC misleads: heavy imbalance.</strong> FPR divides by the number of negatives. When negatives are huge, a "small" FPR is a huge number of false alarms. Take 1,000,000 card transactions with 0.2% fraud (2,000 fraud, 998,000 legit). A model with AUC 0.95 operating at recall 80% and FPR 5%:</p>
+<div class="formula">TP = 0.80 × 2,000   = 1,600
+FP = 0.05 × 998,000 = 49,900
+Precision = 1,600 / (1,600 + 49,900) ≈ 3.1%       → 31 alerts for every real fraud
+Even at FPR 1%: FP = 9,980, precision ≈ 13.8%</div>
+<p>The ROC curve looks excellent because 5% FPR is "near the left edge". Operations sees 50,000 alerts a day. The ROC curve hides this because it never looks at precision.</p>
+<div class="warn"><strong>Other AUC pitfalls.</strong> (1) AUC is about ranking, not probability quality: multiplying every score by 0.1 leaves AUC unchanged but wrecks calibration. (2) Two models with the same AUC can be very different in the region you care about (the top 1% of scores). (3) AUC summarises all thresholds, including ones you'd never use. sklearn's <code>roc_auc_score(..., max_fpr=0.05)</code> gives a partial AUC for the low-FPR region.</div>
+
+<h3>5. Precision–recall curve and PR-AUC</h3>
+<p>The <strong>PR curve</strong> plots precision (y) against recall (x) as you sweep the threshold. Because precision uses FP directly, it exposes the flood of false alarms that ROC hides. The summary number is <strong>average precision (AP)</strong>, sklearn's usual PR-AUC:</p>
+<div class="formula">AP = Σₙ (Rₙ − Rₙ₋₁) · Pₙ        a precision average, weighted by how much recall each step adds</div>
+<p>For the 8-case example above, walk down the ranking and record precision each time you hit a positive: 1/1, 2/2, 3/3, 4/5. Each positive adds 0.25 recall, so AP = 0.25 × (1 + 1 + 1 + 0.8) = <strong>0.95</strong>.</p>
+<p><strong>The baseline is different.</strong> A random classifier's ROC-AUC is 0.5 whatever the class mix. A random classifier's PR-AUC equals the <strong>prevalence</strong>: 0.30 for German Credit, 0.002 for the fraud example. So a PR-AUC of 0.25 is terrible for German Credit and spectacular for 0.2% fraud. Always quote PR-AUC next to the base rate.</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>ROC-AUC</th><th>PR-AUC (average precision)</th></tr>
+<tr><td>Axes</td><td>TPR vs FPR</td><td>Precision vs recall</td></tr>
+<tr><td>Random baseline</td><td>0.5</td><td>Prevalence (positive rate)</td></tr>
+<tr><td>Uses TN?</td><td>Yes (via FPR)</td><td>No: focuses on the positive class</td></tr>
+<tr><td>Changes with prevalence?</td><td>No</td><td>Yes</td></tr>
+<tr><td>Best for</td><td>Roughly balanced problems, comparing rankers, credit scorecards (Gini)</td><td>Rare positives: fraud, AML, defaults in prime books, rare intents</td></tr>
+</table></div>
+
+<h3>6. Multi-class averaging: micro, macro, weighted</h3>
+<p>With K classes (support-ticket intents, Artemis email categories), you compute precision/recall/F1 per class by treating each class as "positive vs the rest", then combine:</p>
+<ul>
+<li><strong>Macro:</strong> plain average of the per-class scores. Every class counts equally, so rare classes matter as much as common ones.</li>
+<li><strong>Weighted:</strong> average of per-class scores weighted by support (number of true examples). Dominated by big classes.</li>
+<li><strong>Micro:</strong> pool all TP, FP, FN across classes, then compute the metric once. For single-label multi-class problems, micro-precision = micro-recall = micro-F1 = <strong>accuracy</strong>.</li>
+</ul>
+<p><strong>Worked example.</strong> 100 tickets: class A has 80, B has 15, C has 5. The model gets all 80 A right; 12 of the B tickets right (3 predicted as A); only 1 of the C tickets right (4 predicted as A).</p>
+<div class="formula">Class A: TP = 80, FP = 7 (3 B + 4 C), FN = 0   → P = 0.920, R = 1.00, F1 = 0.958
+Class B: TP = 12, FP = 0, FN = 3              → P = 1.000, R = 0.80, F1 = 0.889
+Class C: TP = 1,  FP = 0, FN = 4              → P = 1.000, R = 0.20, F1 = 0.333
+
+Micro F1    = accuracy = (80 + 12 + 1) / 100           = 0.930
+Weighted F1 = 0.80·0.958 + 0.15·0.889 + 0.05·0.333    ≈ 0.916
+Macro F1    = (0.958 + 0.889 + 0.333) / 3              ≈ 0.727</div>
+<p>The model is useless on class C, and only macro F1 shows it. Weighted and micro look great because class A dominates.</p>
+<div class="tip"><strong>Rule of thumb:</strong> report macro when every class matters (rare intents, rare fraud types), weighted or micro when you care about overall volume handled. Best practice: report macro <em>and</em> weighted, plus the per-class table from <code>classification_report</code>. A big gap between them tells the interviewer that rare classes are weak.</div>
+<div class="warn"><strong>Artemis connection, and an interview trap: "80% P / 80% R: micro, macro, or weighted?"</strong> Your resume says Artemis reached 80% precision and 80% recall on a multi-class email problem. Expect these follow-ups:
+<ul>
+<li>"Is that micro, macro, or weighted?" If it's micro, then precision = recall = accuracy automatically, and saying "80% P and 80% R" is really saying "80% accuracy". An interviewer who knows this will notice. If it's weighted, the rare classes may be much worse. Know which, and know your per-class worst performers.</li>
+<li>"How many classes, and what's the class distribution?" Have the support of the top and bottom classes ready.</li>
+<li>"80% at what threshold? What happens to low-confidence predictions?" A strong answer: route emails whose top-class probability is below a threshold to human triage. Then report <em>coverage</em> (share auto-routed) and precision on the auto-routed share, e.g. "we auto-route X% at Y% precision; the rest go to a person". This depends on calibrated probabilities (section 7).</li>
+<li>"What was the baseline?" e.g. majority class, keyword rules, or the previous manual process.</li>
+</ul>
+Don't invent numbers. Write your real answers down for the Day 28 defense sheet.</div>
+
+<h3>7. Calibration: can you trust the probability?</h3>
+<p>A model is <strong>calibrated</strong> if, among all cases it scores 0.2, about 20% are actually positive. Ranking (AUC) and calibration are separate properties: a model can rank perfectly and still say 0.9 when the truth is 0.3.</p>
+<p><strong>Why banks care:</strong> probability of default (PD) feeds directly into expected loss (<code>EL = PD × LGD × EAD</code>), loan pricing, capital and provisioning. A PD of 4% that is really 8% under-prices the loan. Cost-based thresholds (section 8) also assume calibrated probabilities. If you only rank (e.g. "review the top 500 alerts"), calibration matters less.</p>
+<p><strong>Reliability diagram.</strong> Bin the predictions (e.g. 10 bins), and plot the mean predicted probability of each bin (x) against the observed positive rate in that bin (y). Perfect calibration is the diagonal. Points below the diagonal mean the model is <em>over-confident</em> (predicts higher than reality); points above mean <em>under-confident</em>.</p>
+<p><strong>Brier score</strong> is a single-number check that rewards both calibration and sharpness:</p>
+<div class="formula">Brier = (1/n) Σ (pᵢ − yᵢ)²
+Example: p = [0.9, 0.2, 0.6], y = [1, 0, 0] → (0.01 + 0.04 + 0.36) / 3 ≈ 0.137
+Lower is better. Always predicting the base rate π gives π(1 − π) (0.21 for German Credit).</div>
+<p><strong>How models go off-calibration:</strong></p>
+<ul>
+<li>Logistic regression is usually reasonably calibrated, because it's trained with log loss (the loss rewards honest probabilities). Strong regularization pulls predictions towards the middle.</li>
+<li>Random forests are pushed away from 0 and 1 (averaging trees rarely gives extremes). Naive Bayes and boosted trees tend to be over-confident.</li>
+<li><strong>Resampling breaks calibration.</strong> If you oversample defaults to 50/50 or use <code>class_weight="balanced"</code>, the model's probabilities now reflect the balanced world, not the real 3% default rate. You must recalibrate before using them as PDs.</li>
+</ul>
+<p><strong>Two fixes</strong>, both fit on held-out data (never on the training data the model saw):</p>
+<div class="table-wrap"><table>
+<tr><th></th><th>Platt scaling (sigmoid)</th><th>Isotonic regression</th></tr>
+<tr><td>What it fits</td><td>A logistic regression on the model's score: p = 1 / (1 + e^(A·s + B))</td><td>A free-form, monotonic step function from score to probability</td></tr>
+<tr><td>Parameters</td><td>2 (A and B)</td><td>Many (one step per block)</td></tr>
+<tr><td>Data needed</td><td>Small calibration sets are fine</td><td>Needs more data (≈ 1,000+ cases) or it overfits</td></tr>
+<tr><td>Fixes</td><td>S-shaped distortions (typical of SVMs, boosted trees)</td><td>Any monotonic distortion</td></tr>
+<tr><td>Ranking (AUC)</td><td>Unchanged (monotonic transform)</td><td>Nearly unchanged (ties created by steps can shift it slightly)</td></tr>
+</table></div>
+<pre><code>from sklearn.calibration import CalibratedClassifierCV
+cal = CalibratedClassifierCV(estimator=pipe, method="sigmoid", cv=5)   # or "isotonic"
+cal.fit(X_train, y_train)          # internally: fit on 4 folds, calibrate on the 5th, average</code></pre>
+<div class="warn"><strong>Pitfall:</strong> calibration isn't permanent. When the default rate shifts (a recession, a new customer segment), a once-calibrated PD model drifts. Monitor predicted vs observed default rates by score band over time, which is a standard model-risk check in banks.</div>
+
+<h3>8. Threshold selection and cost-based metrics</h3>
+<p>0.5 is not a law of nature. It's only the right threshold when the two errors cost the same and the probabilities are calibrated. In banking they almost never cost the same.</p>
+<p><strong>Derivation.</strong> For one case with calibrated probability p of being positive, and costs C_FN (missing a positive) and C_FP (false alarm):</p>
+<div class="formula">Expected cost if you flag it:      (1 − p) · C_FP
+Expected cost if you don't flag:   p · C_FN
+Flag when p · C_FN &gt; (1 − p) · C_FP   ⇔   p &gt; t* = C_FP / (C_FP + C_FN)</div>
+<p><strong>Worked example.</strong> A missed default costs ₹5,000 and wrongly rejecting a good applicant costs ₹100:</p>
+<div class="formula">t* = 100 / (100 + 5,000) = 100 / 5,100 ≈ 0.0196</div>
+<p>So you'd reject anyone with more than a ~2% chance of default. With German Credit's 30% default rate, that rejects almost everyone, which is a signal that the cost of a false positive is badly underestimated. Rejecting a good borrower loses the whole lifetime margin on the loan, not ₹100. With C_FP = ₹1,000: t* = 1,000 / 6,000 ≈ 0.167. <strong>The threshold is a business decision; your job is to make the trade-off visible.</strong></p>
+<p><strong>Practical ways to pick a threshold:</strong></p>
+<ul>
+<li><strong>Minimise expected cost</strong> on validation data (sweep thresholds, compute FN·C_FN + FP·C_FP). Works even if calibration is imperfect, because you measure the cost empirically.</li>
+<li><strong>Capacity constraint:</strong> "the fraud team can review 500 alerts a day" → flag the top 500 scores; report recall at that capacity.</li>
+<li><strong>Precision floor:</strong> "auto-routing must be at least 95% precise" → choose the lowest threshold with precision ≥ 0.95, and maximise recall/coverage under that constraint.</li>
+<li><strong>Maximise F1 / Fβ</strong> when costs are unknown.</li>
+<li>Policy constraints: a target approval rate, or regulatory limits.</li>
+</ul>
+<pre><code># sklearn ≥ 1.5 can tune the threshold for you with internal CV
+from sklearn.model_selection import TunedThresholdClassifierCV
+tuned = TunedThresholdClassifierCV(pipe, scoring="f1", cv=5).fit(X_train, y_train)
+tuned.best_threshold_</code></pre>
+<div class="warn"><strong>Pitfall: choosing the threshold on the test set.</strong> The threshold is a hyperparameter. Pick it on validation data or out-of-fold predictions (<code>cross_val_predict</code>), then report test metrics at that fixed threshold. Picking it on the test set gives optimistically biased numbers, the same leakage you met on Day 15.</div>
+<p><strong>Cost-based evaluation metrics</strong> report the money directly: total cost, cost per 1,000 applications, or <em>savings vs a baseline policy</em> (approve everyone, or the current rules). "This model saves ₹X per 1,000 applications versus the current policy" lands far better with a business stakeholder than "AUC went up 0.02".</p>
+
+<h2 id="practice">Hands-on practice</h2>
+<p>Do these in <code>week03/day19_metrics.ipynb</code>. Every task builds on Task 1.</p>
+<div class="note"><strong>macOS SSL error?</strong> If <code>fetch_openml</code> fails with <code>CERTIFICATE_VERIFY_FAILED</code>, run this in your terminal before starting Jupyter: <code>export SSL_CERT_FILE=$(python3 -c "import certifi;print(certifi.where())")</code> (or run the <code>Install Certificates.command</code> that ships with python.org Python).</div>
+
+<div class="card"><h4>Task 1: Rebuild the logistic model and get probabilities (10 min)</h4>
+<p>German Credit has 1,000 applicants, 20 features (7 numeric, 13 categorical, no missing values), and 30% "bad" (defaulted).</p>
+<pre><code>import numpy as np, pandas as pd, matplotlib.pyplot as plt
+from sklearn.datasets import fetch_openml
+from sklearn.model_selection import train_test_split
+from sklearn.compose import ColumnTransformer, make_column_selector as sel
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.pipeline import Pipeline
+from sklearn.linear_model import LogisticRegression
+
+d = fetch_openml("credit-g", version=1, as_frame=True)
+X = d.data
+y = (d.target == "bad").astype(int)            # positive class = default
+X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, stratify=y, random_state=42)
+
+pre = ColumnTransformer([
+    ("num", StandardScaler(), sel(dtype_include="number")),
+    ("cat", OneHotEncoder(handle_unknown="ignore"), sel(dtype_include="category")),
+])
+pipe = Pipeline([("pre", pre), ("clf", LogisticRegression(max_iter=1000))])
+pipe.fit(X_tr, y_tr)
+p = pipe.predict_proba(X_te)[:, 1]
+
+# TODO: print ROC-AUC, average precision, and the base rate of y_te
+# TODO: print classification_report at threshold 0.5</code></pre>
+<p><strong>Expected:</strong> ROC-AUC ≈ 0.80, AP ≈ 0.65, base rate 0.30. At 0.5, recall on "bad" is only ≈ 0.55: the default threshold misses almost half the defaulters.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.metrics import roc_auc_score, average_precision_score, classification_report
+print("ROC-AUC", roc_auc_score(y_te, p), "AP", average_precision_score(y_te, p), "base", y_te.mean())
+print(classification_report(y_te, (p &gt;= 0.5).astype(int), digits=3))
+# ROC-AUC 0.804, AP 0.651, base 0.30; class 1: precision 0.641, recall 0.547, f1 0.590</code></pre>
+<p>Notice AP (0.65) is well above the 0.30 baseline: the model is genuinely useful, though not spectacular.</p></div></details></div>
+
+<div class="card"><h4>Task 2: ROC and PR curves side by side (8 min)</h4>
+<p>Plot both curves with the <code>from_predictions</code> displays. Add the random baseline to the PR plot as a horizontal line at the base rate.</p>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.metrics import RocCurveDisplay, PrecisionRecallDisplay
+fig, ax = plt.subplots(1, 2, figsize=(11, 4.5))
+RocCurveDisplay.from_predictions(y_te, p, ax=ax[0], plot_chance_level=True)
+PrecisionRecallDisplay.from_predictions(y_te, p, ax=ax[1])
+ax[1].axhline(y_te.mean(), ls="--", c="grey", label="random (base rate)")
+ax[1].legend(); plt.show()</code></pre>
+<p>Observe: the ROC baseline is the diagonal (0.5); the PR baseline is the flat line at 0.30.</p></div></details></div>
+
+<div class="card"><h4>Task 3: Threshold sweep table (10 min)</h4>
+<p>For thresholds 0.05, 0.10, …, 0.95, build a DataFrame with TP, FP, FN, TN, precision, recall, F1, and cost = FN·5000 + FP·100. Then find the F1-maximising threshold using <code>precision_recall_curve</code>.</p>
+<pre><code>from sklearn.metrics import confusion_matrix, f1_score, precision_recall_curve
+rows = []
+for t in np.arange(0.05, 0.96, 0.05):
+    pred = (p &gt;= t).astype(int)
+    # TODO: fill tp, fp, fn, tn, precision, recall, f1, cost
+sweep = pd.DataFrame(rows); print(sweep.to_string(index=False))</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>rows = []
+for t in np.arange(0.05, 0.96, 0.05):
+    pred = (p &gt;= t).astype(int)
+    tn, fp, fn, tp = confusion_matrix(y_te, pred, labels=[0, 1]).ravel()
+    rows.append(dict(threshold=round(t, 2), tp=tp, fp=fp, fn=fn, tn=tn,
+                     precision=round(tp / (tp + fp), 3) if tp + fp else np.nan,
+                     recall=round(tp / (tp + fn), 3),
+                     f1=round(f1_score(y_te, pred), 3),
+                     cost=fn * 5000 + fp * 100))
+sweep = pd.DataFrame(rows); print(sweep.to_string(index=False))
+
+prec, rec, thr = precision_recall_curve(y_te, p)
+f1 = 2 * prec[:-1] * rec[:-1] / (prec[:-1] + rec[:-1] + 1e-12)   # last P/R point has no threshold
+i = np.argmax(f1); print("best-F1 threshold", thr[i], "F1", f1[i])   # ≈ 0.32, F1 ≈ 0.655</code></pre>
+<p>Selected rows you should see: t = 0.20 → TP 63, FP 71, recall 0.84, precision 0.47; t = 0.50 → TP 41, FP 23, recall 0.55, precision 0.64. F1 peaks around t ≈ 0.3, not 0.5. (Exact values can shift slightly across library versions.) Strictly, the F1-best threshold should be picked on validation data; we use test here only to see the shape.</p></div></details></div>
+
+<div class="card"><h4>Task 4: Cost-optimal threshold, done properly (10 min)</h4>
+<p>Choose the threshold on <strong>out-of-fold predictions on the training set</strong>, then apply it to the test set. Compare against threshold 0.5, the theoretical t* = 100/5100, "approve everyone" and "reject everyone". Then repeat with C_FP = ₹1,000.</p>
+<pre><code>from sklearn.model_selection import cross_val_predict, StratifiedKFold
+def total_cost(y_true, y_pred, c_fn=5000, c_fp=100):
+    tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
+    return fn * c_fn + fp * c_fp
+
+oof = cross_val_predict(pipe, X_tr, y_tr, method="predict_proba",
+                        cv=StratifiedKFold(5, shuffle=True, random_state=0))[:, 1]
+# TODO: sweep thresholds on oof, pick t_star, evaluate on (y_te, p)</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>ts = np.linspace(0.01, 0.99, 99)
+t_star = ts[np.argmin([total_cost(y_tr, (oof &gt;= t).astype(int)) for t in ts])]
+print("t*", t_star, "theory", 100 / 5100)
+print("test cost @t*", total_cost(y_te, (p &gt;= t_star).astype(int)))
+print("test cost @0.5", total_cost(y_te, (p &gt;= 0.5).astype(int)))
+print("approve all", total_cost(y_te, np.zeros_like(y_te)), "reject all", total_cost(y_te, np.ones_like(y_te)))
+
+t2 = ts[np.argmin([total_cost(y_tr, (oof &gt;= t).astype(int), 5000, 1000) for t in ts])]
+print("C_FP=1000: t*", t2, "theory", 1000 / 6000)
+
+# sklearn's built-in version of the same idea
+from sklearn.metrics import make_scorer
+from sklearn.model_selection import TunedThresholdClassifierCV
+tuned = TunedThresholdClassifierCV(pipe, scoring=make_scorer(total_cost, greater_is_better=False), cv=5).fit(X_tr, y_tr)
+print(tuned.best_threshold_)</code></pre>
+<p><strong>What you should see:</strong> t* ≈ 0.02 (matching theory 0.0196). Test cost ≈ ₹16,400 vs ₹172,300 at 0.5 and ₹375,000 for approve-all. But "reject everyone" costs only ₹17,500: the "optimal" model is barely better than shutting down lending. That's the lesson: with a 50:1 cost ratio and a 30% default rate, the cost assumptions drive the answer. With C_FP = ₹1,000 the threshold moves to ≈ 0.13 (theory 0.167), a sensible lending policy. In an interview, say: "the threshold came from the cost ratio, and here is how sensitive the decision is to that ratio."</p></div></details></div>
+
+<div class="card"><h4>Task 5: Calibration curve, Brier score, and isotonic recalibration (10 min)</h4>
+<pre><code>from sklearn.calibration import CalibrationDisplay, CalibratedClassifierCV
+from sklearn.metrics import brier_score_loss
+# TODO 1: CalibrationDisplay.from_predictions for p (n_bins=10, strategy="quantile")
+# TODO 2: Brier score of p
+# TODO 3: CalibratedClassifierCV(estimator=pipe, method="isotonic", cv=5); compare Brier and AUC</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>from sklearn.base import clone
+iso = CalibratedClassifierCV(estimator=clone(pipe), method="isotonic", cv=5).fit(X_tr, y_tr)
+pi = iso.predict_proba(X_te)[:, 1]
+fig, ax = plt.subplots(figsize=(5, 5))
+CalibrationDisplay.from_predictions(y_te, p,  n_bins=10, strategy="quantile", name="LR", ax=ax)
+CalibrationDisplay.from_predictions(y_te, pi, n_bins=10, strategy="quantile", name="LR + isotonic", ax=ax)
+plt.show()
+print("Brier LR", brier_score_loss(y_te, p), "Brier iso", brier_score_loss(y_te, pi))
+print("AUC iso", roc_auc_score(y_te, pi))</code></pre>
+<p><strong>Observe:</strong> Brier ≈ 0.156 for plain LR and ≈ 0.160 after isotonic, with AUC ≈ 0.80 either way. Isotonic did <em>not</em> help: logistic regression is already roughly calibrated, and 750 training rows is too few for isotonic to beat it. That's a realistic finding. Calibration helps most for over-confident models (boosted trees, SVMs) or after resampling. The reliability curve is also noisy with only 25 cases per bin, so don't over-read single bins.</p></div></details></div>
+
+<div class="tip"><strong>Before you close the notebook:</strong> add 3 flashcards to <code>flashcards.md</code>, for example: "Cost-optimal threshold formula? (t* = C_FP / (C_FP + C_FN))", "Random-classifier baseline for ROC-AUC vs PR-AUC?", "Micro vs macro vs weighted F1, and which one equals accuracy?"</div>
+
+<h2 id="interview">Interview questions</h2>
+<p>Answer each out loud in 60–90 seconds <em>before</em> opening the model answer.</p>
+
+<div class="q"><strong>1. Precision vs recall: which matters more for fraud detection? For email routing?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>It depends on the cost of each error, so I'd start by asking what a miss and a false alarm each cost. <strong>Fraud:</strong> a missed fraud is a direct financial loss, so recall usually leads, but precision can't collapse, because every alert costs analyst time and blocking a legitimate card annoys a customer. In practice it's "maximise recall subject to alert capacity", e.g. recall at the top 500 alerts a day, or recall at a precision floor. <strong>Email routing:</strong> a misrouted email bounces between teams and delays the customer, while an unrouted email just goes to a human triage queue. So for auto-routing I'd prioritise precision on what's auto-routed, use a confidence threshold, send low-confidence emails to a person, and track coverage (share auto-routed) as the second metric. The general answer is: translate both errors into cost or capacity, then choose the threshold, not the metric, by that.</p></div></details></div>
+
+<div class="q"><strong>2. ROC-AUC vs PR-AUC: when would you use each?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>ROC-AUC is the probability that a random positive is ranked above a random negative. It's threshold-free and doesn't change with prevalence, which makes it good for comparing rankers on roughly balanced data, and it's the standard in credit scoring (Gini = 2·AUC − 1). Its weakness is heavy imbalance: FPR divides by the huge number of negatives, so a 1% FPR on a million legit transactions is 10,000 false alarms, yet the ROC curve still looks great. PR-AUC (average precision) uses precision, so it exposes those false alarms and focuses on the positive class. Its random baseline is the prevalence, not 0.5, so I always quote it with the base rate. For fraud, AML or rare intents I'd lead with PR-AUC plus recall at a fixed alert budget; for a balanced-ish credit book I'd report AUC/Gini and PR-AUC together.</p></div></details></div>
+
+<div class="q"><strong>3. Macro vs weighted F1 for multi-class support tickets?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Macro F1 averages per-class F1 equally, so a rare class you're failing on drags it down. Weighted F1 weights each class by its support, so it reflects performance on the bulk of the volume and can hide weak rare classes. Micro F1 pools all counts and, for single-label problems, equals accuracy. For tickets, I'd report both: weighted (or micro) for "how much volume is handled correctly", and macro to show rare-class health, plus the per-class report. A big gap between weighted and macro is a red flag that rare intents are poor. If some rare classes matter a lot (complaints, fraud reports), I'd track their recall individually rather than rely on any average.</p></div></details></div>
+
+<div class="q"><strong>4. How would you choose the decision threshold for a credit default model?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Not 0.5 by default. First, make sure the probabilities are calibrated on the real default rate (check a reliability diagram and Brier score; recalibrate if I resampled or used class weights). Second, get the business costs: the loss on a defaulted loan (roughly LGD × exposure) versus the lost margin from rejecting a good customer. The expected-cost-optimal threshold is t* = C_FP / (C_FP + C_FN). Third, rather than trust the formula alone, sweep thresholds on validation or out-of-fold predictions and plot cost, approval rate and default rate among approved. Then present the trade-off to the business, because constraints like a target approval rate, risk appetite and fairness checks also matter. Finally, fix the threshold before touching the test set, and monitor approval and default rates by score band after launch.</p></div></details></div>
+
+<div class="q"><strong>5. What is calibration, and when does it matter?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>A model is calibrated if its predicted probabilities match observed frequencies: of the cases scored 0.3, about 30% are positive. I check it with a reliability diagram and the Brier score. It matters whenever the probability itself is used: PDs feeding expected loss and pricing, cost-based thresholds, combining model outputs, or confidence-based routing to humans. It matters less if I only rank, e.g. "review the top N alerts", since calibration doesn't change AUC. Fixes are Platt scaling (a 2-parameter sigmoid, good with little data) or isotonic regression (more flexible, needs more data), always fit on held-out data, e.g. via <code>CalibratedClassifierCV</code>. Common causes of miscalibration are boosting/SVMs, and resampling or class weighting, which shift probabilities towards the balanced rate.</p></div></details></div>
+
+<div class="q"><strong>6. (Your project) Artemis reports 80% precision and 80% recall. What exactly does that mean?</strong>
+<details><summary>What a strong answer covers</summary><div class="answer">
+<p>Use your real details, but a strong answer covers:</p>
+<ul>
+<li>The averaging: micro (then P = R = accuracy, and saying it is fine but say "accuracy"), macro or weighted, and why that choice.</li>
+<li>The number of classes and the class distribution, plus the best and worst per-class F1.</li>
+<li>The evaluation set: a held-out test set from a later time period ideally, and its size (so 80% has an implied uncertainty).</li>
+<li>The baseline it beat: majority class, rules, or the manual process.</li>
+<li>How low-confidence predictions are handled: a probability threshold, human fallback, and the resulting coverage.</li>
+</ul></div></details></div>
+
+<h2 id="quiz">Quiz</h2>
+<p>Write your answers in the notebook first. Then open the answers.</p>
+
+<div class="q"><span class="tag">Numerical</span> TP = 80, FP = 20, FN = 20, TN = 880. Compute accuracy, precision, recall, F1 and specificity.
+<details><summary>Answer</summary><div class="answer">Total = 1,000. Accuracy = (80 + 880)/1000 = <strong>0.96</strong>. Precision = 80/100 = <strong>0.80</strong>. Recall = 80/100 = <strong>0.80</strong>. F1 = 2·0.8·0.8/1.6 = <strong>0.80</strong>. Specificity = 880/900 ≈ <strong>0.978</strong>. Note that accuracy looks much better than precision/recall because 90% of cases are negative: an all-negative model would already score 0.90.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> What does AUC = 0.5 mean? What about AUC = 0.3?
+<details><summary>Answer</summary><div class="answer">AUC = 0.5 means a random positive is ranked above a random negative only half the time: the model ranks no better than chance (the diagonal ROC line). It doesn't necessarily mean "predicts 0.5 for everything"; it means the scores carry no ranking information. AUC = 0.3 means the ranking is systematically inverted, so 1 − score would give AUC 0.7. That usually signals a bug (flipped labels, wrong column from <code>predict_proba</code>).</div></details></div>
+
+<div class="q"><span class="tag">Code</span> Given <code>y_val</code> and probabilities <code>p_val</code>, find the threshold that maximises F1.
+<details><summary>Answer</summary><div class="answer">
+<pre><code>from sklearn.metrics import precision_recall_curve
+prec, rec, thr = precision_recall_curve(y_val, p_val)
+f1 = 2 * prec[:-1] * rec[:-1] / (prec[:-1] + rec[:-1] + 1e-12)
+best_t = thr[np.argmax(f1)]</code></pre>
+<code>precision_recall_curve</code> returns one more precision/recall value than thresholds (the final point P = 1, R = 0 has no threshold), so drop the last element. The small epsilon avoids 0/0. Do this on validation data, not the test set. Alternative: <code>TunedThresholdClassifierCV(model, scoring="f1")</code>.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> A fraud model has AUC 0.95 on data with 0.2% fraud, yet operations complains about too many alerts. Explain.
+<details><summary>Answer</summary><div class="answer">AUC is computed from TPR and FPR, and FPR divides by the huge number of legitimate transactions. Per 1,000,000 transactions (2,000 fraud, 998,000 legit), operating at 80% recall with a 5% FPR gives TP = 1,600 and FP = 0.05 × 998,000 = 49,900, so precision = 1,600/51,500 ≈ <strong>3.1%</strong>: about 31 false alerts per real fraud. Even at 1% FPR there are 9,980 false alerts (precision ≈ 13.8%). The ROC curve looks excellent because the FPRs are small, but the absolute numbers swamp the team. Fixes: evaluate with PR-AUC and precision/recall at the team's alert capacity; set the threshold from capacity or costs; add features that separate the highest-scoring legit cases; consider a second-stage model or rules to triage alerts.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> A missed default costs ₹5,000 and a wrongly rejected good customer costs ₹100. With calibrated probabilities, what threshold minimises expected cost? What if the false-positive cost is ₹1,000?
+<details><summary>Answer</summary><div class="answer">Flag when p·C_FN &gt; (1 − p)·C_FP, i.e. p &gt; C_FP/(C_FP + C_FN). With ₹100 and ₹5,000: t* = 100/5,100 ≈ <strong>0.0196</strong> (reject anyone above a ~2% default probability). With ₹1,000: t* = 1,000/6,000 ≈ <strong>0.167</strong>. The 10× change in one cost moves the threshold by almost 10×, which is why cost assumptions must be agreed with the business and tested for sensitivity.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Precision = 0.8 and recall = 0.5. Compute F1, F2 and F0.5.
+<details><summary>Answer</summary><div class="answer">Fβ = (1 + β²)PR / (β²P + R). PR = 0.4. F1 = 2·0.4/1.3 ≈ <strong>0.615</strong>. F2 = 5·0.4/(3.2 + 0.5) = 2/3.7 ≈ <strong>0.541</strong>. F0.5 = 1.25·0.4/(0.2 + 0.5) = 0.5/0.7 ≈ <strong>0.714</strong>. F2 weights recall more, so the low recall pulls it down; F0.5 weights precision more, so it's higher.</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> Scores and labels: (0.9, 1), (0.8, 1), (0.7, 1), (0.6, 0), (0.55, 1), (0.4, 0), (0.3, 0), (0.2, 0). Compute ROC-AUC and average precision.
+<details><summary>Answer</summary><div class="answer">4 positives × 4 negatives = 16 pairs. Only one pair is mis-ordered (positive 0.55 below negative 0.6), so AUC = 15/16 = <strong>0.9375</strong>. AP: walking down the ranking, precision at each positive is 1/1, 2/2, 3/3, 4/5 = 0.8. Each positive adds 0.25 recall, so AP = 0.25 × (1 + 1 + 1 + 0.8) = <strong>0.95</strong>.</div></details></div>
+
+<div class="q"><span class="tag">Scenario</span> Your ticket classifier reports weighted F1 = 0.92 and macro F1 = 0.73. What do you conclude, and what do you look at next?
+<details><summary>Answer</summary><div class="answer">The big gap means the large classes are handled well but at least one small class is poor: weighted F1 is dominated by big classes, while macro gives each class equal weight. Next: open <code>classification_report</code> and the confusion matrix to find which rare classes fail and what they're confused with (often a large "catch-all" class). Then decide whether those classes matter (complaints, fraud reports usually do), and consider more labelled data, class weights, merging truly indistinguishable labels, or routing low-confidence predictions for those classes to humans.</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> You oversampled defaulters to 50/50 to train a PD model. Can you use its predicted probabilities directly for expected-loss calculations?
+<details><summary>Answer</summary><div class="answer">No. The model learned a world where defaults are 50%, so its probabilities are inflated relative to the true default rate (say 3%). Ranking (AUC) may be fine, but PDs are miscalibrated. Recalibrate on a held-out sample with the true class mix (Platt or isotonic via <code>CalibratedClassifierCV</code>), or apply a prior-shift correction to the odds, then verify with a reliability diagram and by comparing mean predicted PD to the observed default rate.</div></details></div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://scikit-learn.org/stable/modules/model_evaluation.html">scikit-learn: Metrics and scoring</a> <span class="src">(read "Classification metrics": confusion matrix, precision/recall/F, ROC, averaging)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/calibration.html">scikit-learn: Probability calibration</a> <span class="src">(calibration curves, sigmoid vs isotonic, and the "Usage" section on CalibratedClassifierCV)</span></li>
+<li><a href="https://scikit-learn.org/stable/modules/classification_threshold.html">scikit-learn: Tuning the decision threshold</a> <span class="src">(TunedThresholdClassifierCV and cost-sensitive scoring)</span></li>
+<li><a href="https://developers.google.com/machine-learning/crash-course/classification/roc-and-auc">Google ML Crash Course: ROC and AUC</a> <span class="src">(the interactive threshold widgets; also the preceding page on accuracy, precision, recall)</span></li>
+<li><a href="https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0118432">Saito &amp; Rehmsmeier (2015): The precision-recall plot is more informative than the ROC plot on imbalanced datasets</a> <span class="src">(Introduction and Figures 1–4; the core argument of section 5)</span></li>
+<li><a href="https://en.wikipedia.org/wiki/Precision_and_recall">Wikipedia: Precision and recall</a> <span class="src">(the big confusion-matrix table of every derived metric, useful as a reference)</span></li>
+</ul>
+
+<div class="pager"><a href="day-18.html">← Day 18: Logistic regression</a><a href="day-20.html">Day 20: Cross-validation, tuning &amp; pipelines →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 19 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>

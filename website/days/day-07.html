@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 7 · Week 1 review + SQL basics</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<header class="topbar"><div class="wrap">
+  <a class="brand" href="../index.html">AI/ML 90-Day Plan</a>
+  <nav><a href="../index.html">Home</a><a href="../pages/projects.html">Projects</a><a href="../pages/interview-bank.html">Interview bank</a><a href="day-08.html">Day 8 →</a></nav>
+</div></header>
+
+<main class="wrap">
+<p class="kicker">Phase 1 · Math foundations · Week 1</p>
+<h1>Day 7: Week 1 review + SQL basics</h1>
+<div class="daymeta"><span class="pill">2 hours</span><span class="pill">Review day</span><span class="pill">SQL: GROUP BY, HAVING, CASE, anti-joins</span></div>
+<label class="done-toggle"><input type="checkbox" data-day-toggle="7"> Mark Day 7 as done</label>
+
+<div class="card toc">
+<strong>Today's path</strong>
+<ol>
+<li><a href="#plan">Plan for the 2 hours</a></li>
+<li><a href="#recall">Mixed recall quiz: Days 1–6 + SQL (12 questions)</a></li>
+<li><a href="#explain">Explain out loud (with model answers)</a></li>
+<li><a href="#sql">SQL basics: setup, a 10-minute primer, and 8 problems</a></li>
+<li><a href="#interview">Interview question: the 2-minute teach-back</a></li>
+<li><a href="#log">Flashcards and weak-spot log</a></li>
+<li><a href="#more">Go deeper (optional)</a></li>
+</ol>
+</div>
+
+<h2 id="plan">Plan for the 2 hours</h2>
+<div class="table-wrap"><table>
+<tr><th>Time</th><th>What</th></tr>
+<tr><td>30 min</td><td>Mixed recall quiz (Days 1–6, plus 2 SQL questions). Closed book. Write every answer before opening any.</td></tr>
+<tr><td>30 min</td><td>Explain out loud: dot product, eigenvectors, gradient descent, and the linear-regression teach-back. Record yourself on your phone if you can.</td></tr>
+<tr><td>45 min</td><td>SQL: set up the SQLite database, skim the primer, solve the 8 problems</td></tr>
+<tr><td>15 min</td><td>Flashcards and weak-spot log</td></tr>
+</table></div>
+
+<div class="card"><strong>By the end of today you can:</strong>
+<ul>
+<li>Recall the key formulas of Week 1 without notes and say where each is used in ML.</li>
+<li>Explain how linear algebra, calculus, and gradient descent combine to train a linear regression, in 2 minutes.</li>
+<li>Write SELECT / WHERE / ORDER BY, GROUP BY + HAVING, COUNT DISTINCT, CASE WHEN, and NOT EXISTS queries on a transactions table.</li>
+<li>Name your 3 weakest topics from this week and plan when to revisit them.</li>
+</ul></div>
+
+<h2 id="recall">Mixed recall quiz (30 min)</h2>
+<p>Closed book. Write your answer to all 12 first, then open the answers and mark each ✓ / ✗. Every ✗ goes into the weak-spot log at the end.</p>
+
+<div class="q"><span class="tag">Numerical</span> 1. What is the cosine similarity between [1, 0] and [1, 1]? What's the angle?
+<details><summary>Answer</summary><div class="answer">Dot product = 1. Norms: 1 and √2. cos = 1/√2 ≈ <strong>0.707</strong>, angle = <strong>45°</strong>. (Day 1)</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 2. Two unit vectors have cosine 0.8. What's their squared Euclidean distance?
+<details><summary>Answer</summary><div class="answer">For unit vectors, ‖a − b‖² = 2 − 2cos θ = 2 − 1.6 = <strong>0.4</strong>. That's why ranking by cosine and by Euclidean distance agree after normalization. (Day 1)</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 3. A batch of 64 inputs with 256 features goes through a layer with W of shape (256, 10) and bias (10,). What's the output shape, and how many parameters does the layer have?
+<details><summary>Answer</summary><div class="answer">(64, 256) @ (256, 10) + (10,) → <strong>(64, 10)</strong>. Parameters: 256 × 10 + 10 = <strong>2,570</strong>. (Day 2)</div></details></div>
+
+<div class="q"><span class="tag">Code</span> 4. <code>preds</code> has shape (100, 1) and <code>y</code> has shape (100,). What does <code>np.mean((preds - y)**2)</code> compute, and how do you fix it?
+<details><summary>Answer</summary><div class="answer">Broadcasting makes <code>preds - y</code> shape (100, 100): every prediction minus every label. The "MSE" is the mean of 10,000 pairwise squared differences, which is meaningless, and no error is raised. Fix: <code>preds.ravel() - y</code> (or <code>preds.squeeze(-1)</code>). (Day 2)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> 5. Is [[4, 2], [2, 1]] invertible? Why or why not? What does this mean if it were XᵀX in a regression?
+<details><summary>Answer</summary><div class="answer">No. det = 4·1 − 2·2 = <strong>0</strong>; the second column is half the first, so rank = 1. As XᵀX, it means the two features are perfectly collinear: the coefficients aren't unique, and the normal equation fails. Fix by dropping one feature, or use ridge or <code>lstsq</code>. (Day 3)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> 6. Write the normal equation and say in one sentence what the residual is perpendicular to.
+<details><summary>Answer</summary><div class="answer">θ = (XᵀX)⁻¹Xᵀy, from setting the gradient −2Xᵀ(y − Xθ) to zero. The residual y − Xθ is <strong>perpendicular to every column of X</strong> (Xᵀr = 0): the fitted values are the projection of y onto the column space of X. With an intercept column, this also means the residuals sum to zero. (Day 3)</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 7. A covariance matrix has eigenvalues 6, 3, and 1. What fraction of the variance do the first two principal components explain?
+<details><summary>Answer</summary><div class="answer">(6 + 3) / (6 + 3 + 1) = 9/10 = <strong>90%</strong>. PC1 alone: 60%. (Day 4)</div></details></div>
+
+<div class="q"><span class="tag">Concept</span> 8. Why do PCA implementations use SVD instead of explicitly forming the covariance matrix?
+<details><summary>Answer</summary><div class="answer">Forming XᵀX squares the condition number and loses precision. SVD works directly on the centered X, is numerically stable, and has fast truncated/randomized versions for the top k components. The PCs are the right singular vectors V, and the eigenvalues are σᵢ²/(n − 1). (Day 4)</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 9. For sigmoid output p = 0.9 and label y = 0, what's the gradient of the log loss with respect to the logit z? And what's σ'(z) at that point?
+<details><summary>Answer</summary><div class="answer">dL/dz = p − y = <strong>0.9</strong>. σ'(z) = p(1 − p) = 0.9 × 0.1 = <strong>0.09</strong>. With MSE instead, the gradient would be 2(0.9)(0.09) = 0.162, much smaller, which is why log loss learns faster from confident mistakes. (Day 5)</div></details></div>
+
+<div class="q"><span class="tag">Numerical</span> 10. f(w) = w², w₀ = 5. Do two gradient-descent steps with η = 0.25. Then: what's the largest η that still converges?
+<details><summary>Answer</summary><div class="answer">f'(w) = 2w, so w ← w − 0.25·2w = 0.5w. w₁ = <strong>2.5</strong>, w₂ = <strong>1.25</strong>. In general w ← (1 − 2η)w, which converges iff |1 − 2η| &lt; 1 ⇒ <strong>η &lt; 1</strong> (η = 1 oscillates between 5 and −5). Matches η &lt; 2/curvature with curvature 2. (Day 6)</div></details></div>
+
+<div class="q"><span class="tag">SQL</span> 11. What's the difference between WHERE and HAVING? Give an example where you need HAVING.
+<details><summary>Answer</summary><div class="answer">WHERE filters <em>rows</em> before grouping; it can't use aggregates. HAVING filters <em>groups</em> after GROUP BY; it can use aggregates. Example: "customers with more than 5 transactions" needs <code>GROUP BY user_id HAVING COUNT(*) &gt; 5</code>. Put conditions that don't need aggregates in WHERE: it's clearer and lets the database discard rows early.</div></details></div>
+
+<div class="q"><span class="tag">SQL</span> 12. In a column <code>merchant</code> with some NULLs, what's the difference between COUNT(*), COUNT(merchant), and COUNT(DISTINCT merchant)?
+<details><summary>Answer</summary><div class="answer">COUNT(*) counts all rows, including those with NULL merchant. COUNT(merchant) counts rows where merchant is not NULL. COUNT(DISTINCT merchant) counts unique non-NULL merchant values. Most aggregates (SUM, AVG, COUNT(col)) ignore NULLs, so AVG(x) is not the same as SUM(x)/COUNT(*) when x has NULLs.</div></details></div>
+
+<h2 id="explain">Explain out loud (30 min)</h2>
+<p>For each prompt: set a 90-second timer, explain it out loud as if to an interviewer, <em>then</em> open the model answer and note what you missed.</p>
+
+<div class="q"><strong>A. What is a dot product, and why does it show up everywhere in ML?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Algebraically, it's the sum of element-wise products. Geometrically it's ‖a‖‖b‖cos θ, so it combines how long the vectors are and how aligned they are: positive if they point the same way, zero if perpendicular, negative if opposite. It shows up everywhere because a linear model's prediction is w·x + b, every neuron computes a dot product before its activation, a matrix multiplication is a grid of dot products, attention scores are dot products of queries and keys, and vector search ranks documents by dot product or cosine with the query. If vectors are L2-normalized, the dot product equals cosine similarity, which is why vector databases normalize embeddings and use inner product.</p></div></details></div>
+
+<div class="q"><strong>B. What are eigenvectors, and how do they give us PCA?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>An eigenvector of a matrix is a direction the matrix only stretches, never rotates: Av = λv, where λ is the stretch factor. A covariance matrix is symmetric, so its eigenvectors are perpendicular and its eigenvalues are real and non-negative. PCA wants the unit direction u that maximizes the variance of the projected data, which is uᵀΣu. The solution satisfies Σu = λu, so the best directions are the eigenvectors, and the variance along each one is its eigenvalue. Sort by eigenvalue, keep the top k, project. Explained variance ratio is λᵢ over the sum. In practice we compute it with SVD of the centered data for numerical stability, we standardize first if units differ, and we remember that high variance isn't necessarily predictive.</p></div></details></div>
+
+<div class="q"><strong>C. Walk me through gradient descent, including what can go wrong.</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>Start with some weights, compute the loss and its gradient, then update w ← w − η∇L, and repeat until a stopping criterion. The gradient points uphill, so its negative is the steepest downhill direction. The learning rate sets the step size. Too small and convergence is slow; too large and you overshoot, oscillate, or diverge. For a quadratic loss the condition is η &lt; 2 divided by the largest curvature, which is why unscaled features (large curvature in one direction) force a tiny learning rate and cause zig-zagging. For convex losses like linear regression with MSE or logistic regression with log loss, GD reaches the global minimum. For neural nets it's non-convex, with saddle points and plateaus, but mini-batch noise and momentum help. In practice I use mini-batches, a learning-rate schedule, and early stopping on a validation set.</p></div></details></div>
+
+<div class="q"><strong>D. (The teach-back, 2 minutes, no notes.) How do linear algebra, calculus, and gradient descent combine to train a linear regression?</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p><strong>Linear algebra sets up the problem.</strong> Stack the data as X, an n×d matrix with a column of ones for the intercept, and the targets as y. A single matmul, Xw, gives predictions for every row at once, because each prediction is the dot product of a row with the weights.</p>
+<p><strong>The loss measures error.</strong> Mean squared error, L(w) = (1/n)‖Xw − y‖². It's a convex bowl in w, because its Hessian (2/n)XᵀX is positive semi-definite, so there's a single global minimum.</p>
+<p><strong>Calculus gives the direction.</strong> By the chain rule, the gradient is (2/n)Xᵀ(Xw − y): each example's error, sent back to each weight through the feature values that produced it.</p>
+<p><strong>Two ways to find the minimum.</strong> Set the gradient to zero, which gives the normal equation XᵀXw = Xᵀy, solvable in closed form (in practice via QR/SVD), but it costs O(d³) and breaks with collinear features. Or use gradient descent: repeatedly step w ← w − η times the gradient, with η below 2 over the largest eigenvalue of the Hessian, ideally on standardized features, using mini-batches for large n and early stopping on a validation set. Both reach the same answer for this convex problem. Gradient descent matters because it scales and generalizes to models with no closed form, like logistic regression and neural networks.</p></div></details></div>
+
+<h2 id="sql">SQL basics (45 min)</h2>
+
+<h3>Setup: a SQLite database in Python (5 min)</h3>
+<p>SQLite ships with Python, so there's nothing to install. Save the script below as <code>week01/day07_sql.py</code> (or paste it into a notebook). It creates two tables: <code>customers</code> and <code>transactions</code>. The data is small enough to check every answer by eye. "Today" in all problems is <strong>2026-03-31</strong>, hard-coded so that the answers don't change when you run them.</p>
+<pre><code>import sqlite3
+import pandas as pd
+
+SCHEMA = """
+CREATE TABLE customers (
+  user_id     INTEGER PRIMARY KEY,
+  name        TEXT,
+  signup_date TEXT
+);
+INSERT INTO customers VALUES
+ (1,'Asha','2025-11-02'),(2,'Ben','2025-12-15'),(3,'Chen','2026-01-10'),
+ (4,'Dara','2026-01-20'),(5,'Eli','2026-02-01'),(6,'Fatima','2026-03-05');
+
+CREATE TABLE transactions (
+  txn_id    INTEGER PRIMARY KEY,
+  user_id   INTEGER,
+  ts        TEXT,     -- 'YYYY-MM-DD HH:MM:SS'
+  amount    REAL,
+  merchant  TEXT,
+  category  TEXT,
+  is_fraud  INTEGER   -- 0 or 1
+);
+INSERT INTO transactions VALUES
+ (1, 1,'2026-02-03 09:15:00',  45.00,'FreshMart','grocery',0),
+ (2, 1,'2026-02-10 18:40:00', 120.00,'FlyHigh','travel',0),
+ (3, 1,'2026-02-21 12:05:00',  32.50,'FreshMart','grocery',0),
+ (4, 1,'2026-03-02 08:30:00',  15.00,'CafeBean','dining',0),
+ (5, 1,'2026-03-18 20:10:00', 640.00,'GadgetHub','electronics',0),
+ (6, 1,'2026-03-25 13:45:00',  55.00,'FreshMart','grocery',0),
+ (7, 1,'2026-03-29 19:00:00',  22.00,'CafeBean','dining',0),
+ (8, 2,'2026-02-14 21:00:00',  80.00,'Bistro9','dining',0),
+ (9, 2,'2026-02-14 21:00:00',  80.00,'Bistro9','dining',0),
+ (10,2,'2026-02-15 02:13:00',1500.00,'GadgetHub','electronics',1),
+ (11,2,'2026-02-15 02:20:00',1450.00,'GadgetHub','electronics',1),
+ (12,2,'2026-02-27 10:00:00',  60.00,'FreshMart','grocery',0),
+ (13,3,'2026-03-01 11:00:00', 210.00,'FlyHigh','travel',0),
+ (14,3,'2026-03-20 03:30:00', 980.00,'LuxWatch','electronics',1),
+ (15,3,'2026-03-21 09:00:00',  12.00,'CafeBean','dining',0),
+ (16,3,'2026-03-24 14:00:00',  40.00,'FreshMart','grocery',0),
+ (17,3,'2026-03-27 16:20:00',  75.00,'Bistro9','dining',0),
+ (18,3,'2026-03-30 10:10:00', 300.00,'FlyHigh','travel',0),
+ (19,3,'2026-03-30 17:45:00',  18.00,'CafeBean','dining',0),
+ (20,4,'2026-01-25 12:00:00',  95.00,'FreshMart','grocery',0),
+ (21,4,'2026-02-02 15:30:00', 450.00,'FlyHigh','travel',0),
+ (22,5,'2026-03-19 08:00:00',  25.00,'CafeBean','dining',0),
+ (23,5,'2026-03-22 13:00:00', 700.00,'FlyHigh','travel',1),
+ (24,5,'2026-03-22 13:00:00', 700.00,'FlyHigh','travel',1),
+ (25,5,'2026-03-28 19:30:00',  64.00,'FreshMart','grocery',0);
+"""
+
+con = sqlite3.connect(":memory:")
+con.executescript(SCHEMA)
+
+def q(sql):
+    return pd.read_sql_query(sql, con)
+
+print(q("SELECT COUNT(*) AS n_txn, COUNT(DISTINCT user_id) AS n_users FROM transactions"))
+# expect: 25 transactions, 5 users (Fatima, user 6, has none)</code></pre>
+<div class="note">The source plan names the table <code>transactions(user_id, ts, amount, merchant, is_fraud)</code>. Two columns are added here so every problem is answerable: <code>category</code> (problem 4 asks for fraud rate by merchant category) and a separate <code>customers</code> table (problem 5 needs customers who have <em>no</em> transactions, which can't be found in the transactions table alone). The interview bank says "customer_id"; it's <code>user_id</code> here. Same thing.</div>
+
+<h3>A 10-minute primer: how a SELECT runs</h3>
+<p>You write clauses in one order, but the database <em>evaluates</em> them in another. Knowing the logical order explains most beginner errors (like "why can't I use my column alias in WHERE?").</p>
+<div class="formula">Written order:    SELECT … FROM … WHERE … GROUP BY … HAVING … ORDER BY … LIMIT
+Logical order:    FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT</div>
+<ul>
+<li><strong>FROM / JOIN</strong>: which rows exist.</li>
+<li><strong>WHERE</strong>: drop rows (no aggregates allowed; they don't exist yet).</li>
+<li><strong>GROUP BY</strong>: collapse rows into one row per group. After this, every selected column must be either a grouping column or an aggregate (COUNT, SUM, AVG, MIN, MAX).</li>
+<li><strong>HAVING</strong>: drop groups, using aggregates.</li>
+<li><strong>SELECT</strong>: compute output columns, including CASE expressions and aliases.</li>
+<li><strong>ORDER BY / LIMIT</strong>: sort and cut. ORDER BY can use aliases because SELECT has already run.</li>
+</ul>
+<p><strong>CASE WHEN</strong> is SQL's if/else. Conditions are checked top to bottom and the first true one wins:</p>
+<pre><code>CASE WHEN amount &lt; 50  THEN 'small'
+     WHEN amount &lt; 500 THEN 'medium'     -- only reached if amount &gt;= 50
+     ELSE 'large' END</code></pre>
+<p><strong>NULL</strong> means "unknown". Any comparison with NULL (even <code>NULL = NULL</code>) is unknown, not true, so test with <code>IS NULL</code> / <code>IS NOT NULL</code>. Aggregates other than COUNT(*) skip NULLs.</p>
+<p><strong>SQLite dates</strong> are stored as text in ISO format ('YYYY-MM-DD HH:MM:SS'), which sorts correctly as strings. Useful functions: <code>date(ts)</code> (just the day), <code>strftime('%Y-%m', ts)</code> (year-month), <code>date('2026-03-31', '-14 days')</code> (date arithmetic). Other databases differ (Postgres: <code>DATE_TRUNC('month', ts)</code>, <code>ts - INTERVAL '14 days'</code>), so in interviews say which dialect you're using.</p>
+<div class="tip"><strong>Integer division trap:</strong> in SQLite (and Postgres, SQL Server), <code>SUM(is_fraud) / COUNT(*)</code> with integer columns gives integer division: 3/4 = 0. Multiply by <code>100.0</code> or <code>1.0</code> first, or CAST to a decimal type.</div>
+
+<h3>The 8 problems</h3>
+<p>Write each query yourself first. Run it, compare with the expected output, then open the solution.</p>
+
+<div class="card"><h4>Problem 1: Totals per customer, only active customers</h4>
+<p>For each customer with <strong>more than 5</strong> transactions, show the number of transactions, the total amount, and the average amount (rounded to 2 decimals). Sort by total, highest first.</p>
+<p>Expected output:</p>
+<pre><code>user_id  n_txn  total_amount  avg_amount
+3        7      1635.0        233.57
+1        7      929.5         132.79</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>SELECT user_id,
+       COUNT(*)              AS n_txn,
+       ROUND(SUM(amount), 2) AS total_amount,
+       ROUND(AVG(amount), 2) AS avg_amount
+FROM transactions
+GROUP BY user_id
+HAVING COUNT(*) &gt; 5
+ORDER BY total_amount DESC;</code></pre>
+<p>The filter is on a per-customer count, which only exists after grouping, so it goes in HAVING, not WHERE. Ben (user 2) has exactly 5 and is excluded because the condition is "more than 5". Interviewers check boundary handling like this. The free LeetCode problem <a href="https://leetcode.com/problems/duplicate-emails/">Duplicate Emails</a> uses the same GROUP BY + HAVING pattern.</p></div></details></div>
+
+<div class="card"><h4>Problem 2: Distinct merchants per customer per month</h4>
+<p>For each customer and month (format 'YYYY-MM'), count the distinct merchants they used. Sort by customer, then month.</p>
+<p>Expected output:</p>
+<pre><code>user_id  month    n_merchants
+1        2026-02  2
+1        2026-03  3
+2        2026-02  3
+3        2026-03  5
+4        2026-01  1
+4        2026-02  1
+5        2026-03  3</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>SELECT user_id,
+       strftime('%Y-%m', ts)     AS month,
+       COUNT(DISTINCT merchant)  AS n_merchants
+FROM transactions
+GROUP BY user_id, month
+ORDER BY user_id, month;</code></pre>
+<p>Grouping by two columns gives one row per (customer, month) combination. Check user 1 in February: FreshMart, FlyHigh, FreshMart → 2 distinct. Plain <code>COUNT(merchant)</code> would give 3. (SQLite allows the alias <code>month</code> in GROUP BY; in strict dialects repeat the expression.) In a fraud model, "distinct merchants this month" is a typical velocity feature.</p></div></details></div>
+
+<div class="card"><h4>Problem 3: Label transactions small / medium / large</h4>
+<p>Label each transaction: <strong>small</strong> if amount &lt; 50, <strong>medium</strong> if 50 ≤ amount &lt; 500, <strong>large</strong> if ≥ 500. Then (second query) count transactions per label.</p>
+<p>Expected output (first 6 rows of the first query, then the counts):</p>
+<pre><code>txn_id  amount  size_bucket        size_bucket  n
+1       45.0    small              medium       11
+2       120.0   medium             small        8
+3       32.5    small              large        6
+4       15.0    small
+5       640.0   large
+6       55.0    medium</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>SELECT txn_id, amount,
+       CASE WHEN amount &lt; 50  THEN 'small'
+            WHEN amount &lt; 500 THEN 'medium'
+            ELSE 'large' END AS size_bucket
+FROM transactions
+ORDER BY txn_id;
+
+SELECT CASE WHEN amount &lt; 50  THEN 'small'
+            WHEN amount &lt; 500 THEN 'medium'
+            ELSE 'large' END AS size_bucket,
+       COUNT(*) AS n
+FROM transactions
+GROUP BY size_bucket
+ORDER BY n DESC;</code></pre>
+<p>Because CASE stops at the first true branch, the second condition doesn't need <code>amount &gt;= 50 AND</code>. Watch the boundaries: 50 is medium, 500 is large. A NULL amount would fall through to ELSE and be labelled 'large', so in real data add <code>WHEN amount IS NULL THEN 'unknown'</code> first.</p></div></details></div>
+
+<div class="card"><h4>Problem 4: Fraud rate by category</h4>
+<p>For each category, show the number of transactions, the number of fraudulent ones, and the fraud rate as a percentage with 1 decimal. Sort by fraud rate, highest first.</p>
+<p>Expected output:</p>
+<pre><code>category     n_txn  n_fraud  fraud_rate_pct
+electronics  4      3        75.0
+travel       6      2        33.3
+grocery      7      0        0.0
+dining       8      0        0.0</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>SELECT category,
+       COUNT(*)                                      AS n_txn,
+       SUM(is_fraud)                                 AS n_fraud,
+       ROUND(100.0 * SUM(is_fraud) / COUNT(*), 1)    AS fraud_rate_pct
+FROM transactions
+GROUP BY category
+ORDER BY fraud_rate_pct DESC;</code></pre>
+<p>Since is_fraud is 0/1, <code>SUM(is_fraud)</code> counts frauds and <code>AVG(is_fraud)</code> is the rate directly: <code>ROUND(100.0 * AVG(is_fraud), 1)</code> works too. The <code>100.0</code> avoids integer division (3/4 would be 0). In an interview, add: "with only 4 electronics transactions, 75% is a very noisy estimate; I'd show the count next to the rate, or add a minimum-volume filter like HAVING COUNT(*) &gt;= 30."</p></div></details></div>
+
+<div class="card"><h4>Problem 5: Customers with no transactions in the last 30 days</h4>
+<p>With "today" = 2026-03-31, list customers (from <code>customers</code>) who have no transactions on or after 2026-03-01 (30 days earlier). Include customers who have never transacted. Write it two ways: <code>NOT EXISTS</code> and <code>LEFT JOIN … IS NULL</code>.</p>
+<p>Expected output:</p>
+<pre><code>user_id  name
+2        Ben
+4        Dara
+6        Fatima</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>-- Version A: NOT EXISTS (anti-join)
+SELECT c.user_id, c.name
+FROM customers c
+WHERE NOT EXISTS (
+    SELECT 1 FROM transactions t
+    WHERE t.user_id = c.user_id
+      AND t.ts &gt;= datetime('2026-03-31', '-30 days')     -- '2026-03-01 00:00:00'
+);
+
+-- Version B: LEFT JOIN, keep rows with no match
+SELECT c.user_id, c.name
+FROM customers c
+LEFT JOIN transactions t
+       ON t.user_id = c.user_id
+      AND t.ts &gt;= datetime('2026-03-31', '-30 days')
+WHERE t.txn_id IS NULL;</code></pre>
+<p>Ben's last transaction was Feb 27 and Dara's Feb 2; Fatima has none at all. Chen's transaction at 2026-03-01 11:00 counts as recent. Two traps: (1) in version B the date condition must be in the <strong>ON</strong> clause. If you put it in WHERE, the unmatched rows (with NULL ts) are filtered out, which turns it back into an inner join and loses Fatima. (2) <code>NOT IN (SELECT user_id …)</code> also works here, but returns nothing if the subquery yields any NULL user_id; NOT EXISTS is safer. Classic equivalent: LeetCode <a href="https://leetcode.com/problems/customers-who-never-order/">Customers Who Never Order</a>. This is how churn labels ("inactive 30 days") are built.</p></div></details></div>
+
+<div class="card"><h4>Problem 6: The second-highest transaction amount</h4>
+<p>Return the second-highest <em>distinct</em> amount across all transactions. It should return NULL (not an empty result) if there's no second value.</p>
+<p>Expected output:</p>
+<pre><code>second_highest
+1450.0</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>-- Version A: MAX below the MAX (returns NULL automatically if none)
+SELECT MAX(amount) AS second_highest
+FROM transactions
+WHERE amount &lt; (SELECT MAX(amount) FROM transactions);
+
+-- Version B: DISTINCT + LIMIT/OFFSET, wrapped so an empty result becomes NULL
+SELECT (SELECT DISTINCT amount FROM transactions
+        ORDER BY amount DESC LIMIT 1 OFFSET 1) AS second_highest;</code></pre>
+<p>The highest is 1500 (txn 10), the second is 1450. DISTINCT matters when there are ties: without it, two rows of 1500 would make "second" also 1500. Wrapping in an outer SELECT turns "no rows" into a NULL row, which is what LeetCode's <a href="https://leetcode.com/problems/second-highest-salary/">Second Highest Salary</a> requires. For the N-th highest per group, you'll use DENSE_RANK() in Week 3.</p></div></details></div>
+
+<div class="card"><h4>Problem 7: Daily count and amount for the last 14 days</h4>
+<p>For the 14 days ending 2026-03-31 (i.e., 2026-03-18 through 2026-03-31 inclusive), show each day's transaction count and total amount, sorted by date.</p>
+<p>Expected output:</p>
+<pre><code>day         n_txn  total_amount
+2026-03-18  1      640.0
+2026-03-19  1      25.0
+2026-03-20  1      980.0
+2026-03-21  1      12.0
+2026-03-22  2      1400.0
+2026-03-24  1      40.0
+2026-03-25  1      55.0
+2026-03-27  1      75.0
+2026-03-28  1      64.0
+2026-03-29  1      22.0
+2026-03-30  2      318.0</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>SELECT date(ts)              AS day,
+       COUNT(*)              AS n_txn,
+       ROUND(SUM(amount), 2) AS total_amount
+FROM transactions
+WHERE date(ts) &gt;  date('2026-03-31', '-14 days')    -- after 2026-03-17
+  AND date(ts) &lt;= '2026-03-31'
+GROUP BY day
+ORDER BY day;</code></pre>
+<p>Count the window carefully: 03-18 to 03-31 inclusive is 14 days. Notice days with zero transactions (03-23, 03-26, 03-31) are <em>missing</em>, not shown as 0. For a dashboard or a time-series feature you'd generate a calendar of all 14 dates (a recursive CTE in SQLite, <code>generate_series</code> in Postgres) and LEFT JOIN the counts onto it with <code>COALESCE(n_txn, 0)</code>. Interviewers love that follow-up. Also, <code>date(ts)</code> on the column prevents index use on <code>ts</code>; on a big table, write <code>ts &gt;= '2026-03-18' AND ts &lt; '2026-04-01'</code> instead.</p></div></details></div>
+
+<div class="card"><h4>Problem 8: Find duplicate rows</h4>
+<p>Find (user_id, ts, amount) combinations that appear more than once, with how many copies. Then list the full duplicate rows.</p>
+<p>Expected output:</p>
+<pre><code>user_id  ts                   amount  n_copies
+2        2026-02-14 21:00:00  80.0    2
+5        2026-03-22 13:00:00  700.0   2
+
+txn_id  user_id  ts                   amount  merchant  category  is_fraud
+8       2        2026-02-14 21:00:00  80.0    Bistro9   dining    0
+9       2        2026-02-14 21:00:00  80.0    Bistro9   dining    0
+23      5        2026-03-22 13:00:00  700.0   FlyHigh   travel    1
+24      5        2026-03-22 13:00:00  700.0   FlyHigh   travel    1</code></pre>
+<details><summary>Show solution</summary><div class="answer">
+<pre><code>SELECT user_id, ts, amount, COUNT(*) AS n_copies
+FROM transactions
+GROUP BY user_id, ts, amount
+HAVING COUNT(*) &gt; 1;
+
+SELECT t.*
+FROM transactions t
+JOIN (SELECT user_id, ts, amount
+      FROM transactions
+      GROUP BY user_id, ts, amount
+      HAVING COUNT(*) &gt; 1) d
+  USING (user_id, ts, amount)
+ORDER BY t.txn_id;</code></pre>
+<p>To <em>keep one</em> copy and delete the rest: <code>DELETE FROM transactions WHERE txn_id NOT IN (SELECT MIN(txn_id) FROM transactions GROUP BY user_id, ts, amount);</code>. In an interview, ask whether these are true duplicates (an ingestion bug, double-counting revenue and fraud labels) or legitimate repeats (two identical coffees). That's a data-quality question with direct model impact: duplicated fraud rows inflate the fraud rate and can leak across a train/test split. Classic equivalent: LeetCode <a href="https://leetcode.com/problems/duplicate-emails/">Duplicate Emails</a>.</p></div></details></div>
+
+<div class="warn"><strong>Interview trap / project connection (Invoice Quality PySpark, Artemis).</strong> Every SQL pattern above has a PySpark/pandas twin: GROUP BY + HAVING ↔ <code>groupBy().agg().filter()</code>; anti-join ↔ <code>join(how="left_anti")</code>; duplicates ↔ <code>dropDuplicates([...])</code>. If your data-engineering work included de-duplication or quality checks, expect "how did you define a duplicate, and how did you verify you didn't drop legitimate rows?" A strong answer names the key columns, the time tolerance, and how you checked counts before and after.</div>
+
+<h2 id="interview">Interview question: the 2-minute teach-back</h2>
+<p>This is today's interview question from the plan. Set a 2-minute timer and answer with no notes: <strong>"Explain how linear algebra, calculus, and gradient descent combine to train a linear regression."</strong> Then compare with model answer D in the "Explain out loud" section above. Score yourself on whether you covered:</p>
+<ul>
+<li>X as an n×d matrix and Xw as all predictions at once</li>
+<li>MSE as the loss, and why it's convex</li>
+<li>The gradient (2/n)Xᵀ(Xw − y) and where it comes from (chain rule)</li>
+<li>The two solution routes: normal equation vs gradient descent, and when each is preferred</li>
+<li>Practical points: learning rate, feature scaling, mini-batches, early stopping</li>
+</ul>
+
+<div class="q"><strong>Bonus: "What's the difference between the closed-form solution and gradient descent, in one sentence each, and which does sklearn's LinearRegression use?"</strong>
+<details><summary>Model answer</summary><div class="answer">
+<p>The closed form solves XᵀXw = Xᵀy directly in one shot, exact but O(d³) and sensitive to collinearity; gradient descent walks downhill iteratively at O(nd) per pass and scales to huge data and models without a closed form. sklearn's LinearRegression uses a direct least-squares solver (SciPy's lstsq, based on SVD/QR) rather than gradient descent; <code>SGDRegressor</code> is the gradient-descent version for large datasets.</p></div></details></div>
+
+<h2 id="log">Flashcards and weak-spot log (15 min)</h2>
+<ol>
+<li>Go through all 18 flashcards from Days 1–6. Any you hesitated on: rewrite the card more clearly.</li>
+<li>Create <code>weak_spots.md</code> (if you haven't already) and add a dated entry like this:
+<pre><code>## Week 1 (Day 7)
+Recall quiz score: __ / 12
+Missed: e.g. Q6 normal equation geometry, Q10 max learning rate
+Explain-out-loud: which prompt felt weakest? ___
+SQL: which problem took longest? ___ (re-do it from scratch on Day 14)
+Revisit on: Day 10 warm-up</code></pre></li>
+<li>Add 3 SQL flashcards.</li>
+</ol>
+<div class="tip"><strong>Flashcards for today:</strong> "Logical order of a SELECT?" → FROM → WHERE → GROUP BY → HAVING → SELECT → ORDER BY → LIMIT. "Anti-join, two ways?" → NOT EXISTS, or LEFT JOIN … WHERE right.key IS NULL (filter in ON). "Rate without integer division?" → 100.0 * SUM(flag) / COUNT(*), or AVG(flag).</div>
+
+<h2 id="more">Go deeper (optional)</h2>
+<ul class="links">
+<li><a href="https://www.sqlite.org/lang_select.html">SQLite: SELECT</a> <span class="src">(the "Simple Select Processing" part explains the evaluation order)</span></li>
+<li><a href="https://www.sqlite.org/lang_datefunc.html">SQLite: Date and time functions</a> <span class="src">(date(), datetime(), strftime() and modifiers like '-14 days')</span></li>
+<li><a href="https://docs.python.org/3/library/sqlite3.html">Python docs: sqlite3</a> <span class="src">(the tutorial section; executescript and parameterized queries)</span></li>
+<li><a href="https://leetcode.com/problems/second-highest-salary/">LeetCode: Second Highest Salary</a> <span class="src">(free; same as Problem 6)</span></li>
+<li><a href="https://leetcode.com/problems/customers-who-never-order/">LeetCode: Customers Who Never Order</a> <span class="src">(free; the anti-join from Problem 5)</span></li>
+<li><a href="https://leetcode.com/problems/duplicate-emails/">LeetCode: Duplicate Emails</a> <span class="src">(free; GROUP BY + HAVING from Problem 8)</span></li>
+</ul>
+
+<div class="pager"><a href="day-06.html">← Day 6: Gradient descent &amp; optimization</a><a href="day-08.html">Day 8: Probability, conditional probability &amp; Bayes →</a></div>
+</main>
+<footer class="wrap">AI/ML 90-Day Plan · Day 7 of 90</footer>
+<script src="../assets/progress.js"></script>
+</body>
+</html>
